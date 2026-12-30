@@ -250,3 +250,12 @@ jobs:
           env -u GITHUB_TOKEN gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --title "djnz51 $GITHUB_REF_NAME" "${flags[@]}" SHA256SUMS ./*.tar.gz ./*.zip
+
+  demo:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/demo.yml

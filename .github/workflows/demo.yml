@@ -1,0 +1,46 @@
+name: Digits demo
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency: digits-pages
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Download the latest stable compiler
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(env -u GITHUB_TOKEN gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          archive="djnz51-$tag-linux-amd64.tar.gz"
+          cd "$RUNNER_TEMP"
+          env -u GITHUB_TOKEN gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p "$archive" -p SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          tar -xzf "$archive"
+          dir="$RUNNER_TEMP/djnz51-$tag-linux-amd64"
+          echo "$dir" >> "$GITHUB_PATH"
+          echo "revision=$(sed -n '2p' "$dir/VERSION")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.release.outputs.revision }}
+          persist-credentials: false
+      - name: Build the standalone simulator
+        run: |
+          djnz51 -target efm8sb10f8g -max-threads 2 -semihosting -html -o digits.hex benchmarks/threads/digits.c
+          install -Dm644 digits.hex.html _site/index.html
+      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/deploy-pages@v5
+        id: deploy
