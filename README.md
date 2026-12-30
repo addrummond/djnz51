@@ -180,6 +180,10 @@ The table gives the archive name suffixes.
 | Linux | `linux-amd64.tar.gz` | `linux-arm64.tar.gz` |
 | macOS | — | `darwin-arm64.tar.gz` |
 
+The optional `djnz51-<version>-plugins.zip` contains standalone
+[WASM peripheral plugins](docs/simulator.md#peripheral-plugins) for all platforms.
+The SB1 and BB3 models are already built into djnz51.
+
 If you use [mise](https://mise.jdx.dev/), you can install the binary with its ubi backend:
 
 ```sh
@@ -193,8 +197,8 @@ or newer:
 go build -trimpath -o djnz51 ./cmd/djnz51
 ```
 
-On Windows, use `-o djnz51.exe`. Run the local build as `.\djnz51.exe` in
-PowerShell or `./djnz51` on Linux and macOS.
+On Windows, use `-o djnz51.exe`. Copy the executable to a directory on
+your PATH so you can run `djnz51` as shown below.
 
 ## Quick start
 

@@ -10,9 +10,11 @@ the selected module with wazero. The offline page passes the module's exports
 directly to the CPU's WebAssembly imports. Each instance has its own memory.
 The CPU calls the peripheral without a trip through the host on each step.
 
-[Build the modules](testing.md#rebuilding-the-offline-simulator) with the
-pinned TinyGo toolchain. The checked-in binaries suffice for normal Go
-builds, CI tests and [loading a replacement plugin](../simulator.md#peripheral-plugins).
+The [release plugin ZIP](../simulator.md#peripheral-plugins) contains
+`sb1.wasm`, `bb3.wasm` and the `mailbox.wasm` example. For normal Go builds
+and tests, the repository already contains the binaries. To change the
+models, [rebuild them](testing.md#rebuilding-the-offline-simulator) with
+the pinned TinyGo toolchain.
 A replacement can use any language that exports the signatures below.
 The [reference plugins](../../internal/peripheral/guest/main.go) share
 [device models](../../internal/peripheral/model) with the Go embedding API.
@@ -120,8 +122,8 @@ comparison, use the same HEX and map with each executable. Compare stdout
 and the JSON profile on stderr, including successor counts and interrupts.
 
 ```sh
-./djnz51 -target efm8sb10f8g -threads 2 -o digits.hex benchmarks/threads/digits.c
-./djnz51 sim -console -json -steps 60000000 digits.hex >digits.out 2>digits.json
+djnz51 -target efm8sb10f8g -threads 2 -o digits.hex benchmarks/threads/digits.c
+djnz51 sim -console -json -steps 60000000 digits.hex >digits.out 2>digits.json
 python3 benchmarks/threads/check_digits.py <digits.out
 ```
 

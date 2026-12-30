@@ -16,11 +16,10 @@ djnz51 or another 8051 compiler.
 
 From the repository root, build the [Sieve of Eratosthenes](../benchmarks/primes.c).
 It finds the 25 primes below 100 and prints each one with `printf`.
-The commands use a [local build](../README.md#installation). If djnz51
-is on PATH, omit the `./` prefix.
+The commands assume [djnz51 is on PATH](../README.md#installation).
 
 ```sh
-./djnz51 -target efm8sb10f8g -semihosting -html -o primes.hex benchmarks/primes.c
+djnz51 -target efm8sb10f8g -semihosting -html -o primes.hex benchmarks/primes.c
 ```
 
 Open `primes.hex.html` in a recent browser with JavaScript, WebAssembly
@@ -89,7 +88,7 @@ text for that selection, including lines outside the visible area.
 **Send line** queues UTF-8 bytes followed by a newline for UART0.
 
 ```sh
-./djnz51 sim -console primes.hex
+djnz51 sim -console primes.hex
 ```
 
 The CLI sends raw firmware bytes to stdout and the profile to stderr
@@ -103,7 +102,7 @@ and offers an input selector when several accept text. Use
 To save the output and a machine-readable profile separately, run
 
 ```sh
-./djnz51 sim -console -json primes.hex > primes.txt 2> profile.json
+djnz51 sim -console -json primes.hex > primes.txt 2> profile.json
 ```
 
 With `-console`, the simulator can read the target from the adjacent
@@ -132,13 +131,12 @@ before the next frame arrives or that byte is lost.
 
 ## Command-line profiling
 
-Use `djnz51 sim -h` to list simulator options. If the binary is in the
-current directory, use `./djnz51 sim`.
+Use `djnz51 sim -h` to list simulator options.
 
 ```sh
-./djnz51 sim -target efm8sb10f8g -steps 100000 -top 10 primes.hex
-./djnz51 sim -target efm8sb10f8g -break 0x0000 primes.hex
-./djnz51 sim -target efm8sb10f8g -steps 20000 -json primes.hex > profile.json
+djnz51 sim -target efm8sb10f8g -steps 100000 -top 10 primes.hex
+djnz51 sim -target efm8sb10f8g -break 0x0000 primes.hex
+djnz51 sim -target efm8sb10f8g -steps 20000 -json primes.hex > profile.json
 ```
 
 The sieve spends most of a long run in its final loop. To profile just
@@ -202,21 +200,32 @@ described below. Unconnected analog inputs return zero and unconnected
 SMBus devices do not acknowledge. Other targets default to CPU-only
 simulation. Semihosting works independently on EFM8.
 
-Run the BB3 threads example with the bundled plugin or specify a
-replacement. The compiler embeds the chosen module in the HTML page.
-The CLI selects its plugin independently when loading HEX. For runs
-with a plugin, the CLI uses wazero and the browser uses its own
-WebAssembly engine. Both run the same CPU module. For long simulations,
-try the offline HTML debugger if the CLI is slow.
+The default models are built in. To get standalone copies, download
+`djnz51-<version>-plugins.zip` from the same [GitHub release](https://github.com/addrummond/djnz51/releases)
+as your compiler. The ZIP works on all platforms. Extract it in your
+project directory to get these files.
+
+| File | Model |
+| --- | --- |
+| `plugins/sb1.wasm` | EFM8SB1 |
+| `plugins/bb3.wasm` | EFM8BB31F64G |
+| `plugins/mailbox.wasm` | [Example device](development/simulator-plugins.md#implementing-another-device) for plugin developers |
+
+With [hello.c](README.md#first-build) and the extracted `plugins/` directory
+side by side, try selecting the SB1 model explicitly.
 
 ```sh
-./djnz51 -target efm8bb31f64g -threads 2 -html -o digits.hex benchmarks/threads/digits.c
-./djnz51 sim -console -steps 60000000 digits.hex
-./djnz51 sim -console -sim-plugin internal/peripheral/bb3.wasm -steps 60000000 digits.hex
+djnz51 -target efm8sb10f8g -semihosting -html -sim-plugin plugins/sb1.wasm -o hello.hex hello.c
+djnz51 sim -console -sim-plugin plugins/sb1.wasm hello.hex
 ```
 
-Use `-html -sim-plugin path/to/plugin.wasm` when building a listing with
-a replacement. A plugin controls peripheral reset values, SFR paging,
+The compiler embeds the selected plugin in `hello.hex.html`. The CLI
+selects its plugin independently when loading HEX. Replace the path in
+both commands to try a custom model. The CLI uses wazero and the browser
+uses its own WebAssembly engine. Both run the same CPU module. For long
+simulations, try the offline HTML debugger if the CLI is slow.
+
+A plugin controls peripheral reset values, SFR paging,
 the MOVX @Ri page, interrupt sources and console channels. Use an existing
 CPU profile with compatible timing and memory limits. Compiler interrupt
 declarations and the register names shown in the debugger still use that

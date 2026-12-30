@@ -81,7 +81,7 @@ For the BB3 simulator, substitute `-target efm8bb31f64g`. Both builds
 use the [bundled timer and UART0 models](simulator.md#peripheral-plugins).
 
 ```sh
-./djnz51 -target efm8sb10f8g -threads 2 \
+djnz51 -target efm8sb10f8g -threads 2 \
   -html -o digits.hex benchmarks/threads/digits.c
 ```
 
@@ -93,7 +93,7 @@ and can take tens of millions of instructions before printing. Adding
 either build, try the following from the command line.
 
 ```sh
-./djnz51 sim -console -steps 60000000 digits.hex
+djnz51 sim -console -steps 60000000 digits.hex
 ```
 
 **Check the wiring before flashing.** UART0 drives P0.4 as a push-pull
@@ -109,10 +109,10 @@ command replaces the application on an SB1 via the default USB adapter.
 [Check the target and dry run](hardware.md#before-writing-flash) first.
 
 ```sh
-./djnz51 -target efm8sb10f8g -threads 2 \
+djnz51 -target efm8sb10f8g -threads 2 \
   -semihosting -o digits-c2.hex benchmarks/threads/digits.c
-./djnz51 c2 flash -target efm8sb10f8g -dry-run digits-c2.hex
-./djnz51 c2 flash -semihosting digits-c2.hex
+djnz51 c2 flash -target efm8sb10f8g -dry-run digits-c2.hex
+djnz51 c2 flash -semihosting digits-c2.hex
 ```
 
 The default buffer fits a complete line. The newline stops the CPU

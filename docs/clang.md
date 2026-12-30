@@ -3,8 +3,7 @@
 Run checks directly against the C files you edit. Use a recent Clang with
 C23 syntax and the MSP430 target. No MSP430 SDK, linker or hardware is
 needed. Run these examples from the repository root after
-[building djnz51](../README.md#installation). For an installed binary,
-use `djnz51` in place of `./djnz51`.
+[installing djnz51](../README.md#installation).
 
 | Goal | Option |
 | --- | --- |
@@ -15,8 +14,8 @@ use `djnz51` in place of `./djnz51`.
 ## Command line
 
 ```sh
-./djnz51 -target efm8sb10f8g -clang benchmarks/primes.c
-./djnz51 -target efm8sb10f8g -clang-analyze benchmarks/primes.c
+djnz51 -target efm8sb10f8g -clang benchmarks/primes.c
+djnz51 -target efm8sb10f8g -clang-analyze benchmarks/primes.c
 ```
 
 * `-clang` runs `clang` from PATH with `-Wall -Wextra -fsyntax-only`.
@@ -33,7 +32,7 @@ use `djnz51` in place of `./djnz51`.
   narrowing conversions and shadowed names, use
 
   ```sh
-  ./djnz51 -target efm8sb10f8g -clang \
+  djnz51 -target efm8sb10f8g -clang \
       -clang-arg=-Wconversion -clang-arg=-Wshadow benchmarks/primes.c
   ```
 
@@ -47,7 +46,7 @@ Without `-clang-db` the analysis headers live in a temporary directory.
 ## Editors and clang-tidy
 
 ```sh
-./djnz51 -target efm8sb10f8g -clang-db . benchmarks/primes.c
+djnz51 -target efm8sb10f8g -clang-db . benchmarks/primes.c
 clangd --check=benchmarks/primes.c
 clang-tidy -p . benchmarks/primes.c
 ```

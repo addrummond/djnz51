@@ -17,7 +17,7 @@ This checks binary stdin, multiple USB requests and reception after EOF.
 ```sh
 dir=$(mktemp -d)
 python3 -c 'import sys; sys.stdout.buffer.write(bytes(range(256)))' > "$dir/sent"
-./djnz51 c2 console -transport pico -pico "$port" -stdin -baud 9600 -duration 3s \
+djnz51 c2 console -transport pico -pico "$port" -stdin -baud 9600 -duration 3s \
   < "$dir/sent" > "$dir/received"
 cmp "$dir/sent" "$dir/received"
 ```
@@ -65,8 +65,8 @@ disables the watchdog and executes five instructions without pin I/O.
 
 ```sh
 printf '%s\n' ':0900000053D9BF04A300F480FAF7' ':00000001FF' > loop.hex
-./djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -dry-run loop.hex
-./djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g loop.hex
+djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -dry-run loop.hex
+djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g loop.hex
 DJNZ51_PICO="$port" DJNZ51_PICO_LOOP=efm8sb10f8g \
   mise exec -- go test -count=1 -v -run '^TestPico(Loop|Abandon)$' ./internal/probe
 ```

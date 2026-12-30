@@ -3,10 +3,7 @@
 You can compile and run your first program without a board. One
 [executable](../README.md#installation) contains the compiler, headers,
 simulator and debugger. Check that `djnz51 -h` lists `-semihosting`
-and `djnz51 sim`. The examples assume the executable is on PATH. If you
-built it locally, use the path to that executable in each command. In
-its own directory, that's `./djnz51` on Linux or macOS and `.\djnz51.exe`
-in PowerShell.
+and `djnz51 sim`. The examples assume the executable is on PATH.
 
 ## First build
 

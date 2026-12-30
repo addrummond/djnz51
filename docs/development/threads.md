@@ -183,7 +183,7 @@ Build [the SB1 example](../../benchmarks/threads/sb1.c) with two slots.
 This selects a 1,000 Hz tick and a one-tick quantum.
 
 ```sh
-./djnz51 -target efm8sb10f8g -threads 2 -html -o sb1.hex benchmarks/threads/sb1.c
+djnz51 -target efm8sb10f8g -threads 2 -html -o sb1.hex benchmarks/threads/sb1.c
 ```
 
 Follow the [preflight checks](../hardware.md#before-writing-flash).
@@ -246,10 +246,10 @@ XDATA uses `-xram`, and multi-byte values are little-endian.
 ### Preemption and interrupt nesting
 
 ```sh
-./djnz51 -target efm8bb31f64g -threads 16 -o ring.hex benchmarks/threads/bb3.c
-./djnz51 c2 flash -target efm8bb31f64g ring.hex
+djnz51 -target efm8bb31f64g -threads 16 -o ring.hex benchmarks/threads/bb3.c
+djnz51 c2 flash -target efm8bb31f64g ring.hex
 sleep 85
-./djnz51 c2 debug -iram 0:256 -xram 0:64
+djnz51 c2 debug -iram 0:256 -xram 0:64
 ```
 
 Each slot waits for its turn, checks its SFR page, updates a private
@@ -269,10 +269,10 @@ Try `-D HZ=20000` or `-D HZ=30000` and adjust the wait accordingly.
 ### Foreground throughput
 
 ```sh
-./djnz51 -target efm8bb31f64g -threads 2 -D HZ=5000 -o rate.hex benchmarks/threads/bb3_rate.c
-./djnz51 c2 flash -target efm8bb31f64g rate.hex
+djnz51 -target efm8bb31f64g -threads 2 -D HZ=5000 -o rate.hex benchmarks/threads/bb3_rate.c
+djnz51 c2 flash -target efm8bb31f64g rate.hex
 sleep 2
-./djnz51 c2 debug -iram 0:128
+djnz51 c2 debug -iram 0:128
 ```
 
 Two threads increment independent volatile 32-bit counters. Require
@@ -289,7 +289,7 @@ the kit's virtual serial port. Capture from reset so the checker sees
 the initial lock contention. Extend the capture if necessary.
 
 ```sh
-./djnz51 -target efm8bb31f64g -threads 2 -o digits.hex benchmarks/threads/digits.c
-./djnz51 c2 flash -target efm8bb31f64g -console -duration 40s digits.hex > capture.bin
+djnz51 -target efm8bb31f64g -threads 2 -o digits.hex benchmarks/threads/digits.c
+djnz51 c2 flash -target efm8bb31f64g -console -duration 40s digits.hex > capture.bin
 python3 benchmarks/threads/check_digits.py < capture.bin
 ```

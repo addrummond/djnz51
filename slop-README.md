@@ -26,7 +26,7 @@ archive=ARCHIVE
 grep -F "  ./$archive" SHA256SUMS | shasum -a 256 -c -
 tar -xzf "$archive"
 cd "${archive%.tar.gz}"
-./djnz51 -h
+djnz51 -h
 ```
 
 On Linux you can use `sha256sum -c -` in place of `shasum -a 256 -c -`.
@@ -46,7 +46,8 @@ From the repository root, build the Pixels benchmark.
 ```sh
 go test ./...
 go build -trimpath -o djnz51 ./cmd/djnz51
-./djnz51 -target efm8sb10f8g -html -o pixels.hex benchmarks/pixels/main.c benchmarks/pixels/pixels.c
+export PATH="$PWD:$PATH"
+djnz51 -target efm8sb10f8g -html -o pixels.hex benchmarks/pixels/main.c benchmarks/pixels/pixels.c
 ```
 
 Open `pixels.hex.html` to explore the source and assembly. Select
@@ -55,7 +56,7 @@ The compiler also writes a JSON map (`pixels.hex.map`) and a text listing
 (`pixels.hex.lst`). Use a dedicated output path. A rebuild invalidates the
 previous image and requested sidecars before compilation.
 
-Run `./djnz51 -h` for options or `go install ./cmd/djnz51` to install the compiler.
+Run `djnz51 -h` for options or `go install ./cmd/djnz51` to install the compiler.
 
 The compiler includes standard and peripheral headers and emits machine
 code directly. You can build firmware without a vendor SDK, external

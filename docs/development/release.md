@@ -13,8 +13,11 @@ runners extract their packaged executables, compile a temporary copy of
 the Pixels benchmark and simulate it outside the checkout.
 
 Run `scripts/package.sh snapshot` from a clean checkout on Linux or macOS
-with `tar` and `zip` installed to build all five archives and smoke-test
-the host archive when available.
+with `tar`, `zip` and `unzip` installed. The script builds five compiler
+archives and a platform-independent `djnz51-<version>-plugins.zip`. It
+checks the extracted WASM files against the originals. On a supported
+host it also runs the packaged simulator with the extracted SB1 plugin
+and embeds the BB3 plugin in an offline listing.
 The output directory defaults to `dist` and must not already exist.
 
 To publish a reviewed commit, push a version tag on that commit.
@@ -29,10 +32,10 @@ git push origin "refs/tags/$version"
 Use `vMAJOR.MINOR.PATCH` for a regular release. A suffix such as
 `-rc.1` marks a GitHub prerelease. Only a tag push can publish.
 The release job waits for all test jobs and packaging, checks the SHA-256
-manifest, then uploads the five archives and `SHA256SUMS` with generated
+manifest, then uploads all six archives and `SHA256SUMS` with generated
 release notes. Check [GitHub Releases](https://github.com/addrummond/djnz51/releases)
-for the assets. Each archive includes a `VERSION` file with the platform
-and full source revision. macOS builds have no Developer ID signature or
+for the assets. Each `VERSION` file identifies the version, platform or
+`plugins`, and full source revision. macOS builds have no Developer ID signature or
 notarization.
 
 ## Continuous integration
@@ -97,10 +100,11 @@ tool variables unset. From the repository root, run the following checks.
 go vet ./...
 go test -count=1 ./...
 go build -trimpath -o djnz51 ./cmd/djnz51
-./djnz51 -h
-./djnz51 bench smoke
-./djnz51 -target efm8sb10f8g -html -o pixels.hex benchmarks/pixels/main.c benchmarks/pixels/pixels.c
-./djnz51 sim -target efm8sb10f8g -steps 10000 pixels.hex
+export PATH="$PWD:$PATH"
+djnz51 -h
+djnz51 bench smoke
+djnz51 -target efm8sb10f8g -html -o pixels.hex benchmarks/pixels/main.c benchmarks/pixels/pixels.c
+djnz51 sim -target efm8sb10f8g -steps 10000 pixels.hex
 ```
 
 Check that the image, map, text listing and offline HTML open correctly.
@@ -126,7 +130,9 @@ and listing renderer should work outside the source tree.
 Review `git ls-files` and the compiler's embedded assets before publishing.
 Extract one binary archive outside the checkout. Check its `VERSION`,
 licenses and README links. Source, guide and workflow links should
-point at the packaged revision.
+point at the packaged revision. The [plugin ZIP](../simulator.md#peripheral-plugins)
+extracts to `plugins/` with `sb1.wasm`, `bb3.wasm`, `mailbox.wasm`, a short
+README, version information and license files.
 
 ```sh
 go list -f '{{.ImportPath}} {{.EmbedFiles}}' ./internal/cpp ./internal/clang \

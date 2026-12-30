@@ -8,7 +8,8 @@ Use [the pinned versions](../../.tool-versions) with mise for regeneration.
 ```sh
 mise install
 mise exec -- go build -trimpath -o djnz51 ./cmd/djnz51
-./djnz51 bench smoke
+export PATH="$PWD:$PATH"
+djnz51 bench smoke
 mise exec -- go test ./...
 mise exec -- go vet ./...
 ```
@@ -30,7 +31,7 @@ mise exec -- go vet ./...
 
 Use the [portable workloads](../../internal/bench/workload.go) to compare
 linked images. For example, run
-`./djnz51 -target classic -measure-only benchmarks/sampling.c`.
+`djnz51 -target classic -measure-only benchmarks/sampling.c`.
 The optional [local comparison](testing.md#compare-with-keil) with
 `bench release` allows at most 5% over a separately licensed reference
 on **each** workload. Publishing a GitHub release runs the [CI jobs](release.md#continuous-integration)

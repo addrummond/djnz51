@@ -4,9 +4,9 @@
 //
 // From the repository root, choose the command for your board.
 // EFM8SB1
-//   ./djnz51 -target efm8sb10f8g -threads 2 -html -o digits.hex benchmarks/threads/digits.c
+//   djnz51 -target efm8sb10f8g -threads 2 -html -o digits.hex benchmarks/threads/digits.c
 // SLSTK2022A
-//   ./djnz51 -target efm8bb31f64g -threads 2 -html -o digits.hex benchmarks/threads/digits.c
+//   djnz51 -target efm8bb31f64g -threads 2 -html -o digits.hex benchmarks/threads/digits.c
 //
 // For C2 semihosting instead of UART0, add -semihosting before -html.
 // Open digits.hex.html in a browser to run the simulator. See docs/threads.md.

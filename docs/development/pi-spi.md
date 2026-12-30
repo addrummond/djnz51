@@ -22,6 +22,7 @@ checks every result against the initial stable pair and reports median,
 under load. Record any frequency limiting with `vcgencmd get_throttled`.
 
 ```sh
+export PATH="$PWD:$PATH"
 export DJNZ51_PI_SPI1=efm8sb10f8g
 DJNZ51_PI_READS=100000 ./check -test.v -test.run '^TestPiIdentity$'
 DJNZ51_PI_READS=2000000 ./check -test.v -test.timeout 30m -test.run '^TestPiIdentity$'
@@ -43,8 +44,8 @@ for the debugger test. With the environment above, run on the Pi:
 
 ```sh
 printf '%s\n' ':0900000053D9BF04A300F480FAF7' ':00000001FF' > loop.hex
-./djnz51 c2 flash -transport spi-gpio -target efm8sb10f8g -dry-run loop.hex
-./djnz51 c2 flash -transport spi-gpio -target efm8sb10f8g loop.hex
+djnz51 c2 flash -transport spi-gpio -target efm8sb10f8g -dry-run loop.hex
+djnz51 c2 flash -transport spi-gpio -target efm8sb10f8g loop.hex
 DJNZ51_PI_LOOP=efm8sb10f8g ./check -test.v -test.run '^TestPiLoop$'
 ```
 
@@ -65,8 +66,8 @@ flashing in a second terminal. Allow both files to reach 800,002 bytes,
 then stop both commands with Ctrl-C and run the checker.
 
 ```sh
-./djnz51 c2 console -transport spi-gpio -baud 115200 > uart.bin
-./djnz51 c2 flash -transport spi-gpio -target efm8sb10f8g -semihosting dual.hex > c2.bin
+djnz51 c2 console -transport spi-gpio -baud 115200 > uart.bin
+djnz51 c2 flash -transport spi-gpio -target efm8sb10f8g -semihosting dual.hex > c2.bin
 python3 check_dual.py uart.bin c2.bin
 ```
 

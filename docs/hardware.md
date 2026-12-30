@@ -75,7 +75,7 @@ use sysfs, usbfs and termios2. Windows uses WinUSB for the bulk interface
 and the USB serial driver for VCOM. All three support `CGO_ENABLED=0`.
 USB access and serial access can require separate OS permissions.
 
-On Windows, run `djnz51.exe c2 probe list` to find the adapter serial
+On Windows, run `djnz51 c2 probe list` to find the adapter serial
 number and COM port. If the serial port appears in Device Manager but
 the probe is missing from the list, check that the **BULK interface**
 uses WinUSB. The COM port alone cannot program the target.
@@ -534,7 +534,8 @@ mise exec -- go build -o djnz51 ./cmd/djnz51
 mise exec -- tinygo build -target=pico2 -o djnz51-pico.uf2 ./cmd/djnz51-pico
 ```
 
-Hold BOOTSEL while plugging the Pico into USB, then copy the UF2 to
+Put the newly built host executable on PATH. Hold BOOTSEL while plugging
+the Pico into USB, then copy the UF2 to
 the RP2350 drive. This replaces the Pico application. The drive disappears
 and a USB serial device appears. Unplug USB before wiring the target.
 
@@ -561,18 +562,18 @@ Select the Pico explicitly. Use the actual serial path on macOS
 (`/dev/cu.usbmodem…`) or Linux (typically `/dev/ttyACM0`).
 On Windows, find the Pico under **Ports (COM & LPT)** in Device Manager.
 Use the port name directly, including for numbers above 9. For example,
-in PowerShell run `.\djnz51.exe c2 probe target -transport pico -pico COM4`.
+in PowerShell run `djnz51 c2 probe target -transport pico -pico COM4`.
 Close any serial monitor using that port before opening the probe.
 The following example assumes an EFM8SB10F8G.
 
 ```sh
 port=/dev/ttyACM0
-./djnz51 c2 probe target -transport pico -pico "$port"
-./djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -dry-run firmware.hex
-./djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -console firmware.hex
-./djnz51 c2 verify -transport pico -pico "$port" -target efm8sb10f8g firmware.hex
-./djnz51 c2 debug -transport pico -pico "$port" -interactive
-./djnz51 c2 console -transport pico -pico "$port" -baud 115200
+djnz51 c2 probe target -transport pico -pico "$port"
+djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -dry-run firmware.hex
+djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -console firmware.hex
+djnz51 c2 verify -transport pico -pico "$port" -target efm8sb10f8g firmware.hex
+djnz51 c2 debug -transport pico -pico "$port" -interactive
+djnz51 c2 console -transport pico -pico "$port" -baud 115200
 ```
 
 A single USB CDC port carries binary commands and responses. Close the
@@ -581,8 +582,8 @@ console with Ctrl-C before starting another command. UART uses 8N1 at
 bytes, wire GP0 to the target UART RX and add `-stdin`:
 
 ```sh
-printf 'status\r\n' | ./djnz51 c2 console -transport pico -pico "$port" -stdin -duration 2s
-./djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -console -stdin firmware.hex
+printf 'status\r\n' | djnz51 c2 console -transport pico -pico "$port" -stdin -duration 2s
+djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -console -stdin firmware.hex
 ```
 
 With `flash -console`, the receiver starts before target reset is released.
@@ -599,9 +600,9 @@ USB is busy. Use the same wiring as for debugging and stop the console
 before another C2 command.
 
 ```sh
-./djnz51 -target efm8sb10f8g -stdout=c2d -transport pico -o hello.hex hello.c
-./djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -stdout=c2d hello.hex
-./djnz51 c2 console -transport pico -pico "$port" -stdout=c2d
+djnz51 -target efm8sb10f8g -stdout=c2d -transport pico -o hello.hex hello.c
+djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -stdout=c2d hello.hex
+djnz51 c2 console -transport pico -pico "$port" -stdout=c2d
 ```
 
 For [semihosted stdout](#semihosted-stdout), omit the UART TX connection.
@@ -610,9 +611,9 @@ targets the EFM8SB10F8G. Build the image and map, check the dry run,
 then run the final command to program and capture.
 
 ```sh
-./djnz51 -target efm8sb10f8g -threads 2 -semihosting -o digits.hex benchmarks/threads/digits.c
-./djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -dry-run digits.hex
-./djnz51 c2 flash -transport pico -pico "$port" -semihosting digits.hex
+djnz51 -target efm8sb10f8g -threads 2 -semihosting -o digits.hex benchmarks/threads/digits.c
+djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -dry-run digits.hex
+djnz51 c2 flash -transport pico -pico "$port" -semihosting digits.hex
 ```
 
 PIO clocks complete C2 frames, including data direction changes and
