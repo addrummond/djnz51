@@ -90,7 +90,7 @@ These examples illustrate the syntax. Check the addresses against your device.
 
 [[djnz51::interrupt(3)]] void timer_tick(void) {
     LED = !LED;
-    nop();
+    djnz51_nop();
 }
 
 void main(void) {
@@ -117,7 +117,7 @@ void main(void) {
   Check the [number of levels](interrupts.md#priority-levels) on the target.
   Drop `using` bank selectors. The compiler chooses register banks per priority.
   See [interrupts](interrupts.md) for the separate `-irq` mode and stack rules.
-* Replace `_nop_()` with `nop()` from `<djnz51.h>`. Check the listing for
+* Replace `_nop_()` with `djnz51_nop()` from `<djnz51.h>`. Check the listing for
   timing-sensitive sequences.
 
 ## Let djnz51 choose RAM placement

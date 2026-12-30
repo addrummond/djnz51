@@ -88,8 +88,11 @@ func TestTargetHeadersRequireExactName(t *testing.T) {
 func TestIntrinsicPrototype(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pause.c")
 	writeFile(t, path, `#include <djnz51.h>
-extern void nop(void);
-#define NOP() nop()
+#ifdef nop
+#error unexpected short name
+#endif
+extern void djnz51_nop(void);
+#define NOP() djnz51_nop()
 void pause(void) { NOP(); }
 `)
 	got := process(t, path, nil, nil)

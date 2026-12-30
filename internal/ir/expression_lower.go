@@ -120,6 +120,16 @@ func (p *lowerer) lowerExpression(x *checkedExpr) int {
 	switch x.kind {
 	case exCheckedInteger:
 		return p.checkedInteger(x)
+	case exIRQSave:
+		return p.atomicBarrier(t, "irq_save", "enter", seqOrder, -1)
+	case exIRQRestore:
+		enabled := p.lowerExpression(a)
+		if a.ctype.scalar != boolPointee {
+			enabled = p.boolean(enabled, t)
+		}
+		return p.atomicBarrier(t, "irq_restore", "leave", seqOrder, p.convert(enabled, Byte, t))
+	case exParity, exTestAndClear:
+		return p.bitIntrinsic(x)
 	case exNop:
 		p.emit(Inst{Op: OpNop, Dst: -1, Line: t.Line})
 		return -1

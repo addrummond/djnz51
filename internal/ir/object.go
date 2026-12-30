@@ -398,6 +398,18 @@ func (p *lowerer) boolean(x int, id token) int {
 		last = Inst{}
 	}
 	switch last.Op {
+	case OpAsmOut:
+		// JBC results and carry/bit outputs are already zero or one.
+		if prev := p.fn.Code[p.pc()-2]; prev.Op == OpAsm {
+			if prev.Name != "" || prev.Atomic != nil && prev.Atomic.Phase == "enter" {
+				return x
+			}
+			for _, binding := range prev.Assembly.Bindings {
+				if binding.Output == 0 && (binding.Kind == "c" || binding.Kind == "bit") {
+					return x
+				}
+			}
+		}
 	case OpCall:
 		// A boolean self-call already returns 0 or 1. Keep the result
 		// adjacent to its return so tail recursion stays visible.

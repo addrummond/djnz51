@@ -869,6 +869,9 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				indirect(a, here, y, x, width(f.Temps[i.X]), true, mask, page, literals)
 			}
 		case ir.OpAsm:
+			if i.Name != "" {
+				i.Assembly = testAndClearBlock(i.Assembly, byte(m.Locations[i.Name].Address))
+			}
 			emitAssembly(a, i, f.Code[pc+1:], fr.scratch, slot)
 		case ir.OpAsmOut:
 			continue

@@ -189,6 +189,9 @@ directories. Angle names search only the `-I` directories. Use
 
 ### Inline assembly
 
+Check the [8051 intrinsics](facilities.md#8051-intrinsics) first for
+interrupt masking, bit test-and-clear, byte parity and `NOP`.
+
 Use `__asm__("SWAP A" : "+a"(x));` to swap the nibbles of a byte.
 [Inline assembly](inline-assembly.md) supports local branches,
 named operands and register constraints. djnz51 handles the moves between

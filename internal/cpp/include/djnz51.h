@@ -9,6 +9,10 @@
 #define djnz51_consteval_assert(...) ((void)0)
 #endif
 
-#define nop __djnz51_nop
+#define djnz51_nop __djnz51_nop
+#define djnz51_irq_save __djnz51_irq_save
+#define djnz51_irq_restore __djnz51_irq_restore
+#define djnz51_parity __djnz51_parity
+#define djnz51_test_and_clear __djnz51_test_and_clear
 
 #endif

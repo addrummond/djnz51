@@ -2,8 +2,47 @@
 
 This guide compares flash and RAM costs for integer widths, variadic
 calls and byte transfers. See the [floating-point guide](floating-point.md)
-for measured costs of 24-, 32- and 48-bit arithmetic. The target intrinsic
-`nop()` is available from `<djnz51.h>`.
+for measured costs of 24-, 32- and 48-bit arithmetic.
+
+## 8051 intrinsics
+
+Include `<djnz51.h>` to use these operations. Call them directly in C.
+They have no function addresses.
+
+| Call | Effect |
+| --- | --- |
+| `djnz51_nop()` | Emit one `NOP`. Use a hardware timer for elapsed time. |
+| `djnz51_parity(x)` | Return `true` if the low byte of integer `x` has an odd number of set bits. Evaluates `x` once. |
+| `djnz51_irq_save()` | Return the previous global interrupt enable (EA) as a `bool` and clear EA in one `JBC`. |
+| `djnz51_irq_restore(saved)` | Restore EA from the saved value. Individual interrupt enables are unchanged. |
+| `djnz51_test_and_clear(flag)` | Return the previous bit as a `bool` and clear it with a single `JBC`. Pass the flag itself. |
+
+For example, if an interrupt handler sets `pending`, the foreground
+can consume the request without a separate read and write.
+
+```c
+#include <djnz51.h>
+
+volatile bool pending;
+
+bool take_request(void) {
+    return djnz51_test_and_clear(pending);
+}
+```
+
+The compiler reserves bit RAM for the flag. Use a writable, non-atomic
+`volatile bool` at file scope or a block-scope `static volatile bool`.
+Taking its address or assigning it to a byte-addressed region prevents
+bit placement. Multiple requests before the next check coalesce.
+
+A writable [peripheral bit](porting-from-c51.md#bind-peripherals)
+declared with `[[djnz51::sbit]]` also works, except on PSW, ACC and B.
+Check the device's register semantics first. `JBC` is a read-modify-write
+instruction and reads a port's output latch. Use it only where clearing
+the bit this way is appropriate.
+
+See [critical sections](interrupts.md#critical-sections) for an example
+that protects more than one access.
 
 ## Integer widths
 

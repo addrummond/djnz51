@@ -8,7 +8,7 @@ import (
 
 func TestNopSequence(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "pause.c")
-	if err := os.WriteFile(file, []byte("#include <djnz51.h>\nvoid main(){(nop(), nop(), nop());}"), 0600); err != nil {
+	if err := os.WriteFile(file, []byte("#include <djnz51.h>\nvoid main(){(djnz51_nop(), djnz51_nop(), djnz51_nop());}"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := CompileFiles([]string{file}, nil, nil, false)

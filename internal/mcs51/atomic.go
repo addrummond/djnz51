@@ -11,9 +11,7 @@ func atomicBlock(i ir.Inst) *asm51.Block {
 	b := *i.Assembly
 	switch i.Atomic.Phase {
 	case "enter":
-		// MOV A,#1 / JBC EA,done / CLR A / done:
-		b.Rows = []asm51.Row{{Bytes: []byte{0x74, 1}}, {Bytes: []byte{0x10, 0xaf, 1}}, {Bytes: []byte{0xe4}}}
-		b.Registers = []int{acc}
+		return testAndClearBlock(i.Assembly, 0xaf)
 	case "leave":
 		// MOV C,ACC.0 / MOV EA,C
 		b.Rows = []asm51.Row{{Bytes: []byte{0xa2, 0xe0}}, {Bytes: []byte{0x92, 0xaf}}}
@@ -23,5 +21,13 @@ func atomicBlock(i ir.Inst) *asm51.Block {
 		b.Rows = []asm51.Row{{Bytes: []byte{0x74, 1}}, {Bytes: []byte{0xc6}}}
 		b.Registers = []int{acc, 0}
 	}
+	return &b
+}
+
+// MOV A,#1 / JBC bit,done / CLR A / done. Only the JBC accesses the bit.
+func testAndClearBlock(block *asm51.Block, bit byte) *asm51.Block {
+	b := *block
+	b.Rows = []asm51.Row{{Bytes: []byte{0x74, 1}}, {Bytes: []byte{0x10, bit, 1}}, {Bytes: []byte{0xe4}}}
+	b.Registers = []int{acc}
 	return &b
 }

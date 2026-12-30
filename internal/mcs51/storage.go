@@ -438,6 +438,9 @@ func checkStorage(p *ir.Program, m Map, objects []place.Object) error {
 			}
 		}
 		for _, i := range f.Code {
+			if i.Op == ir.OpAsm && i.Name != "" && !m.Locations[i.Name].Space.IsBit() {
+				return fmt.Errorf("djnz51_test_and_clear requires bit-addressable storage for %s", i.Name)
+			}
 			if i.Op == ir.OpCall && m.FrameBase[i.Name] < end {
 				return fmt.Errorf("overlapping frames: %s calls %s", f.Name, i.Name)
 			}

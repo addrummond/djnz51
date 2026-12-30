@@ -634,6 +634,10 @@ func (f *Func) verify(globals map[string]Type, funcs map[string]Func, tables, ar
 			valid = x != Void && i.Dst == -1
 		case OpAsm:
 			valid = i.Dst == -1 && i.Assembly != nil
+			// A named assembly operand is the bit consumed by JBC.
+			if i.Name != "" {
+				valid = valid && globals[i.Name] == Byte && !arrays[i.Name]
+			}
 			for _, arg := range i.Args {
 				valid = valid && use(arg) == Byte
 			}

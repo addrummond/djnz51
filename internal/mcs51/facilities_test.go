@@ -36,7 +36,7 @@ static_assert(INT64_C(9223372036854775807)==INTMAX_MAX);
 static_assert(UINT64_MAX == UINTMAX_MAX && LLONG_WIDTH==64);
 uint32_t add(uint32_t a,uint32_t b){return a+b;}
 volatile uint32_t result;
-void main(void){result=CALL(add,UINT32_MAX,1UL);nop();}
+void main(void){result=CALL(add,UINT32_MAX,1UL);djnz51_nop();}
 `)
 	if _, err := CompileFiles([]string{path}, nil, nil, false); err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ void main(void){result=CALL(add,UINT32_MAX,1UL);nop();}
 		{"void f(int x,...){va_start(x,x);}", "va_list"},
 		{"void f(int x,...){va_list a;va_start(a,x);int v=va_arg(a,char);}", "promoted"},
 		{"void f(int x,...){va_list a;va_start(a,x);int v=va_arg(a,void);}", "promoted"},
-		{"void pause(){nop(3);}", "expected"},
+		{"void pause(){djnz51_nop(3);}", "expected"},
 	} {
 		write("#include <djnz51.h>\n#include <stdarg.h>\n" + tc.src + "\nvoid main(void){}")
 		if _, err := ParseFiles([]string{path}, nil, nil); err == nil || !strings.Contains(err.Error(), tc.why) {

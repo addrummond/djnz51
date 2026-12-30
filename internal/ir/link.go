@@ -346,6 +346,11 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 		prog.preserveShared(owners)
 	}
 	if len(prog.RAMRegions) > 0 {
+		for name, region := range prog.RAMRegions {
+			if region == "BIT" && !prog.Bools[name] {
+				return nil, fmt.Errorf("djnz51_test_and_clear requires a bit-addressable bool without a byte address: %s", name)
+			}
+		}
 		for name := range prog.FixedCode {
 			if prog.RAMRegions[name] != "" {
 				return nil, fmt.Errorf("conflicting RAM and CODE placement for %s", name)

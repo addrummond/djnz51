@@ -131,6 +131,32 @@ before entering main. A pending interrupt may run before main's first
 statement. With no bindings, the compiler emits no interrupt setup.
 Both normal and trial builds keep vector jumps at their hardware addresses.
 
+## Critical sections
+
+Use `djnz51_irq_save()` and `djnz51_irq_restore()` for a short sequence
+that must run without interruption. For example, take a snapshot of a
+counter updated by an interrupt handler.
+
+```c
+#include <djnz51.h>
+
+volatile unsigned count;
+
+unsigned take_count(void) {
+    const bool enabled = djnz51_irq_save();
+    const unsigned snapshot = count;
+    count = 0;
+    djnz51_irq_restore(enabled);
+    return snapshot;
+}
+```
+
+Restore the saved value on every exit path. Nested calls work when each
+level restores its own value in reverse order. Keep the masked interval
+short and avoid blocking or yielding inside it. Masking cannot prevent
+hardware from updating a peripheral. For a single pending flag, see
+[`djnz51_test_and_clear`](facilities.md#8051-intrinsics).
+
 ## Atomics
 
 Use `_Atomic` or the types in `<stdatomic.h>` to share RAM between the
