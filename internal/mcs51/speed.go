@@ -179,36 +179,43 @@ func (memo *searchMemo) measureAtDepth(p *ir.Program, trial bool) (Output, error
 	return pickSpeed(base, report, edits, nil, build), nil
 }
 
+type speedSearch struct {
+	edits []ir.SpeedSite
+	build func([]ir.SpeedSite) (Output, bool)
+}
+
 func pickSpeed(base Output, report *SpeedReport, edits []ir.SpeedSite, budgets map[string]int, build func([]ir.SpeedSite) (Output, bool)) Output {
-	weights := report.Weights
-	initial := speedCost(base, weights)
-	best, cost := base, initial
-	spent := map[string]int{}
-	// Rank independent changes by cycles saved per additional linked byte.
-	// Re-link each combination: page boundaries, sharing and memory pressure
-	// make both the cost and the flash footprint non-additive.
+	search := speedSearch{edits, build}
+	out, _ := search.selectSpeed(base, report, budgets, nil)
+	return out
+}
+
+func (search speedSearch) localCode(e ir.SpeedSite) ir.SpeedSite {
+	for _, v := range search.edits {
+		if v.Kind == "local code" && v.Function == e.Function && v.Region == e.Region {
+			return v
+		}
+	}
+	return ir.SpeedSite{}
+}
+
+// Rank independent changes by cycles saved per additional linked byte.
+func (search speedSearch) rank(base Output, weights map[string]int, initial int64) ([]speedOption, Output) {
 	var options []speedOption
 	// The first ranked edit is tried against the unchanged base. Keep
 	// just its image, using the same tie order as the stable sort.
 	var first speedOption
 	var linked Output
-	localCode := func(e ir.SpeedSite) ir.SpeedSite {
-		for _, v := range edits {
-			if v.Kind == "local code" && v.Function == e.Function && v.Region == e.Region {
-				return v
-			}
-		}
-		return ir.SpeedSite{}
-	}
+
 	// Unrolling may itself create enough repetition to trigger outlining.
 	// Compare the linked version with and without shared helpers.
-	for _, e := range edits {
+	for _, e := range search.edits {
 		add := func(local bool) {
 			choices := []ir.SpeedSite{e}
 			if local {
-				choices = append(choices, localCode(e))
+				choices = append(choices, search.localCode(e))
 			}
-			out, ok := build(choices)
+			out, ok := search.build(choices)
 			if !ok {
 				return
 			}
@@ -222,7 +229,7 @@ func pickSpeed(base Output, report *SpeedReport, edits []ir.SpeedSite, budgets m
 			}
 		}
 		add(false)
-		if (e.Kind == "loop" || e.Kind == "shift") && slices.Contains(edits, localCode(e)) {
+		if (e.Kind == "loop" || e.Kind == "shift") && slices.Contains(search.edits, search.localCode(e)) {
 			add(true)
 		}
 	}
@@ -235,19 +242,39 @@ func pickSpeed(base Output, report *SpeedReport, edits []ir.SpeedSite, budgets m
 		}
 		return 0
 	})
+
+	return options, linked
+}
+
+// A nil plan ranks independent edits. A supplied plan replays only the
+// accepted combinations, checking each against the actual preceding image.
+func (search speedSearch) selectSpeed(base Output, report *SpeedReport, budgets map[string]int, plan []speedOption) (Output, []speedOption) {
+	edits, build := search.edits, search.build
+	accepted := []speedOption{}
+	weights := report.Weights
+	initial := speedCost(base, weights)
+	best, cost := base, initial
+	spent := map[string]int{}
+	options := plan
+	var linked Output
+	if plan == nil {
+		options, linked = search.rank(base, weights, initial)
+	}
+	// Re-link each combination since sharing and placement change both
+	// the cycle cost and the flash footprint.
 	try := func(e ir.SpeedSite, local bool) {
 		choices := slices.Clone(report.Changes)
 		if !slices.Contains(choices, e) {
 			choices = append(choices, e)
 		}
-		if local && !slices.Contains(choices, localCode(e)) {
-			choices = append(choices, localCode(e))
+		if local && !slices.Contains(choices, search.localCode(e)) {
+			choices = append(choices, search.localCode(e))
 		}
 		if len(choices) == len(report.Changes) {
 			return
 		}
 		out, ok := linked, true
-		if len(report.Changes) != 0 || e != first.site || local != first.local {
+		if linked.Image == nil || len(report.Changes) != 0 || e != options[0].site || local != options[0].local {
 			out, ok = build(choices)
 		}
 		if ok {
@@ -266,6 +293,7 @@ func pickSpeed(base Output, report *SpeedReport, edits []ir.SpeedSite, budgets m
 				spent[e.Region] += delta
 				best, cost = out, n
 				report.Changes = choices
+				accepted = append(accepted, speedOption{site: e, local: local})
 			}
 		}
 	}
@@ -282,9 +310,11 @@ func pickSpeed(base Output, report *SpeedReport, edits []ir.SpeedSite, budgets m
 	for _, o := range options[:retry] {
 		try(o.site, o.local)
 	}
-	for _, e := range edits {
-		if e.Kind == "local code" && slices.ContainsFunc(report.Changes, func(c ir.SpeedSite) bool { return c.Function == e.Function && c.Region == e.Region }) {
-			try(e, false)
+	if plan == nil {
+		for _, e := range edits {
+			if e.Kind == "local code" && slices.ContainsFunc(report.Changes, func(c ir.SpeedSite) bool { return c.Function == e.Function && c.Region == e.Region }) {
+				try(e, false)
+			}
 		}
 	}
 	report.DefaultScore, report.Score = initial, cost
@@ -304,7 +334,7 @@ func pickSpeed(base Output, report *SpeedReport, edits []ir.SpeedSite, budgets m
 	best.Map.Speed = report
 	best.loops = nil
 	best.shiftCounts = nil
-	return best
+	return best, accepted
 }
 
 func shiftCosts(base, fast Output) []ShiftCost {

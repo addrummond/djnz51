@@ -82,6 +82,12 @@ must improve its own estimated timing and the combined score to spend
 its budget. The budget limits flash growth, not stack use or execution
 time. Check the stack estimate in the map.
 
+On large programs with many single-use helpers, the compiler screens
+statement changes using the baseline inlining and stack choices. This
+can miss a speedup that depends on a different layout. Each shortlisted
+change goes through the full size search before the compiler checks
+its timing and flash budget.
+
 ### Choosing a level
 
 | Attribute | Additional choices the compiler tries |

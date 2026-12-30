@@ -200,3 +200,38 @@ func TestSurveyAlternate(t *testing.T) {
 		t.Fatal("expected first of two tied challengers")
 	}
 }
+
+func TestStagedRegionBudget(t *testing.T) {
+	for _, budget := range []int{0, 32} {
+		units := surveyUnits(5)
+		src := strings.Replace(string(units[0].Source), "void main(void){", fmt.Sprintf(`volatile unsigned int sample;
+        void main(void){ [[djnz51::hot(2,%d)]] {sink=sample>>3;} `, budget), 1)
+		p, err := ir.Parse([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !stageSearch(p) || len(p.RegionSites()) < 2 {
+			t.Fatal("expected staged region search")
+		}
+		memo := &searchMemo{stats: NewBuildStats()}
+		out, err := memo.measureHot(p, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only the baseline and the promising shift need full searches.
+		if n := memo.stats.search.calls.Load(); n != 2 {
+			t.Fatalf("got %d full searches, want 2", n)
+		}
+		r := out.Map.Speed
+		if r == nil || r.ByteDelta > budget || r.Bytes != len(out.Image) || r.Bytes-r.DefaultBytes != r.ByteDelta {
+			t.Fatalf("budget %d: %+v", budget, r)
+		}
+		if budget == 0 {
+			if len(r.Changes) != 0 || r.DefaultScore != r.Score {
+				t.Fatal(r)
+			}
+		} else if len(r.Changes) != 1 || r.Changes[0].Kind != "shift" || r.Score >= r.DefaultScore || r.ByteDelta <= 0 || r.Spent[r.Changes[0].Region] != r.ByteDelta {
+			t.Fatal(r)
+		}
+	}
+}

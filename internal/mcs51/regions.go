@@ -26,8 +26,8 @@ func (memo *searchMemo) measureEvaluated(p, q *ir.Program, trial bool) (Output, 
 	return out, err
 }
 
-// Price statement choices outside the size search. Each trial uses the
-// complete linker, including scheduling and any staged inlining search.
+// Price statement choices outside the size search. Confirm each shortlisted
+// change with full scheduling, inlining and placement.
 func (memo *searchMemo) measureRegions(p, q *ir.Program, trial bool) (Output, error) {
 	weights := map[string]int{}
 	budgets := map[string]int{}
@@ -100,7 +100,58 @@ func (memo *searchMemo) measureRegions(p, q *ir.Program, trial bool) (Output, er
 		remapMain(out, pcs)
 		return out, true
 	}
-	best := pickSpeed(base, report, edits, budgets, build)
+	var plan []speedOption
+	if len(edits) > 1 && len(p.ThreadRoots) == 0 && stageSearch(p) && !memo.exactRAM {
+		plan = memo.screenRegions(p, q, base, edits, weights, trial)
+	}
+	best, _ := (speedSearch{edits, build}).selectSpeed(base, report, budgets, plan)
 	best.regions = nil
 	return best, nil
+}
+
+// Screen large searches with a single link per trial. Keep surviving
+// functions out of the single-use inliner and reuse the stack placement.
+// Repack globals so memory-priority edits can still compete. Price the
+// reference with the same shortcuts and leave flash limits to the full links.
+func (memo *searchMemo) screenRegions(p, q *ir.Program, base Output, edits []ir.SpeedSite, weights map[string]int, trial bool) []speedOption {
+	var keep []string
+	for _, f := range p.Funcs {
+		if _, ok := base.Map.FunctionBytes[f.Name]; ok {
+			keep = append(keep, f.Name)
+		}
+	}
+	emit := func(v *ir.Program) (Output, error) {
+		v, _ = v.ForwardCallResults()
+		v, _ = v.FoldConstants()
+		v, _ = inlineExcept(v.BindArguments(), keep...)
+		v, borrowed := borrowInputs(v)
+		return memo.emitCandidate(v, trial, nil, nil, base.Map.StackBase != 0, borrowed, base.Map.HelperStack, true, 0)
+	}
+	ref, err := emit(q)
+	if err != nil {
+		return nil
+	}
+	failed := false
+	build := func(choices []ir.SpeedSite) (Output, bool) {
+		v, _, _ := speedProgram(p, choices)
+		if v == nil {
+			return Output{}, false
+		}
+		v, err := v.Evaluate()
+		if err != nil {
+			return Output{}, false
+		}
+		out, err := emit(v)
+		if err != nil {
+			failed = true
+		}
+		return out, err == nil
+	}
+	report := &SpeedReport{Weights: weights}
+	_, plan := (speedSearch{edits, build}).selectSpeed(ref, report, nil, nil)
+	if failed {
+		// A fixed stack or inlining choice may prevent a legal placement.
+		return nil
+	}
+	return plan
 }
