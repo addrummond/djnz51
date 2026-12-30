@@ -204,6 +204,38 @@ void main(void) {count = printf("x=%c", ch);}
 	}
 }
 
+// Constant format dispatch benefits from peeling, but expanding the
+// output loop duplicates a call and an EOF check for every character.
+func TestStdioMixedTableLoops(t *testing.T) {
+	m := deviceMachine(t, "efm8sb10f8g", `
+#include <stdio.h>
+volatile unsigned char ch, limit;
+unsigned char output[32], used;
+[[djnz51::putchar]] static int write_byte(int c) {
+    if (used == limit) return EOF;
+    output[used++] = c;
+    return c;
+}
+void main(void) {
+    printf("x=%c", ch);
+    puts("abcdefghijklmnop");
+}
+`)
+	if len(m.out.Image) > 250 {
+		t.Fatalf("expected specialized printf and a compact puts loop: %d bytes", len(m.out.Image))
+	}
+	const want = "x=Qabcdefghijklmnop\n"
+	for limit := 3; limit <= len(want); limit++ {
+		m.start()
+		m.write("ch", 'Q')
+		m.write("limit", uint64(limit))
+		m.until("@halt")
+		if got := string(m.slot("output")[:m.read("used")]); got != want[:limit] {
+			t.Fatalf("limit %d: got %q, want %q", limit, got, want[:limit])
+		}
+	}
+}
+
 func TestStdioInputOutput(t *testing.T) {
 	m := deviceMachine(t, "efm8sb10f8g", `
 #include <stdio.h>

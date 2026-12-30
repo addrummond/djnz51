@@ -388,10 +388,21 @@ The trial considers nonrecursive helpers of up to 2,048 IR instructions
 with a table of at most 64 bytes. It bounds expansion to 65,536 combined
 instructions and temporaries per helper. The last copy still loops. If
 analysis reaches it, the compiler keeps the original body. Otherwise it
-removes dead branches, checks the resulting IR and compares complete
-images. Repeating an expensive conversion can favor the original loop.
-The linked cache includes the specialized instructions so an edit to
-table data also invalidates constants derived from those bytes.
+removes dead branches and checks the resulting IR.
+
+The backend estimates each helper’s machine-code size by emitting the
+original and fully expanded programs with the same placement strategy,
+register allocation and outlining. It tries one set of helpers whose
+bodies do not grow and a second set allowing up to 50% growth per helper.
+Small increases can save space elsewhere through shared code or removal
+of tables. This lets `printf` specialize format dispatch while `puts`
+keeps its loop for long messages. If either estimate fails, the full
+expansion remains a candidate. The search compares complete linked images
+against the original, including startup, tables and stack reservations.
+
+Each subset recomputes caller facts because keeping a loop can change
+which arguments are known. The linked cache key includes every candidate
+so a table edit invalidates instructions derived from its bytes.
 
 ## Partially known integers
 

@@ -203,7 +203,7 @@ func TestTableLoopRuntimeBranches(t *testing.T) {
         unsigned char wrapper(const char *p) {return decode(p);}
         void main(void){output=wrapper("aba");}
     `)
-	q := p.SpecializeTables()
+	q, _ := p.SpecializeTables(nil)
 	if q == p {
 		t.Fatal("missed constant command loop")
 	}
@@ -238,7 +238,8 @@ func TestTableLoopVariableOffset(t *testing.T) {
         int scan(const char *s) {int n=0;while(*s++) n++;return n;}
         void main(void){output=scan("abc"+(input&1));}
     `)
-	for _, program := range []*Program{p, p.SpecializeTables()} {
+	q, _ := p.SpecializeTables(nil)
+	for _, program := range []*Program{p, q} {
 		for n := uint64(0); n <= 1; n++ {
 			m := newMachine(program)
 			m.mem["input"] = n

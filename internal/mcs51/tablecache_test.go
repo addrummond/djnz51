@@ -153,7 +153,8 @@ func TestTableLoopCacheEdit(t *testing.T) {
             }
         }
         void pass(const char *p){emit(p);}
-        void main(void){pass("ab!");}
+        void copy(const char *s){while (*s) output=*s++;}
+        void main(void){pass("ab!"); copy("0123456789abcdef");}
     `
 	for _, literal := range []string{"ab!", "xy!", "x!y"} {
 		units := []ir.Unit{{Name: "console.c", Source: []byte(strings.Replace(src, "ab!", literal, 1))}}
@@ -166,5 +167,49 @@ func TestTableLoopCacheEdit(t *testing.T) {
 			t.Fatal(err)
 		}
 		compareArtifacts(t, got, want)
+	}
+}
+
+// Supply byte estimates directly so the cutoff is independent of layout.
+func TestTableExpansionBudget(t *testing.T) {
+	p, err := ir.Parse([]byte(`
+        volatile unsigned char out;
+        void small(const char *s){while (*s) out=*s++;}
+        void medium(const char *s){while (*s) out=*s++;}
+        void large(const char *s){while (*s) out=*s++;}
+        void main(void){
+            small("ab");
+            medium("abcdefgh");
+            large("abcdefghijklmnopqrstuvwx");
+        }
+    `))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, names := p.SpecializeTables(nil)
+	if len(names) != 3 {
+		t.Fatalf("expected three eligible loops, got %v", names)
+	}
+	variants := selectTableVariants(p, full, names,
+		map[string]int{"small": 20, "medium": 20, "large": 20},
+		map[string]int{"small": 16, "medium": 30, "large": 31})
+	if len(variants) != 2 {
+		t.Fatalf("got %d table variants, want two", len(variants))
+	}
+	for j, q := range variants {
+		for _, f := range q.Funcs {
+			if f.Name == "main" {
+				continue
+			}
+			loop := false
+			for _, i := range f.Code {
+				if i.Op == ir.OpLookup {
+					loop = true
+				}
+			}
+			if want := f.Name == "large" || j == 1 && f.Name == "medium"; loop != want {
+				t.Errorf("variant %d %s: retained lookup=%v, want %v", j, f.Name, loop, want)
+			}
+		}
 	}
 }

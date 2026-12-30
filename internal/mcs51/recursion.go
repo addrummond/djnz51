@@ -26,10 +26,10 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 	if len(p.ThreadRoots) > 0 {
 		build := func(t *ir.Program) (Output, error) { return memo.measureThreads(t, trial) }
 		out, err := sizeRecursion(q, build)
-		if t := q.SpecializeTables(); t != q {
+		for _, t := range memo.tableVariants(q, trial) {
 			opt, fail := sizeRecursion(t, build)
 			if fail == nil && (err != nil || compareImages(opt, out) < 0) {
-				return opt, nil
+				out, err = opt, nil
 			}
 		}
 		return out, err
@@ -120,9 +120,7 @@ func (memo *searchMemo) comparePrograms(p, q *ir.Program, trial bool) (Output, e
 		}
 		variants = append(variants, shared)
 	}
-	if t := q.SpecializeTables(); t != q {
-		variants = append(variants, t)
-	}
+	variants = append(variants, memo.tableVariants(q, trial)...)
 	if bits != q {
 		variants = append(variants, bits)
 	}

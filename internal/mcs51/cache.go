@@ -250,7 +250,7 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		if evaluated != indexed {
 			template = linkedKey(template, evaluated)
 		}
-		if specialized := evaluated.SpecializeTables(); specialized != evaluated {
+		for _, specialized := range memo.tableVariants(evaluated, opts.Trial) {
 			template = linkedKey(template, specialized)
 		}
 	}

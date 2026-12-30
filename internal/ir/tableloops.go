@@ -5,9 +5,11 @@ import "slices"
 // Separate iterations of a table interpreter before joining branch facts.
 // Only the outer loop is peeled. Calls, data-dependent branches and inner
 // loops remain ordinary control flow, including early error returns.
-func (p *Program) SpecializeTables() *Program {
+// A nil selection tries every helper. Report the changed names so the
+// backend can price the expansions and request a narrower selection.
+func (p *Program) SpecializeTables(selected map[string]bool) (*Program, []string) {
 	if len(p.Tables) == 0 {
-		return p
+		return p, nil
 	}
 	type loop struct{ start, end, n int }
 	lengths := map[string]int{}
@@ -17,10 +19,13 @@ func (p *Program) SpecializeTables() *Program {
 		}
 	}
 	if len(lengths) == 0 {
-		return p
+		return p, nil
 	}
 	loops := map[int]loop{}
 	for j, f := range p.Funcs {
+		if selected != nil && !selected[f.Name] {
+			continue
+		}
 		if f.Name == "main" || f.Recursion != nil || len(f.Code) > 2048 {
 			continue
 		}
@@ -44,7 +49,7 @@ func (p *Program) SpecializeTables() *Program {
 		}
 	}
 	if len(loops) == 0 {
-		return p
+		return p, nil
 	}
 	e := newEvaluator(p)
 	q := *p
@@ -52,7 +57,7 @@ func (p *Program) SpecializeTables() *Program {
 	q.Unreachable = slices.Clone(p.Unreachable)
 	q.Funcs = slices.Clone(p.Funcs)
 	args := map[string][]knownBits{}
-	changed := false
+	var changed []string
 	for _, j := range p.callerOrder() {
 		f := &q.Funcs[j]
 		a := args[f.Name]
@@ -65,7 +70,7 @@ func (p *Program) SpecializeTables() *Program {
 				*f = q.removeEmptyBranches(g)
 				// Discard temporary slots from pruned iterations.
 				denseTemps(f)
-				changed = true
+				changed = append(changed, f.Name)
 			}
 		}
 		if e.steps <= 0 {
@@ -74,18 +79,18 @@ func (p *Program) SpecializeTables() *Program {
 		values, live := e.flow(f, a, nil)
 		joinCallArgs(args, f, values, live, true)
 	}
-	if !changed {
-		return p
+	if len(changed) == 0 {
+		return p, nil
 	}
 	q.Unused = slices.Clone(p.Unused)
 	if q.reachable(nil) != nil {
-		return p
+		return p, nil
 	}
 	q.pruneTables()
 	if q.Verify() != nil {
-		return p
+		return p, nil
 	}
-	return &q
+	return &q, changed
 }
 
 // Branches entering from outside always target the first copy. Every

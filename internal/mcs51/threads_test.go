@@ -526,6 +526,11 @@ func TestThreadStressImages(t *testing.T) {
 				t.Fatalf("unexpected timing: %+v", s)
 			}
 			if tc.file == "digits.c" {
+				// The format interpreter should specialize without expanding
+				// every diagnostic string into separate putchar calls.
+				if len(out.Image) > 6300 {
+					t.Fatalf("digits image grew to %d bytes", len(out.Image))
+				}
 				if out.Map.Scheduler.SharedBytes == 0 || out.Map.FunctionBytes["vprintf.irq1"] != 0 {
 					t.Fatal("expected one shared formatter")
 				}
