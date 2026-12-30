@@ -4,9 +4,9 @@
 //
 // From the repository root, choose the command for your board.
 // EFM8SB1
-//   djnz51 -target efm8sb10f8g -threads 2 -html -o digits.hex benchmarks/threads/digits.c
+//   djnz51 -target efm8sb10f8g -max-threads 2 -html -o digits.hex benchmarks/threads/digits.c
 // SLSTK2022A
-//   djnz51 -target efm8bb31f64g -threads 2 -html -o digits.hex benchmarks/threads/digits.c
+//   djnz51 -target efm8bb31f64g -max-threads 2 -html -o digits.hex benchmarks/threads/digits.c
 //
 // For C2 semihosting instead of UART0, add -semihosting before -html.
 // Open digits.hex.html in a browser to run the simulator. See docs/threads.md.
@@ -20,13 +20,11 @@
 #include <float24.h>
 #include <threads.h>
 #include <djnz51/threads.h>
-#include <stdatomic.h>
 #include <stdio.h>
 
 const unsigned djnz51_tick_hz = 5000;
 const unsigned djnz51_quantum = 1;
 
-atomic_bool pi_ready;
 mtx_t console;
 _Thread_local char digits[16];
 
@@ -143,13 +141,8 @@ void print_result(const char *name) {
         digits[j] += '0';
     digits[13] = 0;
 
-    // Mark a contended line with a star and let the other writer finish.
-    unsigned char separator = ' ';
-    if (mtx_trylock(&console) == thrd_busy) {
-        separator = '*';
-        mtx_lock(&console);
-    }
-    printf("%s%d%c%c.%s\r\n", name, seq, separator, digits[0], &digits[1]);
+    mtx_lock(&console);
+    printf("%s%d %c.%s\r\n", name, seq, digits[0], &digits[1]);
     mtx_unlock(&console);
     if (++seq == 10) seq = 0;
 }
@@ -157,7 +150,6 @@ void print_result(const char *name) {
 int pi_thread(void *arg) {
     for (;;) {
         calculate_pi();
-        pi_ready = true;
         print_result("pi");
     }
 }
@@ -174,8 +166,6 @@ void main(void) {
 
     for (;;) {
         calculate_e();
-        // Let both threads contend for the console on the first round.
-        while (!pi_ready) {}
         print_result("e");
     }
 }

@@ -12,7 +12,7 @@ once. Include workers that have returned but haven't been joined or
 detached. For one worker, start with two slots.
 
 ```sh
-djnz51 -target efm8sb10f8g -threads 2 \
+djnz51 -target efm8sb10f8g -max-threads 2 \
   -html -o threads.hex benchmarks/threads/sb1.c
 ```
 
@@ -20,7 +20,7 @@ Open `threads.hex.html`, select **Simulator** and run to a breakpoint
 on the final loop after `done = result;`. Inspect `done` and `exchanges`
 under **Go to symbol**. Expect hex `2A` (the returned value 42) and
 `20` (32 exchanges). With two slots the example switches every tick.
-Try `-threads 3` for a spare slot and a five-tick slice.
+Try `-max-threads 3` for a spare slot and a five-tick slice.
 
 If the pool is full, `thrd_create` returns `thrd_nomem`. Check the result
 before using the handle. A larger pool reserves more RAM even when slots
@@ -28,7 +28,7 @@ are idle. Check the [memory map](#reading-the-map) after resizing it.
 
 | Option | Meaning |
 | --- | --- |
-| `-threads N` | 2 to 16 slots, subject to available DATA, stack, XDATA and flash. Zero disables threading by default. |
+| `-max-threads N` | 2 to 16 slots, subject to available DATA, stack, XDATA and flash. Zero disables threading by default. |
 | `-fast-switch` | Unroll stack transfers in pairs and fixed frame transfers in groups of up to four. Uses extra flash. See [simulated timings](development/threads.md#timing-probes). |
 
 Threaded builds define `__DJNZ51_THREADS` with the slot count.
@@ -81,7 +81,7 @@ For the BB3 simulator, substitute `-target efm8bb31f64g`. Both builds
 use the [bundled timer and UART0 models](simulator.md#peripheral-plugins).
 
 ```sh
-djnz51 -target efm8sb10f8g -threads 2 \
+djnz51 -target efm8sb10f8g -max-threads 2 \
   -html -o digits.hex benchmarks/threads/digits.c
 ```
 
@@ -109,7 +109,7 @@ command replaces the application on an SB1 via the default USB adapter.
 [Check the target and dry run](hardware.md#before-writing-flash) first.
 
 ```sh
-djnz51 -target efm8sb10f8g -threads 2 \
+djnz51 -target efm8sb10f8g -max-threads 2 \
   -semihosting -o digits-c2.hex benchmarks/threads/digits.c
 djnz51 c2 flash -target efm8sb10f8g -dry-run digits-c2.hex
 djnz51 c2 flash -semihosting digits-c2.hex
@@ -119,20 +119,21 @@ The default buffer fits a complete line. The newline stops the CPU
 while the debugger copies the line. Timer 2 can still preempt a writer
 while it fills the shared buffer, so both builds hold the same lock.
 
-Here are the first lines from a board run.
+The SB1 simulator printed these first eight lines.
 
 ```text
-pi0 3.141592653589
-e0*2.718281828459
+e0 2.718281828459
 e1 2.718281828459
 e2 2.718281828459
 e3 2.718281828459
-pi1 3.141592653589
+e4 2.718281828459
+e5 2.718281828459
+pi0 3.141592653589
+e6 2.718281828459
 ```
 
 The digit after each name counts results modulo ten. The e series takes
-fewer steps, so several e lines usually appear between π lines. The
-`*` in `e0` means the e thread tried to print while π held the lock.
+fewer steps, so several e lines usually appear between π lines.
 
 ### How it works
 
@@ -150,12 +151,10 @@ fewer steps, so several e lines usually appear between π lines. The
   flag. Each thread calls `printf` once per line. The compiler can follow
   the constant format string at compile time while leaving the digits and
   UART writes to the running program.
-* **One console, two writers.** The e thread waits for the atomic
-  boolean `pi_ready` so both threads try to print together.
-  Each writer calls `mtx_trylock` to take the console mutex. If it's
-  busy, the writer marks its line with `*` and calls `mtx_lock` to
-  block. The owner finishes its `printf` and calls `mtx_unlock` after
-  the newline, waking the waiting writer.
+* **One console, two writers.** Each thread calls `mtx_lock` before
+  `printf` and `mtx_unlock` after the newline. If the other thread is
+  printing, the caller blocks until it can take the mutex. This keeps
+  each line intact even if Timer 2 interrupts a writer.
 * **One saved stack in XDATA.** Open `digits.hex.html` and inspect the scheduler
   slots. The running thread uses the hardware stack in internal RAM.
   The suspended thread keeps its stack and arithmetic temporaries in

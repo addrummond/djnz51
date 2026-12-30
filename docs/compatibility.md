@@ -29,7 +29,7 @@ It does not implement the full C11 or C23 standard. See
 
 djnz51 excludes digraphs, trigraphs and wide-character literals. Complex
 arithmetic is optional in C11 and djnz51 defines `__STDC_NO_COMPLEX__`.
-[C11 threads](threads.md) require a slot count via `-threads` and a
+[C11 threads](threads.md) require a slot count via `-max-threads` and a
 `djnz51_tick_hz` definition in the firmware.
 
 The dialect reserves C23 keywords such as `bool`, `true`, `false` and

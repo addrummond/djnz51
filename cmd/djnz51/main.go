@@ -53,7 +53,7 @@ func compile(args []string) error {
 	semihost := fs.Bool("semihosting", false, "buffer stdout for an EFM8 C2 breakpoint")
 	capacity := fs.Int("semihosting-buffer", 32, "semihosted stdout capacity in bytes (1..127)")
 	fastSwitch := fs.Bool("fast-switch", false, "unroll thread stack and frame transfers at the cost of flash")
-	threads := fs.Int("threads", 0, "thread slots including main (0 disables threads)")
+	threads := fs.Int("max-threads", 0, "maximum thread slots including main (2..16, 0 disables threads)")
 	recursionStack := fs.Int("recursion-stack", 0, "XDATA bytes per recursive execution context (0 uses bounded frames)")
 	speed := fs.Int("speed", 3, "maximum hot function level (0 disables speed hints, 1–3 cap them)")
 	profilePath := fs.String("profile", "", "weight hot functions using djnz51 sim -json from a -speed=0 build")

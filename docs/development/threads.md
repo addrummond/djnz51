@@ -183,7 +183,7 @@ Build [the SB1 example](../../benchmarks/threads/sb1.c) with two slots.
 This selects a 1,000 Hz tick and a one-tick quantum.
 
 ```sh
-djnz51 -target efm8sb10f8g -threads 2 -html -o sb1.hex benchmarks/threads/sb1.c
+djnz51 -target efm8sb10f8g -max-threads 2 -html -o sb1.hex benchmarks/threads/sb1.c
 ```
 
 Follow the [preflight checks](../hardware.md#before-writing-flash).
@@ -229,9 +229,9 @@ python3 benchmarks/threads/check_digits.py < capture.bin
 ```
 
 The checker compares each line against the truncated host constants,
-checks each thread’s sequence modulo ten and requires at least one
-contended write. A missing initial line or a partial final line can
-indicate that the capture started late or stopped mid-write.
+checks each thread’s sequence modulo ten and requires at least two
+complete lines from each thread. A missing initial line or a partial final
+line can indicate that the capture started late or stopped mid-write.
 `TestThreadStressImages` checks that the firmware links on the SB1.
 
 ## Busy Bee hardware probes
@@ -246,7 +246,7 @@ XDATA uses `-xram`, and multi-byte values are little-endian.
 ### Preemption and interrupt nesting
 
 ```sh
-djnz51 -target efm8bb31f64g -threads 16 -o ring.hex benchmarks/threads/bb3.c
+djnz51 -target efm8bb31f64g -max-threads 16 -o ring.hex benchmarks/threads/bb3.c
 djnz51 c2 flash -target efm8bb31f64g ring.hex
 sleep 85
 djnz51 c2 debug -iram 0:256 -xram 0:64
@@ -269,7 +269,7 @@ Try `-D HZ=20000` or `-D HZ=30000` and adjust the wait accordingly.
 ### Foreground throughput
 
 ```sh
-djnz51 -target efm8bb31f64g -threads 2 -D HZ=5000 -o rate.hex benchmarks/threads/bb3_rate.c
+djnz51 -target efm8bb31f64g -max-threads 2 -D HZ=5000 -o rate.hex benchmarks/threads/bb3_rate.c
 djnz51 c2 flash -target efm8bb31f64g rate.hex
 sleep 2
 djnz51 c2 debug -iram 0:128
@@ -285,11 +285,11 @@ board during the timed interval.
 ### Floating-point preemption
 
 The BB3 build uses `float24_t` for both series and sends output over
-the kit's virtual serial port. Capture from reset so the checker sees
-the initial lock contention. Extend the capture if necessary.
+the kit's virtual serial port. Capture from reset until both
+threads have printed at least twice. End on a complete line.
 
 ```sh
-djnz51 -target efm8bb31f64g -threads 2 -o digits.hex benchmarks/threads/digits.c
+djnz51 -target efm8bb31f64g -max-threads 2 -o digits.hex benchmarks/threads/digits.c
 djnz51 c2 flash -target efm8bb31f64g -console -duration 40s digits.hex > capture.bin
 python3 benchmarks/threads/check_digits.py < capture.bin
 ```

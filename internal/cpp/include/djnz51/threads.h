@@ -1,7 +1,7 @@
 #ifndef __DJNZ51_SCHEDULER_H
 #define __DJNZ51_SCHEDULER_H
 #ifndef __DJNZ51_THREADS
-#error requires -threads
+#error requires -max-threads
 #endif
 extern const unsigned djnz51_tick_hz;
 extern const unsigned djnz51_quantum;

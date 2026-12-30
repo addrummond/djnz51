@@ -1,7 +1,7 @@
 #ifndef __DJNZ51_THREADS_H
 #define __DJNZ51_THREADS_H
 #ifndef __DJNZ51_THREADS
-#error requires -threads
+#error requires -max-threads
 #endif
 #include <time.h>
 typedef unsigned char thrd_t;

@@ -17,7 +17,7 @@ func (o Options) threadDefines() []string {
 
 func (o Options) threadRuntime() (ir.Unit, error) {
 	if o.Threads < 2 || o.Threads > 16 || len(o.Interrupts) != 0 {
-		return ir.Unit{}, fmt.Errorf("threads require -threads 2..16 and firmware interrupts")
+		return ir.Unit{}, fmt.Errorf("threads require -max-threads 2..16 and firmware interrupts")
 	}
 	var sources *cpp.Sources
 	if o.Listing != nil {

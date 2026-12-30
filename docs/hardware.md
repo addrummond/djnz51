@@ -611,7 +611,7 @@ targets the EFM8SB10F8G. Build the image and map, check the dry run,
 then run the final command to program and capture.
 
 ```sh
-djnz51 -target efm8sb10f8g -threads 2 -semihosting -o digits.hex benchmarks/threads/digits.c
+djnz51 -target efm8sb10f8g -max-threads 2 -semihosting -o digits.hex benchmarks/threads/digits.c
 djnz51 c2 flash -transport pico -pico "$port" -target efm8sb10f8g -dry-run digits.hex
 djnz51 c2 flash -transport pico -pico "$port" -semihosting digits.hex
 ```
