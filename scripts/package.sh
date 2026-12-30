@@ -55,15 +55,21 @@ cp "$@" "$dir/"
 cat > "$dir/README.txt" <<EOF
 djnz51 $version simulator plugins
 
-sb1.wasm       EFM8SB1 (built in)
-bb3.wasm       EFM8BB31F64G (built in)
-mailbox.wasm   Example device for plugin developers
+djnz51 embeds sb1.wasm for EFM8SB1 and bb3.wasm for EFM8BB31F64G.
+It selects the matching model automatically. You can simulate these
+targets without this archive or the -sim-plugin flag.
 
-From the directory containing plugins/, run an SB1 image with
+To try a standalone plugin, run this from the directory containing plugins/
   djnz51 sim -target efm8sb10f8g -sim-plugin plugins/sb1.wasm firmware.hex
 
+mailbox.wasm is a standalone example for plugin developers. Its Go source is at
+$source_url/internal/peripheral/testdata/mailbox/main.go
+
+Using plugins
 $source_url/docs/simulator.md#peripheral-plugins
-$source_url/docs/development/simulator-plugins.md
+
+Building and testing the mailbox example
+$source_url/docs/development/simulator-plugins.md#implementing-another-device
 EOF
 (cd "$work" && zip -qr - plugins) > "$out/$plugins"
 mkdir "$work/test"

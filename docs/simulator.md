@@ -200,16 +200,16 @@ described below. Unconnected analog inputs return zero and unconnected
 SMBus devices do not acknowledge. Other targets default to CPU-only
 simulation. Semihosting works independently on EFM8.
 
-The default models are built in. To get standalone copies, download
+The djnz51 executable includes both models. To get standalone copies, download
 `djnz51-<version>-plugins.zip` from the same [GitHub release](https://github.com/addrummond/djnz51/releases)
 as your compiler. The ZIP works on all platforms. Extract it in your
 project directory to get these files.
 
-| File | Model |
+| File | Description |
 | --- | --- |
 | `plugins/sb1.wasm` | EFM8SB1 |
 | `plugins/bb3.wasm` | EFM8BB31F64G |
-| `plugins/mailbox.wasm` | [Example device](development/simulator-plugins.md#implementing-another-device) for plugin developers |
+| `plugins/mailbox.wasm` | [Example device](development/simulator-plugins.md#implementing-another-device) for plugin developers ([Go source](../internal/peripheral/testdata/mailbox/main.go)) |
 
 With [hello.c](README.md#first-build) and the extracted `plugins/` directory
 side by side, try selecting the SB1 model explicitly.
