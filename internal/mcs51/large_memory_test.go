@@ -347,3 +347,40 @@ func TestMultiPageVLA(t *testing.T) {
 		}
 	}
 }
+
+func TestVariadicAddressSpaces(t *testing.T) {
+	for _, dev := range []string{"efm8ub2", "efm8lb1"} {
+		m := deviceMachine(t, dev, `
+#include <stdarg.h>
+[[djnz51::idata]] char a[2];
+[[djnz51::xdata]] char b[2];
+volatile unsigned char choose, result;
+unsigned char read_args(va_list ap) {
+    const char *s=va_arg(ap,const char*);
+    int skip=va_arg(ap,int);
+    if(skip) s=va_arg(ap,const char*);
+    return s[1];
+}
+unsigned char forward(int n,...) {
+    va_list ap;
+    va_start(ap,n);
+    unsigned char v=read_args(ap);
+    va_end(ap);
+    return v;
+}
+void main(void) {
+    a[1]=17;
+    b[1]=31;
+    if(choose&2) result=forward(0,"AZ",choose&1,a);
+    else result=forward(0,b,choose&1,"CD");
+}`)
+		for input, want := range []uint64{31, 'D', 'Z', 17} {
+			m.start()
+			m.write("choose", uint64(input))
+			m.until("@halt")
+			if got := m.read("result"); got != want {
+				t.Fatalf("%s case %d got %d, want %d", dev, input, got, want)
+			}
+		}
+	}
+}

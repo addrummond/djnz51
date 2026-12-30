@@ -18,6 +18,13 @@ func (memo *searchMemo) tableVariants(p *ir.Program, trial bool) []*ir.Program {
 
 // Price all eligible readers together once, before choosing a layout.
 func (memo *searchMemo) readerCosts(p *ir.Program, selected map[string]bool, trial bool) map[string]ir.ReaderCost {
+	// Reader layout runs during linking, before mandatory assertions and
+	// metadata have been evaluated. Price only a legal emission baseline.
+	// The final layout owns any diagnostics from mandatory evaluation.
+	p, _, err := evaluationPair(p)
+	if err != nil {
+		return nil
+	}
 	full, names := p.SpecializeTables(selected)
 	if full == p {
 		return nil

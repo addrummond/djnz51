@@ -1,6 +1,7 @@
 package mcs51
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/addrummond/djnz51/internal/ir"
@@ -96,10 +97,74 @@ func (p plan) byteDemand(f ir.Func, spaces map[int]spaceMask) demand {
 			}
 		}
 		if len(slots) > 0 {
-			return p.propagateDemand(f, slots, spaces)
+			d = p.propagateDemand(f, slots, spaces)
 		}
 	}
+	if len(spaces) > 0 {
+		return p.cursorDemand(f, spaces, d)
+	}
 	return d
+}
+
+// An update such as cursor += 2 creates a cycle: a full-width store
+// demands a full-width load, even if every dereference needs one byte.
+// Try low-byte stores and accept only if all loads agree. The frame and
+// calling convention still reserve the full C representation.
+func (p plan) cursorDemand(f ir.Func, spaces map[int]spaceMask, original demand) demand {
+	var defs []int
+	var cursors map[string]int
+	for pc, space := range spaces {
+		i := f.Code[pc]
+		if i.Op != ir.OpIndLoad || i.Name != "" || (space != internalSpace && space != externalSpace) {
+			continue
+		}
+		if defs == nil {
+			defs = f.TempDefinitions()
+			cursors = map[string]int{}
+		}
+		if load := f.Code[defs[i.X]]; load.Op == ir.OpLoad {
+			cursors[load.Name] = 1
+		}
+	}
+	if len(cursors) == 0 {
+		return original
+	}
+	// Only ordinary scalar locals are private. A selected expression
+	// has its own emitter and does not consult byte demand.
+	slots := map[string]int{}
+	for _, l := range f.Locals {
+		if !l.Volatile && cursors[l.Name] != 0 {
+			slots[l.Name] = 1
+		}
+	}
+	for _, o := range f.Objects {
+		for _, name := range o.Members {
+			delete(slots, name)
+		}
+	}
+	end := -1
+	for pc, i := range f.Code {
+		if sel, ok := p.at[pc]; ok {
+			end = sel.end
+		}
+		if pc <= end || i.Op == ir.OpAddr || i.Op == ir.OpAsm || i.Volatile || i.Atomic != nil {
+			delete(slots, i.Name)
+		}
+		for _, base := range i.Bases {
+			delete(slots, base)
+		}
+	}
+	if len(slots) == 0 {
+		return original
+	}
+	maps.Copy(slots, original.narrow)
+	trial := p.propagateDemand(f, slots, spaces)
+	for _, i := range f.Code {
+		if i.Op == ir.OpLoad && slots[i.Name] > 0 && trial.need[i.Dst] > slots[i.Name] {
+			return original
+		}
+	}
+	return trial
 }
 
 func (p plan) propagateDemand(f ir.Func, narrow map[string]int, spaces map[int]spaceMask) demand {

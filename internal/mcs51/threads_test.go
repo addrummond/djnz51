@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/addrummond/djnz51/internal/emu"
+	"github.com/addrummond/djnz51/internal/ir"
 	"github.com/addrummond/djnz51/internal/target"
 )
 
@@ -530,11 +531,14 @@ func TestThreadStressImages(t *testing.T) {
 			if tc.file == "digits.c" {
 				// The format interpreter should specialize without expanding
 				// every diagnostic string into separate putchar calls.
-				if len(out.Image) > 6300 {
+				if len(out.Image) > 4050 {
 					t.Fatalf("digits image grew to %d bytes", len(out.Image))
 				}
 				if out.Map.Scheduler.SharedBytes == 0 || out.Map.FunctionBytes["vprintf.irq1"] != 0 {
 					t.Fatal("expected one shared formatter")
+				}
+				if n := out.Map.FunctionBytes["vprintf"]; n > 150 {
+					t.Fatalf("specialized formatter grew to %d bytes", n)
 				}
 				listed, err := CompileFilesWithOptions([]string{"../../benchmarks/threads/digits.c"}, nil, nil, Options{Target: dev, Threads: tc.slots, Listing: new(SourceListing)})
 				if err != nil {
@@ -554,7 +558,7 @@ func TestThreadStressImages(t *testing.T) {
 				}
 				// The UART hook accepts the low byte and always succeeds.
 				// Leave room for different register and page layouts.
-				if n := listed.Map.FunctionBytes["puts"]; n > 32 {
+				if n := listed.Map.FunctionBytes["puts"]; n > 22 {
 					t.Fatalf("expected a compact single-read puts loop, got %d bytes", n)
 				}
 				if !equalImage(listed.Image, out.Image) {
@@ -772,4 +776,13 @@ func TestThreadFrameLatency(t *testing.T) {
 			t.Logf("frame %d clocks %d flash %d XDATA %d", s.SharedBytes, c.Cycles-start, len(out.Image), m.Placement.ExternalEnd)
 		}
 	})
+}
+
+func TestSchedulerVolatileBytes(t *testing.T) {
+	m := Map{Scheduler: &Scheduler{Remaining: 90, Busy: 91}}
+	m.Placement.DirectEnd = 32
+	safe := registerInputs(&ir.Program{}, m, nil, nil, nil)
+	if safe.has(90) || safe.has(91) || !safe.has(89) || !safe.has(92) {
+		t.Fatal(safe)
+	}
 }

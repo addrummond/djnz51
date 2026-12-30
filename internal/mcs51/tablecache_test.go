@@ -261,3 +261,21 @@ func TestShortLiteralReader(t *testing.T) {
 		t.Fatalf("expected specialized literal writes:\n%s", m.out.Listing)
 	}
 }
+
+func TestReaderCostsRequireEvaluation(t *testing.T) {
+	const src = `volatile unsigned char result;
+	void emit(const char *s) { while (*s) result=*s++; }
+	void main(void) { __djnz51_consteval_assert(1); emit("a"); emit("b"); }`
+	m := buildTestImage(t, src)
+	m.start()
+	m.until("@halt")
+	if got := m.read("result"); got != 'b' {
+		t.Fatalf("last byte = %d", got)
+	}
+	for _, expr := range []string{"0", "result"} {
+		_, err := Compile([]byte(strings.Replace(src, "assert(1)", "assert("+expr+")", 1)), false)
+		if err == nil || !strings.Contains(err.Error(), "compile-time assertion") {
+			t.Fatalf("assert(%s): %v", expr, err)
+		}
+	}
+}

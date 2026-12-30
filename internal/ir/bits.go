@@ -107,6 +107,21 @@ func (e *evaluator) integerBits(f *Func, i Inst, v []knownBits) knownBits {
 		}
 		return r
 	case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe:
+		// Known bits bound each unsigned operand even at a loop header.
+		// Normalize to a strict comparison, optionally negating its result.
+		if !x.Signed() && !x.real() && i.Op != OpEq && i.Op != OpNe {
+			if i.Op == OpGt || i.Op == OpLe {
+				a, b = b, a
+			}
+			negate := i.Op == OpGe || i.Op == OpLe
+			less := x.mask()&^a.zero < b.one
+			if less || a.one >= x.mask()&^b.zero {
+				if less != negate {
+					return exactBits(t, 1)
+				}
+				return exactBits(t, 0)
+			}
+		}
 		if (i.Op == OpEq || i.Op == OpNe) && (a.zero&b.one|b.zero&a.one) != 0 {
 			if i.Op == OpEq {
 				return exactBits(t, 0)

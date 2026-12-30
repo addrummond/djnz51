@@ -2,6 +2,7 @@ package mcs51
 
 import (
 	"github.com/addrummond/djnz51/internal/ir"
+	"github.com/addrummond/djnz51/internal/place"
 	"strings"
 	"testing"
 )
@@ -153,6 +154,49 @@ func TestRankedFramePromotion(t *testing.T) {
 		}
 		if n := a.nodes[i]; n.op != op || n.args[0] != want {
 			t.Errorf("instruction %d: %s %v, want %s at %d", i, n.op, n.args, op, want)
+		}
+	}
+}
+
+func TestRegisterUpdates(t *testing.T) {
+	for _, op := range []string{"INCA", "DECA"} {
+		for _, tc := range []string{"dead", "live", "branch", "copy"} {
+			var a Asm
+			if tc == "branch" {
+				a.Jump("JZ", "update")
+			}
+			a.Emit("MOVAR", 2)
+			if tc == "branch" {
+				a.Label("update")
+			}
+			a.Emit(op)
+			dst := 2
+			if tc == "copy" {
+				dst = 3
+			}
+			a.Emit("MOVRA", dst)
+			if tc == "live" {
+				a.Emit("MOVDA", 10)
+			}
+			a.Emit("MOVDR", 11, dst)
+			a.Emit("RET")
+			reduceMoves(&a, &ir.Program{}, Map{RAM: 32, Placement: place.Result{DirectEnd: 32}})
+			want := op
+			if tc == "dead" || tc == "live" {
+				want = op[:3] + "R"
+			}
+			found := false
+			for i, n := range a.nodes {
+				if n.op.String() == want {
+					if tc == "live" && (i+1 == len(a.nodes) || a.nodes[i+1].op != opMOVAR || a.nodes[i+1].args[0] != dst) {
+						t.Fatalf("missing reload after %s: %v", want, a.nodes)
+					}
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("%s %s: expected %s, got %v", op, tc, want, a.nodes)
+			}
 		}
 	}
 }

@@ -52,7 +52,7 @@ func (memo *searchMemo) threadVariants(p *ir.Program, trial bool) (Output, error
 	var best Output
 	var err error
 	try := func(program *ir.Program, pcs []int) {
-		out, fail := memo.emitCandidate(program, trial, nil, nil, true, nil, 0, false, 0)
+		out, fail := memo.emitCandidate(program, trial, nil, nil, true, nil, 0, true, 0)
 		if fail != nil {
 			if err == nil {
 				err = fail

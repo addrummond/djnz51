@@ -380,11 +380,18 @@ inline int vprintf(const char *fmt, va_list args) {
             c = *fmt++;
             if (!wide && c == 's') {
                 const char *const s = va_arg(args, const char *);
-                unsigned n = 0;
-                while (n < (unsigned)precision && s[n]) ++n;
-                if (pad) while (width > n) { __DJNZ51_EMIT(' '); --width; }
-                for (unsigned i = 0; i < n; ++i) __DJNZ51_EMIT((unsigned char)s[i]);
-                while (width > n) { __DJNZ51_EMIT(' '); --width; }
+                // Only leading padding needs a lookahead, bounded by the field width.
+                if (pad && width) {
+                    unsigned n = 0;
+                    while (n < width && n < (unsigned)precision && s[n]) ++n;
+                    while (width > n) { __DJNZ51_EMIT(' '); --width; }
+                }
+                unsigned i = 0;
+                while ((precision < 0 || i < (unsigned)precision) && (c = (unsigned char)s[i])) {
+                    __DJNZ51_EMIT(c);
+                    ++i;
+                }
+                if (!pad) while (width > i) { __DJNZ51_EMIT(' '); --width; }
                 continue;
             }
             if (c == 'd' || c == 'i' || c == 'u' || c == 'x' || c == 'X' || c == 'o') {

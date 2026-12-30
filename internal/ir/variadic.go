@@ -67,6 +67,7 @@ func (p *lowerer) packArguments(id token, next func(bool) (token, int, bool)) in
 	d := pack.layout()
 	d.name, d.pos = base, id
 	p.defineObject(d)
+	p.fn.Objects[len(p.fn.Objects)-1].Variadic = true
 	return p.recordBase(directRecord(d), id)
 }
 
@@ -75,7 +76,7 @@ func (p *lowerer) lowerVAArg(list lvalue, typ Type, at token) int {
 	step := p.value(p.pointerType(), Inst{Op: OpConst, Value: uint64(typ.Width()), Line: at.Line})
 	next := p.value(p.pointerType(), Inst{Op: OpAdd, X: ptr, Y: step, Line: at.Line})
 	p.store(list, next, at)
-	return p.value(typ, Inst{Op: OpIndLoad, X: ptr, Line: at.Line, realVAArg: typ.real()})
+	return p.value(typ, Inst{Op: OpIndLoad, X: ptr, Line: at.Line, VAArg: true, realVAArg: typ.real()})
 }
 
 func (p *lowerer) promoteArgument(x int, at token) int {
