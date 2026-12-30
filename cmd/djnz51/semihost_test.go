@@ -146,7 +146,7 @@ func TestSemihosting(t *testing.T) {
 func TestSemihostDigits(t *testing.T) {
 	dir := t.TempDir()
 	hex := filepath.Join(dir, "digits.hex")
-	if err := run([]string{"-target", "efm8sb1", "-max-threads", "2", "-semihosting", "-html", "-o", hex, "../../benchmarks/threads/digits.c"}); err != nil {
+	if err := run([]string{"-target", "efm8sb1", "-max-threads", "2", "-DNDEBUG", "-semihosting", "-html", "-o", hex, "../../benchmarks/threads/digits.c"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := probe.LoadSemihostImage(hex, ""); err != nil {

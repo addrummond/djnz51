@@ -87,7 +87,7 @@ func compile(args []string) error {
 	var flags []string
 	for j := 0; j < len(args); j++ {
 		v := args[j]
-		if v == "--" || !strings.HasPrefix(v, "-") {
+		if v == "-" || v == "--" || !strings.HasPrefix(v, "-") {
 			flags = append(flags, args[j:]...)
 			break
 		}
@@ -95,7 +95,12 @@ func compile(args []string) error {
 			v = v[:2] + "=" + v[2:]
 		}
 		flags = append(flags, v)
-		if (v == "-D" || v == "-I" || v == "-o" || v == "-irq" || v == "-speed" || v == "-profile" || v == "-target" || v == "-sim-plugin") && j+1 < len(args) {
+		// Skip separate option values so a path like -Include stays literal.
+		f := fs.Lookup(strings.TrimLeft(v, "-"))
+		if f == nil || j+1 == len(args) {
+			continue
+		}
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
 			j++
 			flags = append(flags, args[j])
 		}

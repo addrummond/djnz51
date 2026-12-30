@@ -85,7 +85,7 @@ void main(void) { result = mask(input + PRIVATE); }
 unsigned char mask(unsigned char v){return v & MASK;}
 `)
 	output := filepath.Join(dir, "out.hex")
-	if err := runDevice([]string{"-I" + inc, "-DMASK=15", "-o", output, main, helper}); err != nil {
+	if err := runDevice([]string{"--recursion-stack", "0", "-I" + inc, "-trial", "-DMASK=15", "-o", output, main, helper}); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(output + ".map")

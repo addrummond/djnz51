@@ -154,14 +154,19 @@ int pi_thread(void *arg) {
     }
 }
 
+_Noreturn void startup_error(const char *message) {
+    puts(message);
+    for (;;) {}
+}
+
 void main(void) {
     start_peripherals();
     if (mtx_init(&console, mtx_plain) != thrd_success)
-        for (;;) {}
+        startup_error("mtx_init failed");
 
     thrd_t t;
     if (thrd_create(&t, pi_thread, 0) != thrd_success)
-        for (;;) {}
+        startup_error("thrd_create failed");
     start_tick_timer();
 
     for (;;) {
