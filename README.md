@@ -98,8 +98,8 @@ To try it without hardware, see [Installation](#installation) and the
 - Compile times can be fairly long due to extensive global optimization
   passes. Djnz51 is best suited to small codebases targeting microcontrollers
   with ≤16 KB internal ROM.
-- No debug builds. (I generally find them too big to be useful.) I've
-  prioritised good assembly listing and debug tooling instead.
+- No debug or unoptimized builds. (I generally find them too big to be
+  useful.) I've prioritised good assembly listing and debug tooling instead.
 - Compiler error reporting is rudimentary compared to GCC or Clang.
 - Bugs. Almost all optimizing compilers have bugs, and djnz51 is sure to be no
   exception. Though it's been subjected to a reasonable amount of
