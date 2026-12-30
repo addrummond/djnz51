@@ -158,7 +158,13 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 	if memo.stats != nil {
 		done = memo.stats.parse.measure()
 	}
-	p, err := ir.ParseUnitsWithModel(units, opts.Interrupts, ir.MemoryModel{Skipped: opts.skipped, Threads: opts.Threads, RecursionStack: opts.RecursionStack, FarPointers: opts.Target.FarPointers(), XDATABytes: opts.Target.AllocatableXDATA()})
+	p, err := ir.ParseUnitsWithModel(units, opts.Interrupts, ir.MemoryModel{
+		Skipped: opts.skipped, Threads: opts.Threads, RecursionStack: opts.RecursionStack,
+		FarPointers: opts.Target.FarPointers(), XDATABytes: opts.Target.AllocatableXDATA(),
+		ReaderCosts: func(p *ir.Program, selected map[string]bool) map[string]ir.ReaderCost {
+			return memo.readerCosts(p, selected, opts.Trial)
+		},
+	})
 	if done != nil {
 		done()
 	}

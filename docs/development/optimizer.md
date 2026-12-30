@@ -676,6 +676,15 @@ through it excludes that formal. The compiler considers larger groups
 first and assigns each literal to at most one table. The complete group
 must fit in 255 bytes so a one-past offset still fits in a byte.
 
+For groups that fit, the backend tries peeling the individual readers
+before constant evaluation can erase their original loops. It measures
+all eligible groups together using one fixed placement strategy for the
+original bodies and the expansions. A group keeps separate readers if
+every expansion succeeds and their combined machine-code size is smaller
+than the smallest original reader, a proxy for one shared loop. Ties
+and missing measurements favor pooling. This local estimate excludes
+call sites and literal data.
+
 The frontend reuses the syntax trees to lower the selected representation.
 Eligible readers of larger groups or named CODE tables can take a full
 address. If rebasing fails, the verified specialized program remains

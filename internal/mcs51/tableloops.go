@@ -2,14 +2,42 @@ package mcs51
 
 import "github.com/addrummond/djnz51/internal/ir"
 
-// Price the two sets of function bodies using a fixed placement strategy.
-// Use an isolated memo so search history and listing options cannot change
-// which variants participate in the linked cache key.
 func (memo *searchMemo) tableVariants(p *ir.Program, trial bool) []*ir.Program {
 	full, names := p.SpecializeTables(nil)
 	if full == p {
 		return nil
 	}
+	before, after := memo.tableSizes(p, full, trial)
+	// A failed placement under this strategy says nothing about other
+	// layouts. Leave the full candidate available to the normal search.
+	if before == nil || after == nil {
+		return []*ir.Program{full}
+	}
+	return selectTableVariants(p, full, names, before, after)
+}
+
+// Price all eligible readers together once, before choosing a layout.
+func (memo *searchMemo) readerCosts(p *ir.Program, selected map[string]bool, trial bool) map[string]ir.ReaderCost {
+	full, names := p.SpecializeTables(selected)
+	if full == p {
+		return nil
+	}
+	before, after := memo.tableSizes(p, full, trial)
+	costs := map[string]ir.ReaderCost{}
+	for _, name := range names {
+		a, ok := before[name]
+		b, found := after[name]
+		if ok && found {
+			costs[name] = ir.ReaderCost{Loop: a, Expanded: b}
+		}
+	}
+	return costs
+}
+
+// Price the two sets of function bodies using a fixed placement strategy.
+// Use an isolated memo so search history and listing options cannot change
+// which variants participate in the linked cache key.
+func (memo *searchMemo) tableSizes(p, full *ir.Program, trial bool) (map[string]int, map[string]int) {
 	probe := new(searchMemo)
 	if memo != nil {
 		probe.target = memo.target
@@ -21,13 +49,7 @@ func (memo *searchMemo) tableVariants(p *ir.Program, trial bool) []*ir.Program {
 		}
 		return out.Map.FunctionBytes
 	}
-	before, after := sizes(p), sizes(full)
-	// A failed placement under this strategy says nothing about other
-	// layouts. Leave the full candidate available to the normal search.
-	if before == nil || after == nil {
-		return []*ir.Program{full}
-	}
-	return selectTableVariants(p, full, names, before, after)
+	return sizes(p), sizes(full)
 }
 
 func selectTableVariants(p, full *ir.Program, names []string, before, after map[string]int) []*ir.Program {

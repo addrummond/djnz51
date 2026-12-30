@@ -8,8 +8,8 @@ import (
 )
 
 type readerGroup struct {
-	bases         []string
-	loop, escapes bool
+	bases, functions []string
+	loop, escapes    bool
 }
 
 // Inspect the formal before specialization replaces it with a concrete
@@ -36,9 +36,29 @@ func inspectReader(f Func, key string) *readerGroup {
 	return g
 }
 
+// ReaderCost estimates machine-code bytes for one fully peeled reader
+// and its original loop under the same placement strategy.
+type ReaderCost struct{ Loop, Expanded int }
+
+func (g *readerGroup) cheaperExpanded(costs map[string]ReaderCost) bool {
+	// The smallest original body is a conservative proxy for one shared loop.
+	shared, expanded := 0, 0
+	for _, name := range g.functions {
+		cost, ok := costs[name]
+		if !ok || cost.Loop <= 0 {
+			return false
+		}
+		if shared == 0 || cost.Loop < shared {
+			shared = cost.Loop
+		}
+		expanded += cost.Expanded
+	}
+	return expanded < shared
+}
+
 // Choose one representation for the whole group. A full address shares
 // the reader even when the one-past offset cannot fit in one byte.
-func (p *Program) readerLayout(groups map[string]*readerGroup) *addressPlan {
+func (p *Program) readerLayout(groups map[string]*readerGroup, model MemoryModel) *addressPlan {
 	plan := &addressPlan{full: map[string]bool{}, literalPools: map[string]string{}}
 	sizes := map[string]int{}
 	for _, t := range p.Tables {
@@ -52,6 +72,8 @@ func (p *Program) readerLayout(groups map[string]*readerGroup) *addressPlan {
 			}
 		}
 	}
+	var pooled []*readerGroup
+	candidates := map[string]bool{}
 	order := slices.Sorted(maps.Keys(groups))
 	slices.SortStableFunc(order, func(a, b string) int { return len(groups[b].bases) - len(groups[a].bases) })
 	for _, k := range order {
@@ -73,9 +95,23 @@ func (p *Program) readerLayout(groups map[string]*readerGroup) *addressPlan {
 			plan.full[k] = true
 			continue
 		}
+		pooled = append(pooled, g)
+		for _, f := range g.functions {
+			candidates[f] = true
+		}
 		name := "strings." + strings.TrimPrefix(g.bases[0], "literal.")
 		for _, b := range g.bases {
 			plan.literalPools[b] = name
+		}
+	}
+	if len(candidates) > 0 && model.ReaderCosts != nil {
+		costs := model.ReaderCosts(p, candidates)
+		for _, g := range pooled {
+			if g.cheaperExpanded(costs) {
+				for _, b := range g.bases {
+					delete(plan.literalPools, b)
+				}
+			}
 		}
 	}
 	return plan

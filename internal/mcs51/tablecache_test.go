@@ -219,7 +219,8 @@ func TestPooledLiteralCache(t *testing.T) {
  void emit(const char *p) { while (*p) output=*p++; }
  void main(void) { emit("alpha message"); emit("bravo message"); emit("delta message"); }`
 	c := buildCache{dir: t.TempDir()}
-	for _, s := range []string{src, strings.Replace(src, "bravo", "tango", 1)} {
+	short := strings.NewReplacer("alpha message", "a", "bravo message", "b", "delta message", "c").Replace(src)
+	for _, s := range []string{src, short, strings.Replace(src, "bravo", "tango", 1)} {
 		units := []ir.Unit{{Name: "app.c", Source: []byte(s)}}
 		stats := NewBuildStats()
 		want, err := (buildCache{}).measure(units, Options{Stats: stats})
@@ -227,9 +228,13 @@ func TestPooledLiteralCache(t *testing.T) {
 			t.Fatal(err)
 		}
 		if n := stats.search.calls.Load(); n != 1 {
-			t.Fatalf("got %d whole-program searches for a pooled reader", n)
+			t.Fatalf("got %d whole-program searches for a literal reader", n)
 		}
-		if want.Map.FunctionBytes["emit"] == 0 || want.Map.FunctionBytes["emit.base1"] != 0 {
+		if s == short {
+			if strings.Contains(want.Listing, " MOVC") {
+				t.Fatal("expected specialized writes")
+			}
+		} else if want.Map.FunctionBytes["emit"] == 0 || want.Map.FunctionBytes["emit.base1"] != 0 {
 			t.Fatal("expected a shared reader")
 		}
 		for _, opts := range []Options{{Listing: new(SourceListing)}, {}, {Listing: new(SourceListing)}} {
@@ -239,5 +244,20 @@ func TestPooledLiteralCache(t *testing.T) {
 			}
 			compareArtifacts(t, got, want)
 		}
+	}
+}
+
+func TestShortLiteralReader(t *testing.T) {
+	const src = `volatile unsigned char result;
+    void emit(const char *s) { while (*s) result = *s++; }
+    void main(void) { emit("a"); emit("b"); }`
+	m := buildTestImage(t, src)
+	m.start()
+	m.until("@halt")
+	if got := m.read("result"); got != 'b' {
+		t.Fatalf("last byte = %d", got)
+	}
+	if len(m.out.Image) > 24 || strings.Contains(m.out.Listing, " MOVC") {
+		t.Fatalf("expected specialized literal writes:\n%s", m.out.Listing)
 	}
 }

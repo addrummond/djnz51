@@ -144,6 +144,7 @@ type MemoryModel struct {
 	XDATABytes     int
 	Skipped        map[string][]int  // Inactive source lines by presumed filename.
 	KeepRAM        map[string]string // Explicit benchmark placement overrides.
+	ReaderCosts    func(*Program, map[string]bool) map[string]ReaderCost
 }
 
 func ParseUnitsWithModel(units []Unit, interrupts map[int]string, model MemoryModel) (*Program, error) {
@@ -183,7 +184,7 @@ func compileTrees(trees []syntaxUnit, interrupts map[int]string, checkOnly bool,
 	if err != nil {
 		return nil, err
 	}
-	layout := p.readerLayout(plan.readers)
+	layout := p.readerLayout(plan.readers, model)
 	if len(layout.literalPools) == 0 && len(layout.full) == 0 {
 		return p, nil
 	}

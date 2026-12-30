@@ -195,6 +195,7 @@ func (p *Program) resolvePointers(groups map[string]*readerGroup) error {
 						groups[key] = inspectReader(f, key)
 					}
 					g := groups[key]
+					g.functions = append(g.functions, f.Name)
 					if !slices.Contains(g.bases, name) {
 						g.bases = append(g.bases, name)
 					}

@@ -109,10 +109,11 @@ Static objects retain their identities across copies.
 
 When a loop reads bytes through a parameter and the address does not
 escape, the compiler can group several string literals in one CODE table.
-Callers pass a one-byte offset if the complete group, including terminators,
-fits in 255 bytes. Larger groups can share a reader by passing a full
-address. The compiler chooses the representation before optimizing the
-linked image.
+For groups up to 255 bytes including terminators, callers can pass a
+one-byte offset. The compiler keeps separate readers when it estimates
+that expanding all the loops costs fewer bytes than one shared loop.
+Larger groups can share a reader by passing a full address. The compiler
+chooses the representation before optimizing the linked image.
 
 For full pointer arguments, the compiler tracks which memory spaces
 can reach the reader through calls and copies. If every source is in
