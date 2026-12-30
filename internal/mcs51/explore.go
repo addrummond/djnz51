@@ -1,0 +1,371 @@
+package mcs51
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"sync"
+
+	"github.com/addrummond/djnz51/internal/ir"
+	"github.com/addrummond/djnz51/internal/place"
+)
+
+// Start with every eligible helper inlined. Each round tries keeping
+// one more helper out of line. Retain the best strict improvement and
+// stop when no further exclusion helps. The initial layouts remain
+// candidates throughout, including when a stack reservation fails.
+func (memo *searchMemo) explore(p *ir.Program, best Output, trial bool, hot hotSet) Output {
+	out, _ := memo.explorePaths(p, best, trial, hot, false)
+	return out
+}
+
+func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot hotSet, branch bool) (Output, Output) {
+	var cache spliceCache
+	if memo != nil {
+		cache = make(spliceCache)
+		memo.roots = make(map[string]*functionFacts, len(p.Funcs))
+		for _, f := range p.Funcs {
+			memo.roots[f.Name] = summarize(f)
+		}
+		defer func() { memo.roots = nil }()
+	}
+	all, allPC := inlineWith(p, cache, cache != nil, hot...)
+	keep := slices.Clone(hot)
+	variant := func(name string) (*ir.Program, []int) {
+		if name == "" {
+			return all, allPC
+		}
+		return inlineWith(p, cache, false, append(slices.Clip(keep), name)...)
+	}
+	names := inlineChoices(p, all)
+	// Keep the stack in direct RAM when the baseline has ample room.
+	upper := best.Map.StackBase != 0 || best.Map.RAM+best.Map.Stack+2*outlinePasses > 128
+	program := memo.roundProgram(p, trial, upper, hot)
+	initial := best
+	var choices []string
+	var second int
+	var runner *int
+	if branch {
+		choices = slices.Clone(names)
+		runner = &second
+	}
+	for len(names) > 0 {
+		key, first := memo.roundHint(names, keep)
+		next, winner := memo.searchRound(program, keep, names, variant, best, trial, upper, hot, first, runner)
+		runner = nil
+		if memo != nil && winner >= 0 {
+			memo.scores.record(key, winner)
+		}
+		best = next
+		if winner < 0 || names[winner] == "" {
+			break
+		}
+		keep = append(keep, names[winner])
+		names = slices.Delete(names, winner, winner+1)
+		if len(names) > 0 && names[0] == "" {
+			names = names[1:]
+		}
+	}
+	if second <= 0 || len(keep) == 0 || slices.Contains(keep, choices[second]) {
+		return best, Output{}
+	}
+
+	// Replay the greedy exclusions with the runner-up in first place.
+	// Keep the best prefix, then allow just one new exclusion round.
+	path := slices.Clone(keep)
+	path[0] = choices[second]
+	keep = nil
+	var prefix int
+	alt := initial
+	for _, name := range path {
+		next, winner := memo.inlineRound([]string{name}, variant, alt, trial, upper, hot, 0, nil)
+		keep = append(keep, name)
+		if winner >= 0 {
+			alt = next
+			prefix = len(keep)
+		}
+	}
+	if prefix == 0 {
+		return best, Output{}
+	}
+	keep = keep[:prefix]
+	remaining := slices.DeleteFunc(choices[1:], func(n string) bool { return slices.Contains(keep, n) })
+	if len(remaining) > 0 {
+		_, first := memo.roundHint(remaining, keep)
+		alt, _ = memo.searchRound(program, keep, remaining, variant, alt, trial, upper, hot, first, nil)
+	}
+	return best, alt
+}
+
+func inlineChoices(p, all *ir.Program) []string {
+	kept := map[string]bool{}
+	for _, f := range all.Funcs {
+		kept[f.Name] = true
+	}
+	names := []string{""} // Fully inlined candidate, evaluated only in round one.
+	for _, f := range p.Funcs {
+		if !kept[f.Name] {
+			names = append(names, f.Name)
+		}
+	}
+	return names
+}
+
+func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Program, []int), best Output, trial, upper bool, hot hotSet, first int, runner *int) (Output, int) {
+	var sizes []int
+	if runner != nil {
+		sizes = make([]int, len(names))
+	}
+	var mu sync.Mutex
+	winner := -1
+	all, _ := variant("")
+	instructions := 0
+	for _, f := range all.Funcs {
+		instructions += len(f.Code)
+	}
+	memo.parallel(len(names), searchParallelism(instructions), func(pos int) {
+		index := pos
+		if pos == 0 {
+			index = first
+		} else if pos <= first {
+			index--
+		}
+		name := names[index]
+		limit := 0
+		if memo != nil {
+			mu.Lock()
+			limit = candidateLimit(best, index, winner)
+			if runner != nil && limit > 0 {
+				limit = best.size() + inlineSlack + 1
+			}
+			mu.Unlock()
+		}
+		source, pcs := variant(name)
+		q, borrowed := borrowInputs(source)
+		// Budget one extra return address per outlining pass. The final
+		// control flow check also covers nested calls down different paths.
+		out, err := memo.emitCandidate(q, trial, nil, hot, upper, borrowed, 2*outlinePasses, true, limit)
+		if err != nil {
+			return
+		}
+		recordInline(out, source, pcs)
+		if runner != nil && fitsFlash(out) {
+			sizes[index] = out.size()
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		// Resolve ties in source order, independent of worker scheduling.
+		if c := compareImages(out, best); c < 0 || c == 0 && index < winner {
+			best, winner = out, index
+		}
+	})
+	// Nested helpers need a conservative stack reservation. Retry the
+	// winning inlining choice with the ordinary stack and no extra calls.
+	if winner >= 0 {
+		source, pcs := variant(names[winner])
+		q, borrowed := borrowInputs(source)
+		out, err := memo.emitCandidate(q, trial, nil, hot, false, borrowed, 0, true, 0)
+		if c := compareImages(out, best); err == nil && (c < 0 || c == 0 && out.Map.Stack < best.Map.Stack) {
+			recordInline(out, source, pcs)
+			best = out
+		}
+	}
+	if runner != nil {
+		*runner = nearExclusion(sizes, winner, best.size())
+	}
+	return best, winner
+}
+
+// Index zero is the fully inlined image and cannot seed an exclusion path.
+// Resolve equal sizes in source order regardless of completion order.
+const inlineSlack = 2
+
+func nearExclusion(sizes []int, winner, best int) int {
+	if winner <= 0 {
+		return 0
+	}
+	second := 0
+	for i, size := range sizes {
+		if i > 0 && i != winner && size >= best && size <= best+inlineSlack && (second == 0 || size < sizes[second]) {
+			second = i
+		}
+	}
+	return second
+}
+
+// Gaps between vectors count against flash even when they contain no data.
+func compareImages(candidate, best Output) int {
+	if best.Image == nil && best.probe == nil {
+		return -1
+	}
+	if fits := fitsFlash(candidate); fits != fitsFlash(best) {
+		if fits {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Compare(candidate.size(), best.size())
+}
+
+// Avoid sorting the entire address map for each candidate comparison.
+// CheckFlash builds detailed range diagnostics for the final image.
+func fitsFlash(out Output) bool {
+	if out.probe != nil {
+		return !out.probe.overflow
+	}
+	if len(out.Map.FixedCode) != 0 && out.checkFixedCode() != nil {
+		return false
+	}
+	limit := uint32(out.Map.Device().FlashBytes)
+	for addr := range out.Image {
+		if addr >= limit {
+			return false
+		}
+	}
+	return true
+}
+
+// A fitting incumbent only improves during the search. An older snapshot
+// can cost extra work, but cannot exclude a winner. Preserve equal sizes
+// for earlier source indices. An oversized image is never a safe bound.
+func candidateLimit(best Output, index, winner int) int {
+	if best.Image == nil && best.probe == nil || !fitsFlash(best) {
+		return 0
+	}
+	if index < winner {
+		return best.size() + 1
+	}
+	return best.size()
+}
+
+// The placement cost model counts accesses, but moving an indexed
+// array out of DATA can save direct instructions on many smaller objects.
+// Price each eviction on the winning call graph using actual linked bytes.
+func (memo *searchMemo) repack(p *ir.Program, best Output, trial bool, hot hotSet) Output {
+	if best.Image == nil || len(hot) != 0 || slices.ContainsFunc(p.Funcs, func(f ir.Func) bool {
+		return f.AccessWeight > 1 || slices.ContainsFunc(f.Code, func(i ir.Inst) bool { return i.Region != nil && i.Region.Memory })
+	}) {
+		return best
+	}
+	loc := best.Map.Placement.Locations
+	spilled := false
+	for _, g := range p.Globals {
+		if s := loc[g.Name].Space; s == place.IDATA || s == place.XDATA {
+			spilled = true
+			break
+		}
+	}
+	flags := bitCandidates(p)
+	if !spilled && len(flags) == 0 {
+		return best
+	}
+	var keep []string
+	for _, f := range p.Funcs {
+		if _, ok := best.Map.Frames[f.Name]; ok {
+			keep = append(keep, f.Name)
+		}
+	}
+	source, pcs := inlineExcept(p, keep...)
+	q, borrowed := borrowInputs(source)
+	measure := func(v *ir.Program) bool {
+		out, err := memo.emitCandidate(v, trial, nil, hot, best.Map.StackBase != 0, borrowed, best.Map.HelperStack, true, candidateLimit(best, 0, -1))
+		if err != nil || compareImages(out, best) >= 0 {
+			return false
+		}
+		out.Map.RAMRegions = best.Map.RAMRegions
+		recordInline(out, source, pcs)
+		best = out
+		return true
+	}
+	if spilled {
+		for _, o := range p.Objects {
+			if !o.Array || o.Size < 2 || p.RAMRegions[o.Name] != "" || loc[o.Name].Space != place.DATA {
+				continue
+			}
+			v := *q
+			v.RAMRegions = map[string]string{}
+			maps.Copy(v.RAMRegions, p.RAMRegions)
+			v.RAMRegions[o.Name] = "IDATA"
+			if measure(&v) {
+				q = &v
+			}
+		}
+	}
+	if len(flags) > 0 {
+		v := *q
+		v.Bools = flags
+		maps.Copy(v.Bools, p.Bools)
+		measure(&v)
+	}
+	return best
+}
+
+// Only use a bit for an ordinary byte if all its stores are proven
+// zero or one. The enum's declared range alone is insufficient.
+func bitCandidates(p *ir.Program) map[string]bool {
+	var bounds map[string]bound
+	var flags map[string]bool
+	for _, g := range p.Globals {
+		if g.Type != ir.Byte || g.Volatile || p.Bools[g.Name] || p.RAMRegions[g.Name] != "" {
+			continue
+		}
+		if bounds == nil {
+			bounds = scalarBounds(p)
+		}
+		if b, ok := bounds[g.Name]; ok && b <= 1 {
+			if flags == nil {
+				flags = map[string]bool{}
+			}
+			flags[g.Name] = true
+		}
+	}
+	for _, o := range p.Objects {
+		for _, name := range o.Members {
+			delete(flags, name)
+		}
+	}
+	return flags
+}
+
+// Longer temporary lifetimes can increase register pressure. Price the
+// actual linked result on the winning call graph, trying just the spilled
+// scalars separately so a costly unrelated rewrite cannot hide a saving.
+func (memo *searchMemo) forwardSlots(p *ir.Program, best Output, trial bool, hot hotSet, fixed map[string]string) Output {
+	if len(hot) != 0 {
+		return best
+	}
+	var keep []string
+	for _, f := range p.Funcs {
+		if _, ok := best.Map.Frames[f.Name]; ok {
+			keep = append(keep, f.Name)
+		}
+	}
+	source, pcs := inlineExcept(p, keep...)
+	upper, extra := best.Map.StackBase != 0, best.Map.HelperStack
+	var banks bankPlan
+	if best.schedule != nil {
+		banks = best.schedule.banks
+	}
+	try := func(v *ir.Program, mapping []int) {
+		if v == source {
+			return
+		}
+		q, borrowed := borrowInputs(v)
+		out, err := memo.emitBanked(q, trial, fixed, nil, upper, borrowed, extra, len(fixed) == 0, candidateLimit(best, 0, -1), banks)
+		if err != nil || compareImages(out, best) >= 0 {
+			return
+		}
+		recordInline(out, v, mapping)
+		remapMain(out, pcs)
+		best = out
+	}
+	if len(fixed) == 0 {
+		loc := best.Map.Placement.Locations
+		if best.Map.Placement.ExternalEnd > 0 || best.Map.Placement.IndirectEnd > 128 {
+			try(source.ForwardScalars(func(n string) bool { return loc[n].Space == place.XDATA || loc[n].Space == place.IDATA }))
+		}
+		try(source.ForwardScalars(nil))
+	}
+	try(source.ReuseValues())
+	return best
+}

@@ -1,0 +1,219 @@
+package mcs51
+
+import (
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/addrummond/djnz51/internal/ir"
+)
+
+// Threaded programs use a separate search from measureStorage. Compare
+// folded arithmetic here too, before deciding which frames to share.
+func (memo *searchMemo) measureThreads(p *ir.Program, trial bool) (Output, error) {
+	base, err := memo.threadVariants(p, trial)
+	if folded, pcs := p.FoldConstants(); folded != p {
+		opt, fail := memo.threadVariants(folded, trial)
+		if fail == nil && (err != nil || compareImages(opt, base) < 0) {
+			remapMain(opt, pcs)
+			return opt, nil
+		}
+	}
+	return base, err
+}
+
+// Compare complete linked images. The permanent-frame candidate needs
+// no extra XDATA or copy loops and remains available under RAM pressure.
+func (memo *searchMemo) threadVariants(p *ir.Program, trial bool) (Output, error) {
+	var best Output
+	var err error
+	try := func(program *ir.Program, pcs []int) {
+		out, fail := memo.emitCandidate(program, trial, nil, nil, true, nil, 0, false, 0)
+		if fail != nil {
+			if err == nil {
+				err = fail
+			}
+			return
+		}
+		if compareImages(out, best) < 0 {
+			remapMain(out, pcs)
+			best = out
+		}
+	}
+	variants := func(t *ir.Program, pcs []int) {
+		try(t, pcs)
+		shared := shareThreadCode(t, false)
+		if shared != t {
+			try(shared, pcs)
+		}
+		// Merging through a lock can enlarge the XDATA image, so keep
+		// the more conservative candidate available on small devices.
+		if more := shareThreadCode(t, true); more != t && !reflect.DeepEqual(more.Funcs, shared.Funcs) {
+			try(more, pcs)
+		}
+	}
+	variants(p, nil)
+	if inlined, pcs := inlineOnce(p); inlined != p {
+		variants(inlined, pcs)
+	}
+	if best.Image == nil && best.probe == nil {
+		try(swapThreadFrames(p), nil)
+	}
+	if best.Image == nil && best.probe == nil {
+		return Output{}, err
+	}
+	return best, nil
+}
+
+// Swap disjoint thread graphs through a common DATA window. Addressable
+// objects need a stable home even when a different thread holds the CPU.
+func swapThreadFrames(p *ir.Program) *ir.Program {
+	exposed := map[string]bool{}
+	for _, f := range p.Funcs {
+		for _, i := range f.Code {
+			if i.Op == ir.OpAddr {
+				exposed[i.Name] = true
+			}
+			for _, b := range i.Bases {
+				exposed[b] = true
+			}
+		}
+	}
+	selected := map[int]map[string]bool{}
+	for j, f := range p.Funcs {
+		for _, o := range f.Objects {
+			if exposed[o.Name] || slices.ContainsFunc(o.Members, func(n string) bool { return exposed[n] }) {
+				for _, n := range o.Members {
+					exposed[n] = true
+				}
+			}
+		}
+		for _, l := range f.Locals {
+			if exposed[l.Name] {
+				selected[j] = exposed
+				break
+			}
+		}
+	}
+	q := liftLocals(p, selected)
+	q.SwapThreadFrames = true
+	return q
+}
+
+// Merge matching thread specializations bottom up, after all IR passes
+// that assume disjoint roots. A shared callee can only call other shared
+// bodies. Interrupt handlers never participate in the scheduler's swap.
+func shareThreadCode(p *ir.Program, allowBarriers bool) *ir.Program {
+	index := map[string]int{}
+	for j, f := range p.Funcs {
+		index[f.Name] = j
+	}
+	q := *p
+	q.Funcs = slices.Clone(p.Funcs)
+	owners := map[string]string{}
+	replace := map[string]string{}
+	groups := map[string][]int{}
+	var visit func(string, string)
+	visit = func(name, root string) {
+		if owners[name] != "" {
+			return
+		}
+		owners[name] = root
+		j := index[name]
+		f := &q.Funcs[j]
+		copied := false
+		for pc, i := range f.Code {
+			if i.Op != ir.OpCall {
+				continue
+			}
+			visit(i.Name, root)
+			if r := replace[i.Name]; r != "" {
+				if !copied {
+					f.Code = slices.Clone(f.Code)
+					copied = true
+				}
+				f.Code[pc].Name = r
+			}
+		}
+		if name == root || f.Recursion != nil || f.HasHotAttribute() {
+			return
+		}
+		key, _, _ := strings.Cut(name, ".irq")
+		for _, k := range groups[key] {
+			other := &q.Funcs[k]
+			if owners[other.Name] != root && sameThreadBody(*other, *f, allowBarriers) {
+				replace[name] = other.Name
+				other.SharedFrame = true
+				return
+			}
+		}
+		groups[key] = append(groups[key], j)
+	}
+	visit("main", "main")
+	for _, root := range p.ThreadRoots {
+		visit(root, root)
+	}
+	if len(replace) == 0 {
+		return p
+	}
+	q.Funcs = slices.DeleteFunc(q.Funcs, func(f ir.Func) bool { return replace[f.Name] != "" })
+	return &q
+}
+
+// Only private names may differ. In particular, a reference to TLS or a
+// different specialized base must keep its own code. Addresses into the
+// swapped window must never be observable by another thread.
+func sameThreadBody(a, b ir.Func, allowBarriers bool) bool {
+	if a.Ret != b.Ret || !slices.Equal(a.Params, b.Params) || !slices.Equal(a.Temps, b.Temps) ||
+		len(a.Code) != len(b.Code) || len(a.Locals) != len(b.Locals) || len(a.Objects) != len(b.Objects) {
+		return false
+	}
+	names := map[string]string{}
+	for j, l := range b.Locals {
+		r := a.Locals[j]
+		if l.Type != r.Type || l.Volatile != r.Volatile {
+			return false
+		}
+		names[l.Name] = r.Name
+	}
+	for j, o := range b.Objects {
+		r := a.Objects[j]
+		names[o.Name] = r.Name
+		o.Name = r.Name
+		o.Members = slices.Clone(o.Members)
+		for k, m := range o.Members {
+			o.Members[k] = names[m]
+		}
+		if !reflect.DeepEqual(o, r) {
+			return false
+		}
+	}
+	for pc, i := range b.Code {
+		// Compiler-generated barriers and scheduler locks use registers and
+		// EA only. Compare the complete blocks, including operand bindings.
+		if i.Op == ir.OpAsm && !semihostFunction(b, "__c2_trap") {
+			schedulerLock := i.Origin == "" && filepath.Base(b.File) == "<scheduler>" && filepath.Base(a.File) == "<scheduler>"
+			if !allowBarriers || (i.Atomic == nil && !schedulerLock) {
+				return false
+			}
+		}
+		if i.Op == ir.OpAddr || i.Region != nil {
+			return false
+		}
+		for _, base := range i.Bases {
+			if names[base] != "" {
+				return false
+			}
+		}
+		if n := names[i.Name]; n != "" {
+			i.Name = n
+		}
+		// Listings give each clone distinct source row IDs.
+		i.Line = a.Code[pc].Line
+		if !reflect.DeepEqual(i, a.Code[pc]) {
+			return false
+		}
+	}
+	return true
+}

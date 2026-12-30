@@ -1,0 +1,398 @@
+package mcs51
+
+import (
+	"sync"
+
+	"github.com/addrummond/djnz51/internal/ir"
+	"github.com/addrummond/djnz51/internal/place"
+)
+
+// Keep the winning graph until the last size comparison. Rebuild with a
+// separate memo so ordinary layout cache entries and speed trials stay
+// independent of scheduling.
+type schedulePlan struct {
+	rankRegisters bool
+	wordBorrow    bool
+	source        *ir.Program
+	program       *ir.Program
+	upper         bool
+	borrowed      borrowedParams
+	banks         bankPlan
+	mappings      [][]int
+}
+
+// Keep the graph before caller-frame borrowing. Splitting a callee can
+// change which parameters may safely borrow their callers' storage.
+func recordInline(out Output, source *ir.Program, pcs []int) {
+	if plan := out.schedule; plan != nil {
+		graph := *plan.program
+		graph.Funcs = source.Funcs
+		plan.source = &graph
+	}
+	remapMain(out, pcs)
+}
+
+// Price splits only on the winning graph. Always keep the fully scheduled
+// original in contention, since scheduling can change the size ordering.
+func (memo *searchMemo) trySchedule(base Output, trial bool) Output {
+	plan := base.schedule
+	if plan == nil || plan.source == nil || base.Map.Speed != nil || len(base.Map.Recursion) != 0 {
+		return memo.scheduleImage(base, trial)
+	}
+	var best Output
+	var wg sync.WaitGroup
+	schedule := func() { best = memo.scheduleImage(base, trial) }
+	if !memo.fork(&wg, schedule) {
+		schedule()
+	}
+
+	// Stream candidates into the shared budget. When it fills, evaluate
+	// the current split here before producing another program.
+	var mu sync.Mutex
+	split, winner, next := base, -1, 0
+	plan.source.SplitCalls(func(p *ir.Program) {
+		index := next
+		next++
+		mu.Lock()
+		limit := candidateLimit(split, index, winner)
+		mu.Unlock()
+		try := func() {
+			q, borrowed := borrowInputs(p)
+			opt, err := memo.emitBanked(q, trial, nil, nil, plan.upper, borrowed, base.Map.HelperStack, true, limit, plan.banks)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if c := compareImages(opt, split); c > 0 || c == 0 && index >= winner {
+				return
+			}
+			remapMain(opt, p.MainMapping)
+			for _, pcs := range plan.mappings {
+				remapMain(opt, pcs)
+			}
+			opt.contributors = base.contributors
+			opt.Map.PointerBytes = base.Map.PointerBytes
+			opt.Map.RAMRegions = base.Map.RAMRegions
+			split, winner = opt, index
+		}
+		if !memo.fork(&wg, try) {
+			try()
+		}
+	})
+	wg.Wait()
+	if split.schedule != plan {
+		if opt := memo.scheduleImage(split, trial); compareImages(opt, best) < 0 {
+			return opt
+		}
+	}
+	return best
+}
+
+func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
+	plan := best.schedule
+	best.schedule = nil
+	if plan == nil || best.Map.Speed != nil {
+		return best
+	}
+	var uses bankOptions
+	out := memo.scheduleVariant(best, trial, plan, plan.wordBorrow, &uses, nil)
+	// Reorder promotions only on the winning graph. Different register
+	// choices can break sharing even when individual instructions shrink.
+	ranked := *plan
+	ranked.rankRegisters = true
+	if alt := memo.scheduleVariant(best, trial, &ranked, plan.wordBorrow, nil, nil); compareImages(alt, out) < 0 {
+		out = alt
+	}
+	if plan.wordBorrow {
+		if alt := memo.scheduleVariant(best, trial, plan, false, nil, nil); compareImages(alt, out) < 0 {
+			out = alt
+		}
+	}
+	// Try only placements justified by the selected instruction stream.
+	// Rebuild from the same graph and compare complete linked images.
+	try := func(option bankOptions) {
+		if alt := memo.scheduleVariant(best, trial, plan, plan.wordBorrow, nil, &option); compareImages(alt, out) < 0 {
+			out = alt
+		}
+	}
+	if len(uses.slots) > 0 {
+		try(bankOptions{slots: uses.slots})
+	}
+	if uses.windows {
+		try(bankOptions{windows: true})
+		if len(uses.slots) > 0 {
+			try(bankOptions{slots: uses.slots, windows: true})
+		}
+	}
+	if uses.first != "" {
+		try(bankOptions{windows: true, first: uses.first})
+		if len(uses.slots) > 0 {
+			try(bankOptions{slots: uses.slots, windows: true, first: uses.first})
+		}
+	}
+	return out
+}
+
+// Each form gets its own frame and placement caches. Both compete against
+// the unscheduled image, including when one fails to fit.
+func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *schedulePlan, deferWordBorrow bool, collect, use *bankOptions) Output {
+	final := &searchMemo{
+		parent: memo, collectBanks: collect, bankUse: use, schedule: true,
+		rankRegisters: plan.rankRegisters, deferWordBorrow: deferWordBorrow,
+		repriceBorrow: use != nil || plan.wordBorrow && !deferWordBorrow,
+	}
+	if memo != nil {
+		final.stats = memo.stats
+		final.target, final.listing = memo.target, memo.listing
+	}
+	build := func() (Output, error) {
+		return final.emitBanked(plan.program, trial, nil, nil, plan.upper, plan.borrowed, best.Map.HelperStack, true, 0, plan.banks)
+	}
+	opt, err := build()
+	final.collectBanks = nil
+	if err != nil {
+		return best
+	}
+	if len(opt.Image) > 2048 {
+		final.refineSize = len(opt.Image)
+		if small, e := build(); e == nil && compareImages(small, opt) < 0 {
+			opt = small
+		}
+	}
+	if use != nil {
+		// A different frame limit can make the allocator retry. Keep compact
+		// pointer assumptions and reject any new spills from that retry.
+		if opt.Map.Placement.DirectEnd > best.Map.Placement.DirectEnd || opt.Map.Placement.ExternalEnd > best.Map.Placement.ExternalEnd || opt.Map.Placement.IndirectEnd > best.Map.Placement.IndirectEnd {
+			return best
+		}
+		for name, loc := range best.Map.Placement.Locations {
+			if next := opt.Map.Placement.Locations[name]; next.Space != loc.Space || loc.Space == place.XDATA && next.Address != loc.Address {
+				return best
+			}
+		}
+	}
+	if compareImages(opt, best) >= 0 {
+		return best
+	}
+	for _, pcs := range plan.mappings {
+		remapMain(opt, pcs)
+	}
+	opt.contributors = best.contributors
+	opt.Map.PointerBytes = best.Map.PointerBytes
+	opt.Map.RAMRegions = best.Map.RAMRegions
+	opt.Map.Recursion = best.Map.Recursion
+	return opt
+}
+
+type scheduleOp struct {
+	id          int
+	size        int
+	read, write byteSet
+}
+
+// Schedule before register bank relocation, when direct addresses 0..7
+// and R0..R7 denote the same bytes. An empty write set is a barrier.
+// Only implicit ACC and flag accesses are movable among the SFRs.
+// Treat all arithmetic flags as one resource. Parity follows ACC.
+func scheduleEffects(n node, safe byteSet) (r, w byteSet) {
+	if n.kind != instructionNode || n.label != "" || n.inline != nil || n.trap != "" {
+		return
+	}
+	for _, x := range n.args[:directArgs(n)] {
+		if x >= 128 || !safe.has(x) {
+			return
+		}
+	}
+	const flags = 0xd0
+	switch n.op {
+	case opMOVRA, opMOVDA:
+		r.include(acc)
+		w.include(n.args[0])
+	case opMOVAR, opMOVAD:
+		r.include(n.args[0])
+		w.include(acc)
+	case opMOVRI, opMOVDI:
+		w.include(n.args[0])
+	case opMOVRD, opMOVDR, opMOVDD:
+		r.include(n.args[1])
+		w.include(n.args[0])
+	case opMOVAI, opCLR_A:
+		w.include(acc)
+	case opINCR, opDECR, opINC, opDEC:
+		w.include(n.args[0])
+		r.include(n.args[0])
+	case opINCA, opDECA, opRL_A, opRR_A, opSWAP_A, opCPL_A, opANLI, opORLI, opXRLI:
+		w.include(acc)
+		r.include(acc)
+	case opANL, opORL, opXRL, opANLR, opORLR, opXRLR:
+		w.include(acc)
+		r.include(acc)
+		r.include(n.args[0])
+	case opADD, opADDC, opSUBB, opADDR, opADDCR, opSUBBR:
+		r.include(n.args[0])
+		fallthrough
+	case opADDI, opADDCI, opSUBBI, opRLC, opRRC:
+		r.include(acc)
+		w.include(acc)
+		w.include(flags)
+		r.include(flags)
+	case opCLR, opCPLC:
+		w.include(flags)
+		r.include(flags)
+	default:
+		return
+	}
+	return r, w
+}
+
+func independent(a, b scheduleOp) bool {
+	if a.write == (byteSet{}) || b.write == (byteSet{}) {
+		return false
+	}
+	for j := range a.write {
+		if a.write[j]&(b.read[j]|b.write[j]) != 0 || b.write[j]&a.read[j] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Score repeated strings of whole instructions. Four bytes is the
+// outliner's shortest prefix. Bound the lookahead independently of
+// function size, including in long straight-line initialization code.
+type scheduleKey [6]int
+type scheduleCounts map[scheduleKey]int
+
+func (counts scheduleCounts) score(ops []scheduleOp, lo, hi, change int) int {
+	total := 0
+	for i := max(0, lo-len(scheduleKey{})+1); i <= hi; i++ {
+		var key scheduleKey
+		size := 0
+		for j, op := range ops[i:min(len(ops), i+len(key))] {
+			if op.id == 0 {
+				break
+			}
+			key[j] = op.id
+			size += op.size
+			if j == 0 || size < 4 {
+				continue
+			}
+			if change != 0 {
+				counts[key] += change
+			} else if counts[key] > 0 {
+				total += size
+			}
+		}
+	}
+	return total
+}
+
+// Move one instruction through independent neighbours. Exclude all
+// windows touching the proposed edit from the index while scoring it,
+// so a run cannot match its own old ordering.
+func (counts scheduleCounts) improve(ops []scheduleOp, i, d int) int {
+	best, gain := i, 0
+	for j := i + d; j >= 0 && j < len(ops) && max(j-i, i-j) <= 8 && independent(ops[i], ops[j]); j += d {
+		lo, hi := min(i, j), max(i, j)
+		counts.score(ops, lo, hi, -1)
+		before := counts.score(ops, lo, hi, 0)
+		moveOp(ops, i, j)
+		after := counts.score(ops, lo, hi, 0)
+		moveOp(ops, j, i)
+		counts.score(ops, lo, hi, 1)
+		if after-before > gain {
+			best, gain = j, after-before
+		}
+	}
+	if best != i {
+		lo, hi := min(i, best), max(i, best)
+		counts.score(ops, lo, hi, -1)
+		moveOp(ops, i, best)
+		counts.score(ops, lo, hi, 1)
+	}
+	return best
+}
+
+func moveOp(ops []scheduleOp, i, j int) {
+	op := ops[i]
+	if j > i {
+		copy(ops[i:j], ops[i+1:j+1])
+	} else {
+		copy(ops[j+1:i+1], ops[j:i])
+	}
+	ops[j] = op
+}
+
+func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
+	if !peepholeAllowed(a) {
+		return false
+	}
+	targets := map[string]bool{}
+	for _, n := range a.nodes {
+		if n.kind == instructionNode && n.label != "" {
+			targets[n.label] = true
+		}
+	}
+	changed := removeFallthroughClears(a, targets)
+	var ops []scheduleOp
+	var at []int
+	ids := map[string]int{}
+	end := ""
+	for j, n := range a.nodes {
+		if n.kind == labelNode {
+			if eligible[n.label] {
+				end = "@end." + n.label
+			} else if n.label == end {
+				end = ""
+			} else if sourceMarker(n, targets, eligible) {
+				continue
+			}
+		}
+		if end == "" {
+			continue
+		}
+		r, w := scheduleEffects(n, safe)
+		id := 0
+		key := ""
+		if b := outlineBytes(n); b != nil {
+			key = string(b)
+		} else if n.op == opLCALL || n.op == opJMP || n.op == opRET {
+			key = n.op.String() + n.label
+		}
+		if key != "" {
+			id = ids[key]
+			if id == 0 {
+				id = len(ids) + 1
+				ids[key] = id
+			}
+		}
+		ops = append(ops, scheduleOp{id, instrSize(n), r, w})
+		at = append(at, j)
+	}
+	counts := scheduleCounts{}
+	counts.score(ops, 0, len(ops)-1, 1)
+	for pass := range 2 {
+		for idx := range ops {
+			i := idx
+			if pass == 1 {
+				i = len(ops) - 1 - idx
+			}
+			for _, d := range []int{1, -1} {
+				j := counts.improve(ops, i, d)
+				if j == i {
+					continue
+				}
+				// Move source attribution with each instruction while leaving
+				// non-target source labels in the stream for the debugger.
+				for k := i; k != j; k += d {
+					l, r := at[k], at[k+d]
+					a.nodes[l], a.nodes[r] = a.nodes[r], a.nodes[l]
+				}
+				changed = true
+				break
+			}
+		}
+	}
+	return changed
+}

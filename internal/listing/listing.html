@@ -1,0 +1,1052 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';{{if hardware}} connect-src 'self';{{end}} style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'">
+<title>{{.Name}} · djnz51 listing</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#18293e;--muted:#596e83;--border:#d9e1e8;--paper:#fff;--slab:#f3f6f9;--accent:#006f68;--cost-bar:#dce5f3;--cost-text:#355478;--match:#dbf6ee;--pick:#ffc264;--mono:13px/23px 'SFMono-Regular',Menlo,Consolas,monospace}
+body{margin:0;font:14px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:var(--ink);background:var(--paper);height:100dvh;display:grid;grid-template-rows:auto 1fr auto}
+header,footer,.toolbar,.labels,.section{display:flex;align-items:center;gap:12px}
+header{background:#112338;color:white;padding:14px 20px;gap:18px;flex-wrap:wrap}
+strong{color:#70e1c0;font:700 20px monospace;letter-spacing:-1px}
+h1{font-size:16px;margin:0;font-weight:550;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:50vw}
+.summary{margin-left:auto;color:#bfd0e2;font-size:13px;font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:51% 49%;min-height:0}
+section{display:grid;grid-template-rows:auto auto 1fr;min-width:0;min-height:0}
+section+section{border-left:1px solid #bdccd9}
+.toolbar{padding:11px 16px;min-width:0;border-bottom:1px solid var(--border)}
+label{font-weight:650;white-space:nowrap}
+select,input,button{background:var(--paper);color:inherit;border:1px solid #bacad7;border-radius:5px;font:inherit;padding:6px 8px;height:32px}
+select{min-width:40px;flex:1}
+button,select{cursor:pointer}
+button:hover:enabled{border-color:var(--accent);color:var(--accent)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid #339cce;outline-offset:-2px}
+input{font:var(--mono);width:86px}
+.labels{font-size:10px;color:var(--muted);font-weight:700;letter-spacing:1.1px;text-transform:uppercase;background:var(--slab);padding:8px 0;border-bottom:1px solid var(--border)}
+.scroll{overflow:auto;position:relative;scrollbar-gutter:stable;min-height:0}
+.lines{min-width:100%;width:max-content;font:var(--mono);padding-bottom:40px}
+.line,.labels{display:grid;gap:0}
+.left .line,.left .labels{grid-template-columns:58px 55px 1fr}
+.right .labels{grid-template-columns:72px 96px 1fr auto}
+.optimizations{padding:4px 15px;background:var(--slab);font:12px/20px system-ui;color:var(--muted)}
+.optimizations summary{cursor:pointer;color:var(--accent)}
+.optimizations ul{margin:3px 0;padding-left:20px}
+.reg{cursor:help;color:inherit;border-radius:3px}
+.reg.use{background:var(--match);outline:1px solid var(--accent)}
+.reg.def,.abi span.reg.def{background:#ffd181;color:#222}
+.expansion{background:var(--slab);box-shadow:inset 3px 0 var(--accent)}
+.copy{display:grid;cursor:pointer;padding-right:10px;min-height:23px}
+.copy:hover{background:var(--match)}
+.copy>span:first-child,.copy .loc{text-align:right;padding-right:14px}
+.copy>span:first-child,.copy .bytes,.copy .loc{color:var(--muted)}
+.copy .loc{font-size:12px}
+.copy .code{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:4px}
+.right .line,.copy{grid-template-columns:72px 96px minmax(0,max-content) minmax(54px,1fr)}
+.right span.loc{display:flex;justify-content:flex-end;gap:10px;min-width:0}
+.context{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:10px;color:var(--muted);font:12px/23px system-ui,sans-serif}
+
+.line{position:relative;min-height:23px;white-space:pre;tab-size:4;padding-right:10px;cursor:pointer}
+.line:hover{background:var(--slab)}
+.line.match{background:var(--match);box-shadow:inset 3px 0 var(--accent)}
+.line.active{box-shadow:inset 4px 0 #df7d0a;background:#fff0d4}
+.left .line.active{background:var(--match);box-shadow:inset 4px 0 var(--accent)}
+.left .line:not(.mapped){cursor:text}
+.line > span:first-child,.line .bytes,.line .loc,.labels span:first-child,.labels span:nth-child(2):not(.machine){color:var(--muted);text-align:right;padding-right:14px;font-variant-numeric:tabular-nums}
+.right .line .bytes,.machine{text-align:left;padding:0}
+.line .loc{text-align:right;font-size:12px;color:var(--accent)}
+.right .labels span:last-child{text-align:right;padding-right:25px}
+.cost{font-size:12px;text-align:right;padding-right:14px;color:var(--cost-text);font-weight:600}
+.left .line.mapped .cost{background:linear-gradient(to right,var(--cost-bar) var(--cost),transparent var(--cost))}
+.code{padding-right:28px}
+.left .code[data-optimization]::after{content:attr(data-optimization);margin-left:16px;color:var(--accent);font:500 12px system-ui}
+#registers .derived{color:var(--accent)}
+.left :is(.unused,.eliminated,.unmapped):not(:hover):not(.active) .code{opacity:.62}
+.left .unused .code[data-unused]::after{content:attr(data-unused);margin-left:16px;padding:2px 7px;border:1px solid currentColor;border-radius:5px;color:var(--muted);font:500 12px system-ui}
+.target{margin-left:12px;color:var(--muted);font-size:12px}.comment{color:#63826f}
+.keyword,.mnemonic{color:#7546aa;font-weight:600}
+.mnemonic{display:inline-block;width:53px}
+.literal{color:#a45025}
+a{color:#1366ab;text-underline-offset:3px}
+.section{display:block;position:sticky;top:0;background:#e8eef5;padding:6px 15px;z-index:1;border-block:1px solid var(--border);font:600 13px/18px -apple-system,BlinkMacSystemFont,sans-serif}
+.section span{font-size:12px;color:var(--muted);font-weight:450}
+.right .lines{width:100%}
+.right .line .code{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:4px}
+.right :is(.line,.copy) :is(.note,.target){display:inline-block;max-width:95%}
+.section .abi{overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:2px 16px;margin-top:4px;font:12px/18px Menlo,Consolas,monospace}
+.section .abi span{color:var(--accent)}
+.section .size{margin-left:12px}
+.memory .specialized{font:600 12px/1.5 system-ui;display:inline-block}
+.specialized{cursor:default;margin-left:12px;padding:1px 6px;border:1px solid currentColor;border-radius:5px;color:var(--accent);font-weight:600}
+.note{margin-left:16px;color:var(--comment,#547966);font-size:12px}
+@media(prefers-color-scheme:dark){.note{color:#8aba9e}}
+footer{border-top:1px solid var(--border);background:var(--slab);padding:9px 16px;min-width:0;font-size:13px}
+#status{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
+#count{font:var(--mono);color:var(--accent)}
+nav{display:flex;gap:5px}
+footer button{height:28px;padding:3px 10px}
+@media(max-width:900px){main{grid-template-columns:100%;grid-template-rows:1fr 1fr}section+section{border-top:2px solid var(--border);border-left:0}.toolbar{padding:6px 10px}.labels{display:none}section{grid-template-rows:auto 1fr}header{padding:8px 12px}.summary{display:none}footer{gap:5px;padding:6px}#back{padding:3px 5px}}
+@media(prefers-color-scheme:dark){
+:root{--ink:#deebfa;--muted:#98adc0;--border:#304059;--paper:#101b2a;--slab:#1a293b;--accent:#68dcc5;--cost-bar:#2b405d;--cost-text:#c2d6f5;--match:#133e3e}
+.line.active{background:#523918}.section{background:#23344a}.keyword,.mnemonic{color:#cca4ff}.literal{color:#f3b57f}.comment{color:#8aba9e}a{color:#8ac5ff}select,input,button{border-color:#49627c}
+}
+dialog{color:var(--ink);background:var(--paper);border:1px solid var(--border);border-radius:10px;padding:0;width:min(600px,94vw);max-height:65dvh;box-shadow:0 15px 60px #11233844}
+dialog::backdrop{background:#11233844}
+dialog form{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;padding:10px 16px;background:var(--slab)}
+#choices button{display:block;text-align:left;width:100%;height:auto;border:0;border-radius:0;border-top:1px solid var(--border);padding:10px 16px}
+#choices button:hover,#choices button:focus{background:var(--match)}
+#choices code{display:block;font:var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+#choices span{font-size:12px;font-weight:600;color:var(--accent)}
+.line button.loc{justify-self:end;height:23px;border:none;padding:0 10px 0 0;text-decoration:underline;background:none}
+a.mnemonic{text-decoration:underline dotted;text-underline-offset:3px}
+a.mnemonic:hover{color:var(--accent)}
+#tip{position:fixed;z-index:4;max-width:min(340px,90vw);padding:10px 14px;border-radius:6px;box-shadow:0 4px 15px #0003;background:var(--ink);color:var(--paper);font:14px/1.5 system-ui;pointer-events:none}
+body.manual{display:block;overflow:auto;background:var(--slab)}
+article{max-width:680px;margin:6vh auto;background:var(--paper);padding:32px;line-height:1.6;border:1px solid var(--border);border-radius:10px;font-size:16px}
+article h1{max-width:none;font:600 24px monospace;white-space:normal;color:var(--accent)}
+article h2{font-size:16px;margin:24px 0 4px}
+article p{margin:4px 0 12px}
+article code{color:var(--muted)}
+.section .sources{display:block;font-weight:400;overflow-wrap:anywhere}
+button.jump{font:inherit;color:inherit;padding:0;height:auto;background:none;border:none;text-align:left;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--accent);overflow-wrap:anywhere}
+button.jump:hover{color:var(--accent)}
+.section .versions{display:inline-flex;gap:10px;margin-left:14px}
+.versions b,.versions button{color:var(--accent)}
+.inline{padding:3px 10px 3px 16px;background:var(--slab);color:var(--muted);font:12px/18px system-ui;overflow-wrap:anywhere}
+.line.inlined{border-right:3px solid var(--accent)}
+::highlight(found){background:#ffe69a;color:#222}
+::highlight(chosen){background:#ff963d;color:#111}
+.toolbar:has(#find:not([hidden])){flex-wrap:wrap;row-gap:7px}
+#find:not([hidden]){display:flex;align-items:center;gap:5px;flex-basis:100%;min-width:0}
+#query{flex:1;min-width:0}
+#found{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+header h1 a{color:inherit;font-weight:inherit;text-decoration:none}
+header h1 a:focus-visible{text-decoration:underline}
+header>a{color:#70e1c0;font-weight:600}
+body.memory{display:block;height:auto}
+.memory main{display:block;max-width:1050px;margin:auto;padding:20px clamp(10px,3vw,30px) 60px}
+.memory h1{font-size:24px;max-width:none}
+.memory nav{flex-wrap:wrap;margin:12px 0 16px;gap:8px}
+.memory .regions button{flex:1 1 180px;padding:10px 14px;font-size:16px}
+.memory .regions small{font-size:13px}
+.memory .views{align-items:center}
+.memory .views span{color:var(--muted);margin-right:4px}
+.memory .stack{background:var(--slab);padding:12px 16px;margin:14px 0;border-left:3px solid var(--accent)}
+.memory .stack p{margin:3px 0 8px}
+.memory .stack small{display:block;color:var(--muted);font-size:13px}
+.memory code{font:var(--mono);overflow-wrap:anywhere}
+.memory summary{color:var(--accent);cursor:pointer;font-weight:600}
+.memory details p{max-width:80ch}
+.memory button{height:auto;text-align:left;color:var(--accent);font-weight:600}
+.memory button small{display:block;color:var(--muted);font-weight:400;margin:4px 0}
+.memory progress{display:block;height:9px;accent-color:var(--accent);width:100%}
+.memory h2{display:flex;justify-content:space-between;align-items:center;font-size:18px;margin:30px 0 8px}
+.memory h2 button{font-size:12px}
+.memory p{line-height:1.6;margin:4px 0 10px;color:var(--muted);overflow-wrap:anywhere}
+.memory table{width:100%;border-collapse:collapse;font:var(--mono)}
+.memory th,.memory td{border-bottom:1px solid var(--border);text-align:left;padding:4px 10px;overflow-wrap:anywhere}
+.memory th{position:sticky;top:0;background:var(--slab);font:600 13px system-ui}
+.memory td:first-child{width:12em;white-space:nowrap}
+.memory td:nth-child(2),.memory th:nth-child(2){text-align:right;width:5em}
+.memory td:last-child{width:34%;font:13px/1.45 system-ui;color:var(--muted)}
+.memory .free{color:var(--muted);background:var(--slab)}
+.memory tr:hover{background:var(--match)}
+@media(max-width:600px){.memory td,.memory th{padding:4px;font-size:11px}.memory td:first-child{white-space:normal;width:7em}}
+#simulate{background:#223b56;border-color:#55758a;color:white;font-weight:600}
+#simulate[aria-expanded=true]{background:#70e1c0;color:#112338}
+body.debugging{grid-template-rows:auto minmax(0,1fr) auto auto}
+#debug{background:var(--slab);border-top:1px solid var(--border);max-height:45dvh;overflow:auto;padding:8px 16px}
+#debug .controls,.inspect,.bytesView{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#debug button,#debug input,#debug select{height:28px;padding:3px 8px;font-size:13px}
+#debug select{flex:none;max-width:230px}
+#debug input{width:66px}
+#run{background:var(--accent);color:var(--paper);border-color:transparent;font-weight:600}
+#state{font-weight:600;color:var(--accent)}
+#stats{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
+#registers{display:flex;gap:2px 14px;flex-wrap:wrap;font:var(--mono);padding:6px 0}
+#registers b,#registers button.jump{color:var(--accent)}
+#registers button.jump{font:inherit;font-weight:700;height:auto;padding:0}
+#debug .bytesView{gap:14px;margin-top:5px}
+#dump{font:var(--mono);margin:0;overflow:auto;max-width:100%;white-space:pre}
+#fields{font:var(--mono);flex:1 1 340px;overflow-wrap:anywhere}
+#dump b{background:var(--match);outline:1px solid var(--accent)}
+#consoleOutput{font:var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);overflow:auto;height:14dvh;padding:6px 10px;margin:6px 0 0}
+#debug #consoleInput{width:14em}
+#toggleConsole[aria-expanded=true]{color:var(--accent);border-color:currentColor}
+#debug small{color:var(--muted)}
+.debugging .right .line:not(.db)>span:first-child,.debugging .mapped>span:first-child{cursor:crosshair}
+.debugging .line.stopped>span:first-child{color:#e25351;font-weight:700}
+.debugging .line.stopped>span:first-child::before{content:'●';position:absolute;left:3px;font-size:11px}
+.debugging .line.executing{--pointer:#d45a00;box-shadow:inset 3px 0 var(--accent);background:var(--match)}
+@media(prefers-color-scheme:dark){.debugging .line.executing{--pointer:#ffd34d}}
+.debugging .line.executing>span:first-child{font-weight:700;text-decoration:underline}
+.debugging .line.executing>span:first-child::after{content:'';position:absolute;left:13px;top:50%;transform:translateY(-50%);border-block:7px solid transparent;border-left:10px solid var(--pointer);pointer-events:none}
+#profile{width:min(920px,96vw)}
+#profile table{border-collapse:collapse;width:100%;font:var(--mono);text-align:left}
+#profile td,#profile th{border-bottom:1px solid var(--border);padding:4px 12px}
+#profile td:nth-child(2),#profile td:nth-child(3){text-align:right}
+#profile p{padding:0 16px}
+#configuration{width:min(980px,96vw);max-height:92dvh}
+#configuration form{z-index:1;gap:12px}
+#configuration select{max-width:150px}
+#configuration table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}
+#configuration td,#configuration th{padding:6px 10px;border-top:1px solid var(--border)}
+#configuration td button,.chip button{font-size:12px;height:auto;color:var(--accent);margin:2px}
+#packageView:not([hidden]){display:grid;grid-template:repeat(7,62px)/repeat(7,minmax(105px,1fr));gap:4px;padding:14px;overflow:auto}
+.chip{grid-area:2/2/7/7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;background:var(--slab);border-radius:12px;border:1px solid var(--border);overflow:auto}
+.chip b{font-size:20px}
+.pad{font-size:12px;height:auto;padding:3px;border-color:var(--border)}
+.pad span{display:block;margin-top:4px;color:var(--muted)}
+.pad.related{background:var(--match)}
+.pad[aria-pressed=true]{border:2px solid var(--accent);background:var(--match)}
+</style>
+<header><strong>djnz51</strong><h1><a href="" title="Return to the source listing">{{.Name}}</a></h1><div class="summary">{{.Target.Name}} &nbsp; / &nbsp; {{.Bytes}} bytes &nbsp; / &nbsp; {{len .Functions}} functions</div>{{if .Metadata}}<button id="planned" aria-haspopup="dialog">Configuration</button>{{end}}<a href="#memory" target="_blank" rel="noopener">Memory map ↗</a><button id="simulate" aria-expanded="false" aria-controls="debug">{{if hardware}}Attach C2{{else}}Simulator{{end}}</button></header>
+<main>
+<section class="left">
+ <div class="toolbar"><label for="file">C source</label><select id="file"></select><input id="line" placeholder="Line" aria-label="Go to source line" type="number" min="1"></div>
+ <div class="labels"><span>Line</span><span>Bytes</span><span>Source</span></div>
+ <div class="scroll" id="source" tabindex="0" aria-label="C source lines"><div class="lines" id="c"></div></div>
+</section>
+<section class="right">
+ <div class="toolbar"><label for="fn">Assembly</label><select id="fn"></select><input id="pc" placeholder="0x0000" aria-label="Go to hexadecimal address"></div>
+ <div class="labels"><span>Addr</span><span class="machine">Encoding</span><span>Instruction</span><span>Source</span></div>
+ <div class="scroll" id="assembly" tabindex="0" aria-label="Optimized assembly"><div class="lines" id="asm"></div></div>
+</section>
+</main>
+<aside id="debug" aria-label="8051 debugger" hidden>
+ <div class="controls">
+  <button id="run">Run</button><button id="step">Step</button><button id="reset">Reset</button>
+  <button id="toggleBreak">Toggle breakpoint</button><button id="clearBreak">Clear all</button>
+  <button id="viewProfile">Profile</button>
+  {{if not hardware}}{{if or hasPlugin .Semihosting}}<button id="toggleConsole" aria-expanded="false" aria-controls="consolePane">Console</button>{{end}}{{end}}<span id="state" role="status"></span><span id="stats"></span><span role="alert" id="irqWarnings"></span>
+ </div>
+ <div id="registers"></div>
+ {{if not hardware}}{{if or hasPlugin .Semihosting}}
+ <div id="consolePane" hidden>
+  <div class="controls">
+   <label for="consoleSource">Output</label>
+   <select id="consoleSource"></select>
+   <button id="copyConsole" title="Copy all text from the selected output, including lines above the scroll area" disabled>Copy</button>
+   <button id="clearConsole">Clear</button>
+   <small id="consoleLimit" hidden>Showing the last 32 KiB</small>
+   <small id="copyStatus" role="status"></small>
+   {{if hasPlugin}}<select id="inputChannel" aria-label="Input channel"></select><input id="consoleInput" aria-label="Console input" placeholder="Input" maxlength="1024"><button id="sendLine" title="Send text followed by a newline">Send line</button>{{end}}
+  </div>
+  <pre id="consoleOutput" aria-label="Firmware output"></pre>
+ </div>
+ {{end}}{{end}}
+ <div id="memoryPane">
+ <div class="inspect">
+  <label for="space">Memory</label><select id="space"><option>IRAM</option><option>SFR</option>{{if .Target.XDATABytes}}<option>XDATA</option>{{end}}<option>CODE</option></select>
+  <input id="address" value="0000" aria-label="Hexadecimal memory address" maxlength="6" spellcheck="false">
+  <select id="symbol" aria-label="Inspect symbol"><option value="">Go to symbol…</option></select>
+  <input id="value" aria-label="Hexadecimal byte to write" placeholder="Byte" maxlength="4" spellcheck="false">
+  <button id="write">Write</button>
+  <small>Click a line number or instruction address to toggle a breakpoint.</small>
+ </div>
+ <div class="bytesView"><pre id="dump"></pre><span id="fields" hidden></span><small>{{if hardware}}Live {{.Target.Name}} · Read only{{else}}{{.Target.Core}} timing{{if hasPlugin}} · WASM peripherals{{end}}{{end}}</small></div>
+ </div>
+</aside>
+<dialog id="profile" aria-labelledby="profileTitle"><form method="dialog"><b id="profileTitle">Execution profile</b><button>Close</button></form><p id="totals"></p>
+ <table><thead><tr><th>PC</th><th>Hits</th><th>Cycles</th><th>Instruction</th><th>Next PC (hits)</th></tr></thead><tbody id="hot"></tbody></table>
+</dialog>
+<footer><button id="back" disabled>← Back</button><div id="status" role="status"></div><span id="count"></span><nav><button id="prev" aria-label="Previous matching instruction">↑</button><button id="next" aria-label="Next matching instruction">↓</button></nav></footer>
+<div id="find" role="search" hidden>
+ <input id="query" type="search" aria-label="Find in pane" autocomplete="off" spellcheck="false">
+ <span id="found" role="status"></span>
+ <button id="findPrev" aria-label="Previous result" title="Previous (Shift+Enter)">↑</button>
+ <button id="findNext" aria-label="Next result" title="Next (Enter)">↓</button>
+ <button id="findClose" aria-label="Close search" title="Close (Escape)">×</button>
+</div>
+<div id="tip" role="tooltip" hidden></div>
+{{if .Metadata}}<dialog id="configuration" aria-labelledby="configTitle">
+<form method="dialog"><b id="configTitle">Planned configuration · Compile time</b><select id="mode" aria-label="Configuration mode"></select><button>Close</button></form>
+<div id="packageView"></div>
+<table><thead><tr><th>Schema</th><th>Group</th><th>Item</th><th>Field</th><th>Value</th><th>Type</th><th>Source</th></tr></thead><tbody id="facts"></tbody></table>
+</dialog>{{end}}
+<dialog id="picker" aria-labelledby="pickTitle"><form method="dialog"><b id="pickTitle"></b><button>Close</button></form><div id="choices"></div></dialog>
+<script>
+'use strict';
+{{goRuntime}}
+const hardware={{hardware}};
+const wasmData={{wasm}};
+const model={{.}};
+const el=id=>document.getElementById(id), hex=x=>x.toString(16).toUpperCase().padStart(4,'0');
+const rows=model.Rows||[], files=model.Files||[], paths=model.Paths||[], functions=model.Functions||[];
+const index=new Map(), byLine=new Map(), byName=new Map(functions.map(f=>[f.Name,f])), byPC=new Map(functions.map(f=>[f.PC,f])), trace=[];
+const key=(f,n)=>f+':'+n, basename=p=>p.startsWith('<djnz51/')?p.replace('<djnz51/','<'):p.split(/[\\/]/).pop();
+const remarks=new Map();
+for(const note of model.Remarks||[]){
+ const k=key(note.File,note.Line);
+ if(!remarks.has(k))remarks.set(k,[]);
+ remarks.get(k).push(note);
+}
+const explainLine=k=>remarks.get(k)?.map(n=>n.Text).join(' · ');
+
+function tag(parent,cls,text,type='span'){
+ const node=document.createElement(type);
+ node.className=cls;
+ if(text!==undefined)node.textContent=text;
+ parent.append(node);return node;
+}
+function specializationBadge(parent,f){
+ if(!f?.Specialized)return;
+ const badge=tag(parent,'specialized','Specialized');
+ badge.title=['The compiler knows an argument value or pointer base at compile time.',...(f.Arguments||[])].join('\n');
+}
+function showMemory(){
+ const m=model.Memory;
+ document.title=model.Name+' · Memory map';
+ document.body.className='memory';
+ const header=document.querySelector('header');
+ document.body.replaceChildren(header);
+ el('simulate').remove();
+ const back=header.querySelector(':scope > a');
+ back.textContent='Source listing ↗';back.href='#listing';
+ const page=tag(document.body,'',undefined,'main');
+ tag(page,'','Memory map','h1');
+ const regions=m.Regions.filter(r=>r.Capacity);
+ const ram=regions.filter(r=>r.Name!=='CODE');
+ const bytes=n=>n+' byte'+(n===1?'':'s');
+ const summary=tag(page,'',undefined,'p');
+ const total=key=>ram.reduce((sum,r)=>sum+r[key],0);
+ tag(summary,'','RAM usage','b');
+ summary.append(' · '+total('Used')+' of '+bytes(total('Capacity'))+' reserved. Each region has its own limit.');
+ const nav=tag(page,'regions',undefined,'nav');
+ nav.setAttribute('aria-label','Memory regions');
+ const views=tag(page,'views',undefined,'nav');
+ if(m.Regions.length>regions.length)tag(views,'','Additional views','span');else views.remove();
+ views.setAttribute('aria-label','Detailed views');
+ const notes={
+  DATA:'The lower 128 bytes of internal RAM. The CPU can address these bytes directly. Function frames hold local variables and temporary values.',
+  IDATA:'The upper 128 bytes of internal RAM. The CPU accesses these bytes indirectly through a register.',
+  XDATA:'A separate RAM address space accessed with MOVX instructions. Its addresses start at zero, independently of internal RAM.',
+  CODE:'Flash holds instructions and constants. Select an address range to open the assembly in a new tab.',
+  BIT:'Each row names one bit in DATA. For example, DATA 0x20.3 means bit 3 of the byte at 0x20.',
+  Frames:'These bytes are already counted in DATA. Each row shows one function’s local variables and temporary values. Functions can share bytes when they need them at different times. Select a function to see its assembly.',
+  'Shared slots':'Several variables can use the same RAM at different times. The entire reservation counts once. Each other row shows which bytes that variable reuses.',
+  'Frame slots':'These rows show individual variables and compiler temporaries inside the function frames above. Some temporary values have no name, so the rows may leave gaps.',
+  SFR:'Special function registers control the CPU and peripherals. Several names can refer to the same address. These registers use no RAM.',
+  SBIT:'Each row names a bit in a special function register. For example, SFR 0x98.1 means bit 1 of register 0x98.'
+ };
+ function link(parent,label,pc){
+  const a=tag(parent,'',label,'a');
+  a.href='#pc-'+hex(pc);a.target='_blank';a.rel='noopener';
+ }
+ function callPath(parent,names,handlers){
+  const path=tag(parent,'',undefined,'code');
+  names.forEach((name,i)=>{
+   if(i)path.append(handlers?.has(name)?' → interrupt → ':' → ');
+   path.append(name);
+   specializationBadge(path,byName.get(name));
+  });
+ }
+ const stack=ram.find(r=>r.Blocks.some(b=>b.Name==='Hardware stack'));
+ if(stack){
+  const info=tag(page,'stack',undefined,'div');
+  tag(info,'','Hardware stack · '+bytes(m.Stack)+' in '+stack.Name,'b');
+  let text='The '+stack.Name+' total already includes this space.';
+  if(m.HelperStack)text+=' Of the '+bytes(m.Stack)+', '+bytes(m.HelperStack)+' cover calls to compiler-generated helpers.';
+  tag(info,'',text,'p');
+  if(m.StackPath?.length){
+   const handlers=new Set((m.Interrupts||[]).map(irq=>irq.Handler));
+   tag(info,'','Call path used to estimate stack space','small');
+   callPath(info,m.StackPath,handlers);
+  }
+  if(m.Scheduler){
+   const s=m.Scheduler;
+   tag(info,'','The scheduler runs at '+s.TickHz+' Hz with '+s.Quantum+' tick'+(s.Quantum===1?'':'s')+' per time slice. The stack includes '+bytes(s.SwitchBytes)+' for switching threads.','p');
+   if(s.Exchange)tag(info,'','Both threads use the same XDATA buffer. Only the suspended thread needs a saved image.','p');
+   for(const slot of s.Slots||[]){
+    tag(info,'','Thread '+slot.Root+' uses '+bytes(slot.FrameEnd-slot.FrameBase)+' for frames and up to '+bytes(slot.CallBytes)+' for calls. Its saved state occupies '+bytes(slot.Bytes)+' in XDATA, including a length byte'+(s.SharedBytes?' and '+bytes(s.SharedBytes)+' of shared frame data':'')+'.','p');
+    callPath(info,slot.Path||[]);
+   }
+  }
+  for(const irq of m.Interrupts||[]){
+   tag(info,'','Interrupt '+irq.Vector+' (priority '+irq.Priority+', register bank '+irq.Bank+') needs up to '+bytes(irq.Stack)+' of stack space.','p');
+   callPath(info,irq.StackPath||[]);
+  }
+ }
+ tag(page,'','Addresses are hexadecimal and relative to each region. Ranges include both endpoints. Sizes are decimal.','p');
+ const pointers=tag(page,'',undefined,'details');
+ tag(pointers,'','How C pointers encode these addresses','summary');
+ const far=model.Target.FlashBytes>32768;
+ const xbase=far?0xfe0000:model.Target.XDATABytes>256?0x8000:0xfe00;
+ const ibase=far?0xff0000:0xff00;
+ const ptr=n=>'0x'+n.toString(16).toUpperCase().padStart(far?6:4,'0');
+ tag(pointers,'','An object pointer occupies '+bytes(far?3:2)+'. To encode a RAM address, add '+ptr(ibase)+' for internal RAM'+(model.Target.XDATABytes?' or '+ptr(xbase)+' for XDATA':'')+'. CODE addresses need no offset.','p');
+ const example=ram.find(r=>r.Name==='XDATA')?.Blocks.find(b=>b.Kind);
+ tag(pointers,'',example?'For example, '+example.Name+' starts at XDATA 0x'+hex(example.Start)+'. A pointer to its first byte has the value '+ptr(xbase+example.Start)+'.':'For example, internal RAM address 0x20 has pointer value '+ptr(ibase+0x20)+'.','p');
+ tag(pointers,'','When the compiler can infer part of a pointer, it stores only the remaining bytes. The Bytes column shows the space actually used.','p');
+ for(const r of m.Regions){
+  const title=tag(page,'',r.Name,'h2');
+  const jump=tag(r.Capacity?nav:views,'',r.Name,'button');
+  jump.onclick=()=>title.scrollIntoView();
+  tag(title,'','↑ Top','button').onclick=()=>window.scrollTo(0,0);
+  if(r.Capacity){
+   tag(jump,'',r.Used+' of '+r.Capacity+' bytes used','small');
+   const meter=tag(jump,'',undefined,'progress');
+   meter.max=r.Capacity;meter.value=r.Used;
+   tag(jump,'',bytes(r.Capacity-r.Used)+' free','small');
+  }
+  tag(page,'',notes[r.Name],'p');
+  const table=tag(page,'',undefined,'table');
+  table.setAttribute('aria-label',r.Name);
+  const head=table.createTHead().insertRow();
+  const bits=r.Name==='BIT'||r.Name==='SBIT';
+  for(const label of ['Address',bits?'Bits':'Bytes','Symbol','Details'])tag(head,'',label,'th');
+  const body=table.createTBody();
+  const wide=r.Name==='CODE'||r.Name==='XDATA'||r.Name==='Shared slots';
+  const addr=n=>'0x'+(wide?hex(n):hex(n).slice(-2));
+  for(const b of r.Blocks){
+   const tr=body.insertRow(),cell=tr.insertCell();
+   const range=addr(b.Start)+(b.Size>1?'–'+addr(b.Start+b.Size-1):'');
+   if(!b.Kind)tr.className='free';
+   if(r.Name==='CODE'&&b.Kind)link(cell,range,b.Start);
+   else cell.textContent=range;
+   tr.insertCell().textContent=b.Size;
+   const symbol=tr.insertCell();
+   const fn=r.Name==='Frames'||r.Name==='CODE'?byName.get(b.Name):null;
+   if(r.Name==='Frames'&&fn)link(symbol,b.Name,fn.PC);
+   else symbol.textContent=b.Name;
+   specializationBadge(symbol,fn);
+   tr.insertCell().textContent=b.Kind;
+  }
+ }
+}
+function showReference(r){
+ const name=r.Op.split(' ')[0],doc=model.Reference[name];
+ const op=r.Op+(r.Target>=0?' 0x'+hex(r.Target):'');
+ document.title=op+' · 8051 reference';
+ document.body.className='manual';document.body.replaceChildren();
+ const page=tag(document.body,'',undefined,'article');
+ tag(page,'','djnz51  /  8051 instruction reference','b');
+ tag(page,'',op,'h1');
+ tag(page,'',doc.Summary,'p');tag(page,'',model.Target.Core+' · '+r.Timing,'p');
+ const n=r.Bytes.split(' ').length;
+ tag(page,'','0x'+hex(r.PC)+'   ·   '+r.Bytes+'   ·   '+n+(n===1?' byte':' bytes'),'code');
+ tag(page,'','Operation','h2');
+ tag(page,'',doc.Detail,'p');
+ const info=[];
+ if(r.Target>=0){
+  info.push('Destination 0x'+hex(r.Target)+(byPC.has(r.Target)?' ('+byPC.get(r.Target).Name+')':'')+'.');
+  if(name.endsWith('CALL'))info.push('The saved return address is 0x'+hex((r.PC+n)&65535)+'.');
+  else if(!['AJMP','LJMP','SJMP'].includes(name))info.push('If the condition is false, execution continues at 0x'+hex((r.PC+n)&65535)+'.');
+ }
+ if(op.includes('#'))info.push('# marks a literal encoded in the instruction.');
+ if(op.includes('@R0'))info.push('@R0 selects internal RAM using the address in R0.');
+ if(/\bR[0-7]\b/.test(op))info.push('Register numbers refer to the bank selected by the program status word.');
+ if(/\bA\b/.test(op))info.push('A is the 8-bit accumulator. Its parity flag is 1 when A contains an odd number of set bits.');
+ if(op.includes('DPTR'))info.push('DPTR is the 16-bit data pointer formed by DPH and DPL.');
+ if(r.Optimization)info.push(r.Optimization);
+ if(r.Idiom)info.push(r.Idiom);
+ if(r.Note)info.push('Listing annotation — '+r.Note);
+ if(info.length){tag(page,'','In this listing','h2');for(const t of info)tag(page,'',t,'p')}
+}
+function mnemonic(op,r){
+ const name=r.Op.split(' ')[0],doc=model.Reference[name];
+ if(!doc){tag(op,'mnemonic',name);return}
+ const link=tag(op,'mnemonic',name,'a'),tip=el('tip');
+ link.href='#instruction-'+hex(r.PC);link.target='_blank';link.rel='noopener';
+ link.setAttribute('aria-label',name+' — '+doc.Summary+' Open reference in a new tab');
+ link.onclick=e=>e.stopPropagation();
+ link.onmouseenter=link.onfocus=()=>{
+  tip.textContent=doc.Summary+' '+r.Timing+'. Click for details ↗';tip.hidden=false;
+  const box=link.getBoundingClientRect();
+  tip.style.left=Math.max(4,Math.min(box.left,innerWidth-tip.offsetWidth-8))+'px';
+  tip.style.top=(box.bottom+tip.offsetHeight+10<innerHeight?box.bottom+5:box.top-tip.offsetHeight-5)+'px';
+ };
+ link.onmouseleave=link.onblur=()=>tip.hidden=true;
+}
+const request=/^#instruction-([0-9A-F]{4})$/i.exec(location.hash);
+const detail=request&&rows.find(r=>r.PC===parseInt(request[1],16)&&model.Reference[r.Op.split(' ')[0]]);
+if(location.hash==='#memory')showMemory();
+else if(detail)showReference(detail);
+else listing();
+// Search rendered text without replacing the syntax spans or their links.
+function paneSearch(){
+ const source=el('source'), assembly=el('assembly'), bar=el('find'), input=el('query');
+ let focused=source, pane=null, hits=[], pos=-1, anchor=0;
+ const queries=new Map();
+ function track(e){
+  const section=e.target.closest('section');
+  if(section)focused=section.querySelector('.scroll');
+ }
+ document.addEventListener('pointerdown',track);
+ document.addEventListener('focusin',track);
+ function reset(){
+  CSS.highlights?.delete('found');
+  CSS.highlights?.delete('chosen');
+  if(!CSS.highlights&&hits.length)getSelection().removeAllRanges();
+  hits=[];pos=-1;
+ }
+ function close(restore){
+  if(!pane)return;
+  reset();bar.hidden=true;
+  if(restore)pane.focus({preventScroll:true});
+  pane=null;
+ }
+ function show(step){
+  if(!hits.length)return;
+  pos=(pos+step+hits.length)%hits.length;
+  const range=hits[pos];
+  if(CSS.highlights)CSS.highlights.set('chosen',new Highlight(range));
+  else{const sel=getSelection();sel.removeAllRanges();sel.addRange(range)}
+  el('found').textContent=(pos+1)+' / '+hits.length;
+  const box=pane.getBoundingClientRect(), rect=range.getBoundingClientRect();
+  const row=range.startContainer.parentElement.closest('.line,.section,.inline');
+  const margin=row.heading?.offsetHeight||0;
+  if(row.classList.contains('section'))pane.scrollTop=row.parentElement.offsetTop;
+  else if(rect.top<box.top+margin||rect.bottom>box.bottom)
+   pane.scrollTop+=rect.top-box.top-Math.max(margin,pane.clientHeight*.35);
+  if(rect.left<box.left||rect.right>box.right)
+   pane.scrollLeft+=rect.left-box.left-24;
+ }
+ // A match can cross syntax spans, for example a keyword and its argument.
+ function collect(node,re){
+  const text=node.textContent;
+  re.lastIndex=0;
+  let match=re.exec(text);
+  if(!match)return;
+  const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+  let part=walker.nextNode(),start=0;
+  function boundary(range,offset,end){
+   while(start+part.length<offset||(!end&&start+part.length===offset)){
+    start+=part.length;part=walker.nextNode();
+   }
+   if(end)range.setEnd(part,offset-start);
+   else range.setStart(part,offset-start);
+  }
+  do{
+   const range=document.createRange();
+   boundary(range,match.index,false);boundary(range,re.lastIndex,true);
+   hits.push(range);
+  }while((match=re.exec(text)));
+ }
+ function search(){
+  reset();
+  const q=input.value;
+  queries.set(pane,q);
+  el('found').textContent=q?'No matches':'';
+  if(!q)return;
+  const re=new RegExp(q.replace(/[.*+?^$()|[\]\\]/g,'\\$&'),'gi');
+  const fields=pane===source?'.code':'.line > span,.section > button,.section > .size,.sources,.abi span,.inline';
+  for(const node of pane.querySelectorAll(fields))collect(node,re);
+  if(!hits.length)return;
+  if(CSS.highlights){
+   const all=new Highlight();
+   for(const range of hits)all.add(range);
+   CSS.highlights.set('found',all);
+  }
+  pos=hits.findIndex(r=>r.startContainer.parentElement.closest('.line,.section,.inline').offsetTop>=anchor);
+  if(pos<0)pos=0;
+  show(0);
+ }
+ function open(){
+  if(pane!==focused){
+   close(false);pane=focused;anchor=pane.scrollTop;
+   pane.closest('section').querySelector('.toolbar').append(bar);
+   bar.hidden=false;
+   input.placeholder=pane===source?'Find in C source':'Find in assembly';
+   input.value=queries.get(pane)||'';
+   search();
+  }
+  input.focus();input.select();
+ }
+ input.oninput=search;
+ el('findPrev').onclick=()=>show(-1);
+ el('findNext').onclick=()=>show(1);
+ el('findClose').onclick=()=>close(true);
+ document.addEventListener('keydown',e=>{
+  if(e.isComposing||el('picker').open)return;
+  const key=e.key.toLowerCase(),mod=(e.metaKey||e.ctrlKey)&&!e.altKey;
+  if(mod&&key==='f'&&!e.shiftKey){e.preventDefault();open()}
+  else if(pane&&key==='escape'){e.preventDefault();close(bar.contains(e.target))}
+  else if(pane&&((mod&&key==='g')||(e.target===input&&key==='enter'))){
+   e.preventDefault();show(e.shiftKey?-1:1);
+  }
+ });
+ return ()=>{if(pane===source)close(false)};
+}
+function listing(){
+const resetSourceSearch=paneSearch();
+document.addEventListener('scroll',()=>el('tip').hidden=true,true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')el('tip').hidden=true});
+function option(id,value,name){el(id).add(new Option(name,value))}
+const names=paths.map(basename);
+paths.map((p,i)=>i).sort((a,b)=>names[a].localeCompare(names[b])).forEach(i=>{
+ option('file',i,names.indexOf(names[i])===names.lastIndexOf(names[i])?names[i]:paths[i]);
+});
+const family=name=>name.replace(/(?:\.(?:base|const)[0-9]+)+$/,'');
+const cname=name=>family(name).replace(/^u[0-9]+\./,'');
+const groups=new Map();
+for(const f of functions){
+ const key=family(f.Name);
+ if(!groups.has(key))groups.set(key,[]);
+ groups.get(key).push(f);
+}
+for(const g of groups.values())g.sort((a,b)=>a.Name.localeCompare(b.Name,'en',{numeric:true}));
+function display(name){
+ const group=groups.get(family(name)),f=byName.get(name);
+ return f&&group.length>1?cname(name)+' · version '+(group.indexOf(f)+1)+'/'+group.length:cname(name);
+}
+function jumpButton(parent,text,title,action){
+ const b=tag(parent,'jump',text,'button');
+ b.title=title;b.onclick=action;return b;
+}
+option('fn','', 'Shared code & data');
+for(const f of [...functions].sort((a,b)=>display(a.Name).localeCompare(display(b.Name)))){
+ option('fn',f.Name,display(f.Name)+'  ·  '+f.Size+' B'+(f.Specialized?'  ·  Specialized':'')+(f.File>=0?'  ·  '+fileLabel(f.File):''));
+}
+function locations(r){return r.Others?[r,...r.Others]:r.File>=0?[r]:[]}
+function fileLabel(i){return names.indexOf(names[i])===names.lastIndexOf(names[i])?names[i]:paths[i]}
+const contributing=new Map();
+for(const r of rows){
+ if(!r.Owner)continue;
+ if(!contributing.has(r.Owner))contributing.set(r.Owner,new Set());
+ for(const loc of locations(r))contributing.get(r.Owner).add(loc.File);
+}
+const registerRanges=new Map();
+function operation(row,r){
+ const op=tag(row,'code'), split=r.Op.indexOf(' ');
+ mnemonic(op,r);
+ if(split>=0){
+  const uses=[...(r.Registers||[])];
+  for(const word of r.Op.slice(split).split(/(\b(?:A|R[0-7])\b)/)){
+   if(word!==uses[0]?.Name){op.append(word);continue}
+   const u=uses.shift(),span=tag(op,'reg',word);
+   if(u.Meaning)span.title=word+' = '+u.Meaning;
+   const ids=[u.Read,u.Write].filter(Boolean);
+   for(const id of ids){
+    if(!registerRanges.has(id))registerRanges.set(id,[]);
+    registerRanges.get(id).push([span,id===u.Write?'def':'use']);
+   }
+   function highlight(on){
+    for(const id of ids)for(const [item,cls] of registerRanges.get(id))item.classList.toggle(cls,on);
+   }
+   span.onmouseenter=()=>highlight(true);
+   span.onmouseleave=()=>highlight(false);
+  }
+ }
+ if(r.Target>=0){
+  op.append(' ');
+  const link=tag(op,'','0x'+hex(r.Target),'a');
+  link.href='#'+hex(r.Target);link.title='Jump to target';
+  const callee=byPC.get(r.Target);
+  if(callee){
+   const target=tag(op,'target',' '+display(callee.Name)+(callee.Specialized?' · Specialized':''));
+   if(callee.Specialized)target.title=callee.Arguments.join(' · ');
+  }
+  link.onclick=e=>{e.preventDefault();e.stopPropagation();jump(r.Target)};
+ }
+ if(r.Handwritten)tag(op,'note',' ; inline asm');
+ if(r.Meaning||r.Note){
+  const note=tag(op,'note',' ; '+(r.Meaning||r.Note));
+  if(r.Meaning&&r.Note)note.title=r.Note;
+ }
+ if(r.Optimization)tag(op,'note',' ; '+r.Optimization);
+ if(r.Idiom)tag(op,'note',' ; '+r.Idiom);
+ return op;
+}
+let owner=null,block,heading,sharedSize,bytes;
+for(const [i,r] of rows.entries()){
+ index.set(r.PC,i);
+ for(const loc of locations(r)){
+  const k=key(loc.File,loc.Line);
+  if(!byLine.has(k))byLine.set(k,[]);
+  const hits=byLine.get(k);
+  if(hits.at(-1)!==i)hits.push(i);
+ }
+ if(owner!==r.Owner||(!owner&&i&&r.PC!==rows[i-1].PC+rows[i-1].Bytes.split(" ").length)){
+  owner=r.Owner;
+  block=tag(el('asm'),'routine',undefined,'div');
+  const cap=tag(block,'section',owner?'':'Shared code & data','div');
+  heading=cap;
+  if(!owner){bytes=0;sharedSize=tag(cap,'size','')}
+  if(owner){
+   const f=byName.get(owner);
+   const go=()=>pick(index.get(f.PC),true,true);
+   const source=f.File>=0?fileLabel(f.File)+':'+f.Line:'';
+   if(source)jumpButton(cap,cname(owner),'Show definition in '+source,go);
+   else cap.append(cname(owner));
+   tag(cap,'size',f.Size+' bytes');
+   specializationBadge(cap,f);
+   if(f.Recursion){
+    const r=f.Recursion;
+    tag(cap,'size',(r.Stack&&r.Automatic?'Estimated depth ':'Max depth ')+r.Depth+(r.Automatic?' (automatic)':''));
+    if(r.Stack)tag(cap,'size',r.StackBytes+' B shared XDATA');
+   }
+   const group=groups.get(family(owner));
+   if(group.length>1){
+    const versions=tag(cap,'versions','Specializations');
+    group.forEach((v,j)=>{
+     if(v===f)tag(versions,'',j+1,'b');
+     else jumpButton(versions,j+1,(v.Arguments||[]).join('  ·  '),()=>pick(index.get(v.PC),true,true));
+    });
+   }
+   const extra=[...contributing.get(owner)].filter(id=>id!==f.File).map(fileLabel);
+   if(source||extra.length){
+    const files=tag(cap,'sources','');
+    if(source)files.append(source);
+    if(extra.length)files.append((source?'  ·  Also from ':'')+extra.join(', '));
+   }
+   if(f.Summary){
+    const details=tag(block,'optimizations',undefined,'details');
+    tag(details,'','Optimizations ('+f.Summary.length+')','summary');
+    const list=tag(details,'',undefined,'ul');
+    for(const text of f.Summary)tag(list,'',text.replace(/\bu\d+\./g,'').replace(/(?:\.(?:base|const)\d+)+\b/g,''),'li');
+   }
+   const abi=tag(cap,'abi',undefined,'div');
+   abi.title='Argument locations at entry and result at return, low byte first';
+   for(const a of f.Arguments||['No arguments']){
+    const item=tag(abi,'',a),id=f.EntryValues?.[a];
+    if(id){
+     registerRanges.set(id,[[item,'def']]);
+     item.classList.add('reg');
+     item.onmouseenter=()=>{for(const [node,cls] of registerRanges.get(id))node.classList.add(cls)};
+     item.onmouseleave=()=>{for(const [node,cls] of registerRanges.get(id))node.classList.remove(cls)};
+    }
+   }
+   tag(abi,'',f.Result==='interrupt'?'Interrupt handler':'Return: '+f.Result);
+  }
+ }
+ if(!owner){bytes+=r.Bytes.split(' ').length;sharedSize.textContent=bytes+' bytes'}
+ const inline=owner&&r.Origin&&r.Origin!==owner&&r.File>=0;
+ if(inline&&(rows[i-1]?.Origin!==r.Origin||rows[i-1]?.Owner!==owner)){
+  const label=tag(block,'inline','Inlined from ','div');
+  jumpButton(label,display(r.Origin)+'  ·  '+fileLabel(r.File)+':'+r.Line,'Show inlined source',()=>pick(i,true));
+ }
+ const row=tag(block,inline?'line inlined':'line',undefined,'div');
+ row.heading=heading;row.id='a'+i;
+ tag(row,'',hex(r.PC));tag(row,'bytes',r.Bytes);
+ if(r.Op.startsWith('DB '))row.classList.add('db');
+ const op=operation(row,r);
+ if(r.Expansion){
+  const box=tag(block,'expansion',undefined,'div');
+  box.hidden=true;
+  const btn=jumpButton(op,' ▸ Shared code','Show instructions here',e=>{
+   e.stopPropagation();
+   box.hidden=!box.hidden;
+   btn.textContent=box.hidden?' ▸ Shared code':' ▾ Shared code';
+   btn.setAttribute('aria-expanded',String(!box.hidden));
+  });
+  btn.setAttribute('aria-expanded','false');
+  for(const part of r.Expansion){
+   const copy=tag(box,'copy',undefined,'div');
+   tag(copy,'',hex(part.PC));tag(copy,'bytes',part.Bytes);
+   operation(copy,part);
+   const loc=locations(part).find(l=>l.Origin===r.Owner)||part;
+   tag(copy,'loc',loc.Line?'L'+loc.Line:'·');
+   copy.onclick=()=>jump(part.PC);
+  }
+ }
+ if(r.Others){
+  const button=tag(row,'loc',(1+r.Others.length)+' lines ▾','button');
+  button.setAttribute('aria-haspopup','dialog');
+  row.title='Choose a source line for 0x'+hex(r.PC);
+  row.onclick=()=>chooseSource(i);
+ }else{
+  const loc=tag(row,'loc');
+  const hint=r.SourceHint;
+  if(hint)tag(loc,'context',hint);
+  loc.append(r.File>=0?'L'+r.Line:'·');
+  loc.title=r.File<0?'No direct source location':fileLabel(r.File)+':'+r.Line+(r.Origin?'  ·  '+display(r.Origin):'');
+  if(hint)loc.title+='  ·  '+hint;
+  row.onclick=()=>pick(i,true);
+ }
+}
+// A function entry is a navigation target, independent of the
+// instruction's own source (which can even be an inlined callee).
+const entries=new Map();
+for(const f of functions){
+ if(f.File<0 || !index.has(f.PC))continue;
+ const k=key(f.File,f.Line);
+ if(!entries.has(k))entries.set(k,[]);
+ entries.get(k).push(index.get(f.PC));
+}
+// Step through definitions in the same order as the numbered links.
+for(const hits of entries.values())hits.sort((a,b)=>rows[a].Owner.localeCompare(rows[b].Owner,'en',{numeric:true}));
+let atEntry=false,selected=null;
+function showConfiguration(){
+ const dialog=el('configuration'), panel=el('packageView'), table=el('facts'), modes=el('mode');
+ const facts=model.Metadata, schema='sb1.pin.v1', pins=facts.filter(f=>f.Schema===schema);
+ const groups=[...new Set(pins.map(f=>f.Group))].sort((a,b)=>Number(a)-Number(b));
+ modes.replaceChildren();
+ for(const group of groups)tag(modes,'','Mode '+group,'option').value=group;
+ modes.hidden=!groups.length;
+ function links(parent,f){
+  for(const loc of f.Links||[]){
+   if(!files[loc.File]?.[loc.Line-1])continue;
+   const button=tag(parent,'',basename(paths[loc.File])+':'+loc.Line,'button');
+   button.title=files[loc.File][loc.Line-1].trim();
+   button.onclick=()=>{dialog.close();openFile(loc.File);selectLine(loc.Line,true)};
+  }
+ }
+ function render(){
+  panel.replaceChildren();table.replaceChildren();
+  panel.hidden=!groups.length;
+  if(groups.length){
+   const data=pins.filter(f=>f.Group===modes.value);
+   const transitions=facts.filter(f=>f.Schema==='sb1.transition.v1' && f.Group===modes.value);
+   const retained=transitions.some(f=>f.Value!=='0');
+   const mixed=retained && transitions.some(f=>f.Value==='0');
+   const names=['','P0.1','P0.0','GND','VDD','RST / C2CK','P2.7 / C2D','P1.7','P1.6','P1.5','P1.3','P1.2','GND','P1.1','P1.0','P0.7','P0.6','P0.5','P0.4','P0.3','P0.2'];
+   const roles=['Unused','GPIO low','GPIO high','Analog in','SMB0 SDA','SMB0 SCL','UART0 TX','UART0 RX','CEX0','Available','Open drain low','GPIO low / RX','Analog park','Analog free','GPIO input'];
+   const related=['','','','','SMB','SMB','UART','UART','','','','UART'];
+   const center=tag(panel,'chip',undefined,'div');
+   const pads=[];
+   function select(pin){
+    const {role,n,details}=pin;
+    for(const p of pads){
+     p.node.classList.toggle('related',!!related[role]&&related[p.role]===related[role]);
+     p.node.setAttribute('aria-pressed',p===pin);
+    }
+    center.replaceChildren();
+    tag(center,'','EFM8SB1   ·   QFN20   ·   Top view','small');
+    tag(center,'','Pad '+n+'   ·   '+names[n],'b');
+    tag(center,'',roles[role]??(n===6?'Reserved for debug':details.length?'Unknown':'Fixed'),'div');
+    const value=k=>details.find(f=>f.Field===k)?.Value;
+    if(value('digital')!==undefined)tag(center,'',value('digital')==='0'?'Analog':value('drive')==='1'?'Digital · Push-pull':'Digital · Open-drain','div');
+    if(value('skip')!==undefined){
+     const keep= mixed?'depends on entry':'retained';
+     const latch=retained && names[n].startsWith('P0.')?keep:value('high')==='1'?'high':'low';
+     const skip=retained?keep:value('skip')==='1'?'skipped':'eligible';
+     tag(center,'','Latch '+latch+' · Crossbar '+skip,'div');
+    }
+    const fact=details.find(f=>f.Field==='role');
+    if(fact)links(center,fact);
+   }
+   for(let n=1;n<=20;n++){
+    const details=data.filter(f=>f.Item===String(n)), role=details.find(f=>f.Field==='role')?.Value;
+    const node=tag(panel,'pad',undefined,'button'), side=Math.floor((n-1)/5), pos=(n-1)%5;
+    node.style.gridRow=[2+pos,7,6-pos,1][side];
+    node.style.gridColumn=[1,2+pos,7,6-pos][side];
+    tag(node,'',n+' · '+names[n],'b');
+    tag(node,'',roles[role]??(n===6?'Debug':'Fixed'),'span');
+    const pin={node,n,role,details};pads.push(pin);
+   }
+   select(pads.find(p=>p.n===Number(panel.dataset.pad))||pads[0]);
+   for(const p of pads)p.node.onclick=()=>{panel.dataset.pad=p.n;select(p)};
+  }
+  for(const f of facts){
+   if((f.Schema===schema || f.Schema==='sb1.transition.v1') && groups.length && f.Group!==modes.value)continue;
+   const tr=tag(table,'',undefined,'tr');
+   for(const v of [f.Schema,f.Group,f.Item,f.Field,f.Value,(f.Signed?'i':'u')+f.Width])tag(tr,'',v,'td');
+   links(tag(tr,'',undefined,'td'),f);
+  }
+ }
+ modes.onchange=render;render();dialog.showModal();
+}
+if(el('planned'))el('planned').onclick=showConfiguration;
+function chooseSource(i){
+ const r=rows[i],picker=el('picker'),choices=el('choices');
+ el('pickTitle').textContent='Source lines for 0x'+hex(r.PC)+'  ·  '+r.Op;
+ choices.replaceChildren();
+ for(const loc of locations(r)){
+  const b=tag(choices,'',undefined,'button');
+  const path=paths[loc.File],name=basename(path);
+  b.title=path;
+  tag(b,'',(names.indexOf(name)===names.lastIndexOf(name)?name:path)+':'+loc.Line+'  ·  '+display(loc.Origin));
+  tag(b,'',files[loc.File]?.[loc.Line-1]?.trim()||'—','code');
+  b.onclick=()=>{picker.close();pick(i,true,false,loc)};
+ }
+ picker.showModal();
+}
+let currentFile=-1, current=-1, matches=[], sourceLine=null, marked=[];
+// A source line can contribute to several copies or shared instructions.
+// Keep it bright if any of those copies still has a mapping.
+const specializedLines=new Set();
+for(const fn of functions){
+ if(fn.Specialized)for(let n=fn.Line+1;n<fn.End;n++)specializedLines.add(key(fn.File,n));
+}
+const unused=new Map(),unusedLabel='Unused — removed by compiler';
+for(const fn of model.Unused||[]){
+ for(let n=fn.Line;n<=fn.End;n++){
+  const k=key(fn.File,n);
+  if(!byLine.has(k)&&!entries.has(k))unused.set(k,fn);
+ }
+}
+function byteSummary(hits){
+ let cost=0,shared=0;
+ const ranges=[];
+ for(const i of hits){
+  const r=rows[i], size=r.Bytes.split(' ').length;
+  cost+=size;
+  if(r.Others)shared+=size;
+  const last=ranges.at(-1);
+  if(last && last.end===r.PC)last.end+=size;
+  else ranges.push({start:r.PC,end:r.PC+size});
+ }
+ const label=cost+(cost===1?' byte':' bytes')+(shared?' ('+shared+' shared)':'')+
+  (ranges.length>1?' across '+ranges.length+' locations':'');
+ const addresses=ranges.map(({start,end})=>'0x'+hex(start)+(end>start+1?'–0x'+hex(end-1):''));
+ return {cost,label,title:[label,...addresses].join('\n')};
+}
+function openFile(f){
+ if(currentFile===f)return;
+ resetSourceSearch();
+ currentFile=f;el('file').value=String(f);el('file').title=paths[f]||'';
+ const code=el('c');code.replaceChildren();
+ el('source').scrollTop=el('source').scrollLeft=0;
+ const lines=files[f];
+ if(!lines){tag(code,'section','Source unavailable');return}
+ let comment=false;
+ const tokens=/\/\*|\/\/.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:int|float|double|__float24|float24_t|signed|unsigned|char|long|short|const|static|volatile|extern|void|return|if|else|switch|case|break|continue|for|while|do|default|sizeof|typedef|struct|enum|union|bool|u?int\d+_t)\b|\b0[xX][\da-fA-F]+(?:\.[\da-fA-F]*)?[pP][+-]?\d+(?:[fF](?:24)?|[lL])?\b|(?:\b\d+\.\d*|\.\d+|\b\d+)(?:[eE][+-]?\d+)?(?:[fF](?:24)?|[lL])?\b|\b(?:0[xX][\da-fA-F]+|\d+)[uUlL]*\b/g;
+ lines.forEach((s,i)=>{
+  const n=i+1, hits=byLine.get(key(f,n))||[], {cost,title}=byteSummary(hits);
+  const entry=entries.has(key(f,n));
+  const row=tag(code,'line'+(cost||entry?' mapped':''),undefined,'div');
+  if(entry)row.title='Go to function entry';
+  row.id='s'+n;
+  tag(row,'',n);tag(row,'cost',cost||'').title=cost?title:'';
+  row.style.setProperty('--cost',Math.min(100,cost*4)+'%');
+  const text=tag(row,'code');
+  const notes=remarks.get(key(f,n));
+  if(notes){
+   const eliminated=!hits.length&&!entry&&notes.every(note=>note.Kind==='Branch removed');
+   if(eliminated)row.classList.add('eliminated');
+   if(!eliminated||!row.previousElementSibling?.classList.contains('eliminated'))
+    text.dataset.optimization=[...new Set(notes.map(note=>note.Kind))].join(' · ');
+   text.title=explainLine(key(f,n));
+  }
+  const removed=unused.get(key(f,n));
+  if(removed){
+   row.classList.add('unused');
+   if(n===removed.Line)text.dataset.unused=unusedLabel;
+  }
+  if(!removed&&!hits.length&&!entry&&specializedLines.has(key(f,n))&&!row.classList.contains('eliminated')){
+   row.classList.add('unmapped');
+   if(!text.title)text.title='No separate instructions for this line. Its work may have been folded at compile time or combined with another line.';
+  }
+  let pos=0;
+  while(pos<s.length){
+   if(comment){
+    const end=s.indexOf('*/',pos);comment=end<0;
+    const stop=comment?s.length:end+2;
+    tag(text,'comment',s.slice(pos,stop));pos=stop;continue;
+   }
+   tokens.lastIndex=pos;
+   const token=tokens.exec(s);
+   if(!token){text.append(s.slice(pos));break}
+   text.append(s.slice(pos,token.index));pos=tokens.lastIndex;
+   const word=token[0];comment=word==='/*';
+   tag(text,word.startsWith('/')?'comment':/^[a-z_]/.test(word)?'keyword':'literal',word);
+  }
+  row.onclick=()=>selectLine(n,false);
+  if(cost||entry)sourceBreakpoint(row,n);
+ });
+}
+function reveal(pane,row){
+ if(!row)return;
+ const p=el(pane),y=row.offsetTop-p.scrollTop;
+ const head=row.heading;
+ if(head&&atEntry){
+  const label=row.previousElementSibling;
+  const summary=head.nextElementSibling;
+  const extra=summary?.classList.contains('optimizations')?summary.offsetHeight:0;
+  p.scrollTop=row.offsetTop-head.offsetHeight-(label?.classList.contains('inline')?label.offsetHeight:0)-Math.min(extra,Math.max(0,p.clientHeight-head.offsetHeight-row.offsetHeight));
+  return;
+ }
+ const margin=head?head.offsetHeight+6:6;
+ if(y<margin||y+row.offsetHeight>p.clientHeight){
+  // Leave the preceding instruction visible with its wrapped annotation.
+  const prev=row.previousElementSibling;
+  const context=head&&prev?.classList.contains('line')?prev.offsetHeight:0;
+  const top=Math.max(margin+context,p.clientHeight*.34);
+  p.scrollTop=row.offsetTop-Math.min(top,Math.max(margin,p.clientHeight-row.offsetHeight));
+ }
+}
+function clearSelection(){
+ for(const node of marked)node.classList.remove('active','match');
+ marked=[];matches=[];sourceLine=null;
+}
+function mark(node,kind){if(node){node.classList.add(kind);marked.push(node)}}
+function status(text){
+ el('status').textContent=text;el('status').title=text;
+ el('count').textContent=matches.length>1?(matches.indexOf(current)+1)+' / '+matches.length:'';
+ el('next').disabled=el('prev').disabled=matches.length<2;
+ el('back').disabled=!trace.length;
+}
+function pick(i,remember=false,entry=false,choice=null){
+ const r=rows[i];if(!r)return;
+ el('tip').hidden=true;
+ const fn=entry?byPC.get(r.PC):null;
+ const def=fn && fn.File>=0?fn:null;
+ const loc=def||choice||r;
+ if(remember && current>=0 && (current!==i||selected!==loc))trace.push([current,atEntry,selected]);
+ selected=loc;
+ atEntry=!!def;
+ current=i;clearSelection();
+ el('fn').value=r.Owner;el('pc').value='0x'+hex(r.PC);
+ let text=r.Op.startsWith('DB ')?'Constant data':'Compiler-generated code';
+
+ if(loc.File>=0){
+  openFile(loc.File);el('line').value=loc.Line;
+  matches=(def?entries:byLine).get(key(loc.File,loc.Line));
+  sourceLine=el('s'+loc.Line);
+  mark(sourceLine,'active');reveal('source',sourceLine);
+  for(const j of matches)mark(el('a'+j),'match');
+  const origin=def?'':display(loc.Origin)+(r.Owner&&r.Owner!==loc.Origin?(loc===r?' inlined into ':' shared with ')+display(r.Owner):'')+(r.Others?' · shared instruction':'');
+  text=basename(paths[loc.File])+':'+loc.Line+'   ·   '+(def?display(def.Name)+' · entry':origin);
+  if(!def)text+=' · '+byteSummary(matches).label;
+  const explanation=explainLine(key(loc.File,loc.Line));
+  if(explanation)text+=' · '+explanation;
+  if(!sourceLine)text+=' · source unavailable';
+ }else{el('line').value=''}
+ const row=el('a'+i);
+ mark(row,'active');reveal('assembly',row);status(text);
+}
+function selectLine(n,scroll){
+ const k=key(currentFile,n), hits=entries.get(k)||byLine.get(k);
+ if(hits){
+  const owner=rows[current]?.Owner;
+  const i=hits.find(j=>owner && rows[j].Owner===owner && !rows[j].Others)
+   ??hits.find(j=>rows[j].Owner && !rows[j].Others)
+   ??hits.find(j=>owner && rows[j].Owner===owner)??hits[0];
+  pick(i,true,entries.has(k),locations(rows[i]).find(l=>key(l.File,l.Line)===k));return;
+ }
+ clearSelection();el('line').value=n;
+ const row=el('s'+n);mark(row,'active');
+ if(scroll)reveal('source',row);
+ const removed=unused.get(k);
+ status(explainLine(k)|| (removed?display(removed.Name)+' · '+unusedLabel:row?'No instructions attributed to this line':'Line outside this file'));
+}
+function jump(pc){
+ if(index.has(pc))pick(index.get(pc),true);
+ else status('No instruction at this address');
+}
+el('file').onchange=e=>{
+ openFile(Number(e.target.value));
+ selectLine(1,true);
+};
+el('fn').onchange=e=>pick(index.get(byName.get(e.target.value)?.PC??rows[0].PC),true,true);
+el('pc').onkeydown=e=>{
+ if(e.key!=='Enter')return;
+ const value=e.target.value.trim();
+ if(/^(?:0x)?[a-f0-9]{1,4}$/i.test(value))jump(Number.parseInt(value,16));
+ else status('Enter a hexadecimal address');
+};
+el('line').onkeydown=e=>{if(e.key==='Enter')selectLine(Number(e.target.value),true)};
+el('back').onclick=()=>{const [i,entry,loc]=trace.pop();pick(i,false,entry,loc)};
+function move(step){
+ if(!matches.length)return;
+ const i=matches[(matches.indexOf(current)+step+matches.length)%matches.length];
+ pick(i,false,atEntry,locations(rows[i]).find(l=>l.File===selected.File&&l.Line===selected.Line));
+}
+el('prev').onclick=()=>move(-1);
+el('next').onclick=()=>move(1);
+el('assembly').onkeydown=e=>{
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();pick(current+(e.key==='ArrowDown'?1:-1))}
+};
+{{debuggerJS}}
+const main=byName.get('main');
+const first=rows.findIndex(r=>r.Owner==='main'&&r.File>=0);
+if(paths.length)openFile(first>=0?rows[first].File:0);
+const pcLink=/^#pc-([0-9A-F]{4})$/i.exec(location.hash);
+const start=pcLink?index.get(parseInt(pcLink[1],16)):undefined;
+pick(start??(main?index.get(main.PC):first>=0?first:0),false,true);
+}
+</script>
+</html>

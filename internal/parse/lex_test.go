@@ -1,0 +1,49 @@
+package parse
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestLineSplicing(t *testing.T) {
+	for _, nl := range []string{"\n", "\r\n"} {
+		src := strings.Join([]string{`in\`, `t va\`, `lue=1\`, `2; /\`, `/ comment \`, `not C`, `char *s="a\`, `b";`, `int last;`}, nl)
+		u := unit(t, src)
+		if len(u.Declarations) != 3 {
+			t.Fatal(len(u.Declarations))
+		}
+		a := u.Declarations[0].Declarators[0]
+		if a.Name.Text != "value" || a.Init.Expr.At.Text != "12" {
+			t.Fatal(a)
+		}
+		if b := u.Declarations[1].Declarators[0].Init.Expr.At; b.Text != `"ab"` || b.Line != 7 {
+			t.Fatal(b)
+		}
+		if c := u.Declarations[2].At; c.Line != 9 {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestDirectiveAtParserBoundary(t *testing.T) {
+	_, err := Parse("#define X 1\nint value = X;", "input.c")
+	if err == nil || !strings.Contains(err.Error(), "expected preprocessed input") {
+		t.Fatal(err)
+	}
+	u := unit(t, "#line 41 \"header.h\"\nint va\\\nlue;\nint next;")
+	if at := u.Declarations[1].At; at.File != "header.h" || at.Line != 43 {
+		t.Fatal(at)
+	}
+}
+
+func TestReject24BitLiteralSuffixes(t *testing.T) {
+	for _, literal := range []string{
+		"8388607i24", "0xffffffui24", "0b1i24", "077ui24",
+		"1.0f24", "1e2F24", "0x1p-3f24", "0x1.8p0F24",
+	} {
+		_, err := Parse("int x = "+literal+";", "input.c")
+		if err == nil || !strings.Contains(err.Error(), "invalid numeric literal") {
+			t.Errorf("%s: expected invalid numeric literal, got %v", literal, err)
+		}
+	}
+}

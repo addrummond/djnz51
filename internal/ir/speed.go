@@ -1,0 +1,259 @@
+package ir
+
+import "slices"
+
+// SpeedRegion follows an annotated statement through IR copies. Key is
+// independent of line numbers. A negative budget permits any fitting image.
+type SpeedRegion struct {
+	Key           string
+	Level, Budget int
+	Local, Memory bool
+}
+
+// SpeedSite identifies an optional rewrite by its original instruction index.
+// A loop's PC is its back edge. Keep the choice independent of source lines
+// so line-only edits can reuse the linked image.
+type SpeedSite struct {
+	Function, Kind string
+	PC, Trips      int
+	Region         string `json:",omitempty"`
+}
+
+func (p *Program) SpeedSites() []SpeedSite  { return p.speedSites(false) }
+func (p *Program) RegionSites() []SpeedSite { return p.speedSites(true) }
+func (p *Program) speedSites(regions bool) []SpeedSite {
+	defs := map[string]Func{}
+	for _, f := range p.Funcs {
+		defs[f.Name] = f
+	}
+	var sites []SpeedSite
+	for _, f := range p.Funcs {
+		if f.Hot == 0 && !regions {
+			continue
+		}
+		constants := map[int]uint64{}
+		seen := map[string]bool{}
+		for pc, i := range f.Code {
+			if i.Op == OpConst {
+				constants[i.Dst] = i.Value
+			}
+			level, key := f.Hot, ""
+			if regions {
+				if i.Region == nil {
+					continue
+				}
+				level, key = i.Region.Level, i.Region.Key
+				if level >= 2 && !seen[key] {
+					seen[key] = true
+					for _, kind := range []string{"local code", "memory"} {
+						sites = append(sites, SpeedSite{Function: f.Name, PC: pc, Kind: kind, Region: key})
+					}
+				}
+			} else if i.Region != nil {
+				continue
+			}
+			switch i.Op {
+			case OpShr, OpShl:
+				if n := constants[i.Y]; n%8 != 0 && n < uint64(8*f.Temps[i.X].Width()) {
+					sites = append(sites, SpeedSite{f.Name, "shift", pc, 0, key})
+				}
+			case OpCall:
+				if level >= 2 && inlineLeaf(defs[i.Name]) {
+					sites = append(sites, SpeedSite{f.Name, "inline", pc, 0, key})
+				}
+			case OpJmp, OpJz:
+				if level >= 3 && i.Target < pc {
+					if l := analyzeLoop(f, pc); l != nil && l.canUnroll() && len(l.values) > 1 {
+						sites = append(sites, SpeedSite{f.Name, "loop", pc, len(l.values), key})
+					}
+				}
+			}
+		}
+	}
+	return sites
+}
+
+// A straight-line leaf has no control-flow join across which the caller's
+// live temporaries would need spilling. Exclude frame objects and assembly
+// with private operand storage. Each param reads an already evaluated value.
+func inlineLeaf(f Func) bool {
+	if f.Hot != 0 || f.Recursion != nil || len(f.Locals) != 0 || len(f.Code) == 0 || f.Code[len(f.Code)-1].Op != OpRet {
+		return false
+	}
+	for _, i := range f.Code[:len(f.Code)-1] {
+		switch i.Op {
+		case OpCall, OpJmp, OpJz, OpRet, OpAsm, OpAsmOut:
+			return false
+		}
+	}
+	return true
+}
+
+// Costing also needs loops outside unrolling sites, including nested
+// loops and larger counts. Exclude early exits whose frequency is unknown.
+func (p *Program) WithLoopCounts() *Program {
+	q := *p
+	q.Funcs = slices.Clone(p.Funcs)
+	changed := false
+	for j, f := range p.Funcs {
+		copied := false
+		for pc, i := range f.Code {
+			if (i.Op != OpJmp && i.Op != OpJz) || i.Target >= pc || i.Trips > 0 {
+				continue
+			}
+			l := traceCountedLoop(f, pc, 4096)
+			if l == nil || l.exits || len(l.values) < 2 {
+				continue
+			}
+			if !copied {
+				q.Funcs[j].Code = slices.Clone(f.Code)
+				copied = true
+			}
+			q.Funcs[j].Code[pc].Trips = len(l.values)
+			changed = true
+		}
+	}
+	if !changed {
+		return p
+	}
+	return &q
+}
+
+func (l *countedLoop) canUnroll() bool {
+	return !l.exits && !l.cycle && (l.latch-l.body)*len(l.values) <= 8192
+}
+
+// Append a fragment with fresh temporary IDs. Arguments
+// and the returned value retain the caller's IDs.
+func (f *Func) copyBody(src Func, body []Inst, args []int, counter string, k uint64) ([]Inst, map[int]int) {
+	ids := map[int]int{}
+	out := slices.Clone(body)
+	for j, v := range out {
+		if v.Origin == "" && src.File != f.File {
+			v.Origin = src.File
+		}
+		v.Args = slices.Clone(v.Args)
+		v.operands(func(x *int) { *x = ids[*x] })
+		if v.Op == OpParam && counter == "" {
+			v.Op, v.X = OpConv, args[v.Value]
+		}
+		if v.Op == OpLoad && v.Name == counter {
+			v.Op, v.Name, v.Value = OpConst, "", k
+		}
+		if v.definesTemp() {
+			ids[v.Dst] = len(f.Temps)
+			f.Temps = append(f.Temps, src.Temps[v.Dst])
+			v.Dst = ids[v.Dst]
+		}
+		out[j] = v
+	}
+	return out, ids
+}
+
+// Apply one edit to a fresh program. The returned PC map preserves caller
+// breakpoints and is composed with folding and layout by the backend.
+func (p *Program) ApplySpeed(site SpeedSite) (*Program, []int) {
+	q := *p
+	q.Funcs = slices.Clone(p.Funcs)
+	j := slices.IndexFunc(q.Funcs, func(f Func) bool { return f.Name == site.Function })
+	if j < 0 {
+		return nil, nil
+	}
+	f := &q.Funcs[j]
+	pc := site.PC
+	if pc < 0 || pc >= len(f.Code) {
+		return nil, nil
+	}
+	op := f.Code[pc]
+	f.Temps = slices.Clip(f.Temps)
+	start := pc
+	var body []Inst
+	switch site.Kind {
+	case "shift":
+		if (op.Op != OpShr && op.Op != OpShl) || op.FastShift {
+			return nil, nil
+		}
+		f.Code = slices.Clone(f.Code)
+		f.Code[pc].FastShift = true
+		return &q, nil
+	case "inline":
+		i := slices.IndexFunc(p.Funcs, func(v Func) bool { return v.Name == op.Name })
+		if op.Op != OpCall || i < 0 || !inlineLeaf(p.Funcs[i]) {
+			return nil, nil
+		}
+		src := p.Funcs[i]
+		ret := src.Code[len(src.Code)-1]
+		var ids map[int]int
+		body, ids = f.copyBody(src, src.Code[:len(src.Code)-1], op.Args, "", 0)
+		if ret.X >= 0 {
+			body = append(body, Inst{Op: OpConv, Dst: op.Dst, X: ids[ret.X], Line: op.Line, Origin: op.Origin})
+		}
+	case "loop":
+		if op.Op != OpJmp && op.Op != OpJz {
+			return nil, nil
+		}
+		l := analyzeLoop(*f, pc)
+		if l == nil || !l.canUnroll() || len(l.values) != site.Trips || site.Trips < 2 {
+			return nil, nil
+		}
+		start = l.head
+		src := *f
+		var info *Optimization
+		if p.Listing {
+			info = l.description(f, "unrolled")
+		}
+		for iter, v := range l.values {
+			part, _ := f.copyBody(src, src.Code[l.body:l.latch], nil, l.local.Name, v)
+			if info != nil {
+				copy := *info
+				copy.Iteration = iter + 1
+				copy.Values = info.Values[iter : iter+1]
+				markOperations(part, &copy)
+			}
+			// Branches within a copy stay there. A continue or a jump
+			// to the update advances directly to the next copy.
+			for k, i := range part {
+				if i.Op == OpJz || i.Op == OpJmp {
+					dst := i.Target
+					if dst == l.head && l.latch == l.end {
+						dst = l.latch
+					}
+					part[k].Target = start + len(body) + dst - l.body
+				}
+			}
+			body = append(body, part...)
+		}
+		id := len(f.Temps)
+		f.Temps = append(f.Temps, l.local.Type)
+		body = append(body, Inst{Op: OpConst, Dst: id, Value: l.final, Line: op.Line, Origin: op.Origin},
+			Inst{Op: OpStore, Name: l.local.Name, X: id, Line: op.Line, Origin: op.Origin})
+	default:
+		return nil, nil
+	}
+	for j := range body {
+		if body[j].Region == nil {
+			body[j].Region = op.Region
+		}
+	}
+	mapping := make([]int, len(f.Code))
+	for k := range mapping {
+		mapping[k] = k
+		if k >= start && k <= pc {
+			mapping[k] = start
+		}
+		if k > pc {
+			mapping[k] += len(body) - (pc - start + 1)
+		}
+	}
+	f.Code = slices.Concat(f.Code[:start], body, f.Code[pc+1:])
+	for i, v := range f.Code {
+		if (i < start || i >= start+len(body)) && (v.Op == OpJmp || v.Op == OpJz) {
+			f.Code[i].Target = mapping[v.Target]
+		}
+	}
+	q.Unused = slices.Clone(p.Unused)
+	if q.reachable(nil) != nil || q.Verify() != nil {
+		return nil, nil
+	}
+	return &q, mapping
+}

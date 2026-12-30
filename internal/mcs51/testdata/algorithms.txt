@@ -1,0 +1,6 @@
+list.txt cade1c502631475442eeda955e42c6d7330898b866d4ae3ffe1fde4492b6467f https://www.chiark.greenend.org.uk/~sgtatham/algorithms/listsort.c
+puff.txt 5b9d75aeb5baf3575415bc6ade3f2a02e50b6b971b3f8b4fda2b03543bc6e52f https://raw.githubusercontent.com/madler/zlib/v1.3.1/contrib/puff/puff.c
+sort.txt 927e8e6dd3fd99d52bb47ebbeab3b5063ab94dd1d5542a1227969487447bda08 https://raw.githubusercontent.com/attractivechaos/klib/ec5310f8d7cf87c262f9f354a52c58641d3cb51a/ksort.h
+tree.txt cbbe65854ef9ee5ec400aa4127c4d87f0a4ed27e699cbdbe92d7db005842f793 https://raw.githubusercontent.com/openbsd/src/5b133f3f277e80f096764111e64f3a1284acb179/sys/sys/tree.h
+queue.txt a2abb97bd570e63c6f547174d2557d5d8c640bd669c61efdfd20d707e7a8dd13 https://raw.githubusercontent.com/openbsd/src/3fecf65470d13d42816ceed087a63f662a2a428f/sys/sys/queue.h
+utlist.txt 6aa27f17f55e1126ce2fe2fff58eef48993cff98ffc88871f2394e9fe36aabdb https://raw.githubusercontent.com/troydhanson/uthash/a49bed0b4abb7dff16c73906dcdc8a9718d582d2/src/utlist.h

@@ -1,0 +1,252 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: First rotating compiler test seed (unsigned decimal)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Regeneration needs the Go, TinyGo and Binaryen pins in .tool-versions.
+      - uses: jdx/mise-action@v5
+      - uses: ./.github/actions/setup-go
+        with:
+          mise: 'true'
+      - run: go vet ./...
+      - run: go test -count=1 -timeout 15m -coverprofile=coverage.out ./...
+        env:
+          DJNZ51_TEST_CLANG: "1"
+          DJNZ51_C11_CASES: "1200"
+      - name: Report Go statement coverage
+        shell: bash
+        run: go tool cover -func=coverage.out | tail -1 >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile the two-file example
+        run: |
+          go build -trimpath -o djnz51 ./cmd/djnz51
+          ./djnz51 bench smoke
+          ./djnz51 -target efm8sb10f8g -html -o pixels.hex benchmarks/pixels/main.c benchmarks/pixels/pixels.c
+          for file in pixels.hex pixels.hex.map pixels.hex.lst pixels.hex.html; do
+            test -s "$file"
+          done
+          ./djnz51 sim -target efm8sb10f8g -steps 10000 -top 5 pixels.hex
+      - name: Compare incremental and clean builds under a soft heap limit
+        env:
+          GOMEMLIMIT: 512MiB
+          GOMAXPROCS: "4"
+          FRESH_GOMAXPROCS: "1"
+        run: python3 benchmarks/rebuild/measure.py ./djnz51 96 --verify
+      - name: Verify generated peripheral header
+        run: |
+          go generate ./internal/device
+          git diff --exit-code -- internal/cpp/include
+      - name: Rebuild and verify the offline simulator
+        run: |
+          tinygo version
+          # TinyGo can bundle another wasm-opt ahead of Binaryen on PATH.
+          version=$(awk '$1 == "aqua:WebAssembly/binaryen" {print $2}' .tool-versions)
+          binaryen=$(mise where aqua:WebAssembly/binaryen)
+          export WASMOPT="$binaryen/binaryen-version_$version/bin/wasm-opt"
+          "$WASMOPT" --version | grep -E "^wasm-opt version $version( |$)"
+          go generate ./internal/peripheral ./internal/listing
+          git diff --exit-code -- internal/peripheral internal/listing/assets
+          DJNZ51_CHROME=google-chrome go test -count=1 ./internal/listing
+
+  differential:
+    # Ubuntu 24.04's SDCC 4.2 fails the alias comparison at seed 17.
+    runs-on: ubuntu-26.04
+    env:
+      DJNZ51_S51: /usr/bin/ucsim_51
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Install independent references
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sdcc sdcc-libraries sdcc-ucsim
+          sdcc -v
+          "$DJNZ51_S51" -v
+      - name: Compare all documented opcodes with s51
+        run: DJNZ51_DIFF_ROUNDS=64 go test -tags s51 -count=1 -run '^TestS51Instructions$' ./internal/emu
+      - name: Check generated programs against Go and SDCC
+        run: |
+          go build -o djnz51 ./cmd/djnz51
+          for family in arithmetic alias signed pressure wide variadic mutation; do
+            ./djnz51 bench random -family "$family" -seed 17 -count 8 -sdcc
+          done
+          # SDCC 4.6 miscompiles expression 23 and signed byte promotion.
+          ./djnz51 bench random -family expression -seed 17 -count 6 -sdcc
+          ./djnz51 bench random -family expression -seed 23 -count 1
+          ./djnz51 bench random -family expression -seed 24 -count 1 -sdcc
+          ./djnz51 bench random -family promotion -seed 17 -count 8
+
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Stress floating-point arithmetic
+        run: DJNZ51_FLOAT_STRESS=1 go test -count=1 -timeout 15m -run '^TestFloatArithmetic$' ./internal/mcs51
+      - name: Check concurrent cache access
+        run: go test -race -count=1 -run 'Cache|Memo|Incremental' ./internal/mcs51
+      - run: go test -race -count=1 -run '^TestRobust(Reset|Repeatability|Slots|Matrix|Link)$' ./internal/bench ./internal/mcs51
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Fuzz the parser and constant evaluator
+        env:
+          DURATION: ${{ github.event_name == 'schedule' && '3m' || '15s' }}
+        run: |
+          for target in FuzzParse FuzzParserRecovery FuzzConstantExpression; do
+            go test ./internal/ir -run '^$' -fuzz "^${target}$" -fuzztime "$DURATION"
+          done
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-reproducers
+          path: internal/ir/testdata/fuzz/
+
+  robustness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Check compiler interactions
+        env:
+          DJNZ51_MATRIX: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'push' }}
+          DJNZ51_SEED: ${{ inputs.seed }}
+          DJNZ51_ARTIFACTS: ${{ github.workspace }}/.bench/robust
+        run: |
+          export DJNZ51_SEED="${DJNZ51_SEED:-$(date -u +%Y%m%d)}"
+          echo "matrix=$DJNZ51_MATRIX seed=$DJNZ51_SEED"
+          mkdir -p "$DJNZ51_ARTIFACTS"
+          go test -timeout 6m -count=1 -v -run '^TestRobust' ./internal/bench ./internal/mcs51 ./cmd/djnz51 | tee "$DJNZ51_ARTIFACTS/run.log"
+          grep -q '^--- PASS: TestRobustMatrix ' "$DJNZ51_ARTIFACTS/run.log"
+          grep -q '^--- PASS: TestRobustPeepholes ' "$DJNZ51_ARTIFACTS/run.log"
+          grep -q '^--- PASS: TestRobustC2D ' "$DJNZ51_ARTIFACTS/run.log"
+        shell: bash
+      - name: Verify mutation sensitivity
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        timeout-minutes: 7
+        shell: bash
+        run: python3 scripts/compiler_mutations.py | tee .bench/robust/mutations.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: compiler-robustness
+          path: .bench/robust/
+          include-hidden-files: true
+          retention-days: 7
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Cross-compile and smoke-test the native archive
+        run: |
+          version="snapshot-${GITHUB_SHA::12}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="$GITHUB_REF_NAME"
+            [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
+          fi
+          DJNZ51_PACKAGE_CACHE="$(go env GOCACHE)/cross" scripts/package.sh "$version"
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: ${{ startsWith(github.ref, 'refs/tags/v') && 'dist/' || 'dist/*-windows-amd64.zip' }}
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -count=1 ./internal/probe
+      - name: Test the packaged Windows compiler and simulator
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $zip = Get-Item dist/*-windows-amd64.zip
+          $work = Join-Path $env:RUNNER_TEMP 'Windows smoke test'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $work
+          $compiler = Join-Path $work $zip.BaseName 'djnz51.exe'
+          Copy-Item benchmarks/pixels/* -Destination $work
+          Set-Location $work
+          & $compiler bench smoke
+          & $compiler -target efm8sb10f8g -html -o pixels.hex .\main.c .\pixels.c
+          foreach ($file in 'pixels.hex', 'pixels.hex.map', 'pixels.hex.lst', 'pixels.hex.html') {
+            if (!(Get-Item $file).Length) { throw "Empty output: $file" }
+          }
+          & $compiler sim -target efm8sb10f8g -steps 10000 -top 5 pixels.hex
+
+  release:
+    needs: [test, differential, stress, fuzz, robustness, package, windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          sha256sum -c SHA256SUMS
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          env -u GITHUB_TOKEN gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "djnz51 $GITHUB_REF_NAME" "${flags[@]}" SHA256SUMS ./*.tar.gz ./*.zip

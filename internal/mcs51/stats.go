@@ -1,0 +1,95 @@
+package mcs51
+
+import (
+	"encoding/json"
+	"io"
+	"runtime"
+	"sync/atomic"
+	"time"
+)
+
+// BuildStats is optional. Worker durations include nested stages and overlap
+// across parallel candidates. Wall time and allocations cover the whole build.
+type BuildStats struct {
+	pressureSkips, roundSkips                                atomic.Int64
+	probes                                                   atomic.Int64
+	boundHits, boundMisses                                   atomic.Int64
+	rejected                                                 atomic.Int64
+	readBytes, writtenBytes, placed, emitted, failed, pruned atomic.Int64
+
+	cacheRead, cacheWrite, analysis, selection stage
+	lowering, registers, scheduling, linking   stage
+
+	start  time.Time
+	before runtime.MemStats
+
+	preprocess, parse, search, placement, outline, pages stage
+
+	candidates, layoutHits, skipped, orderHits, selectionHits, selections atomic.Int64
+}
+
+type stage struct{ calls, ns atomic.Int64 }
+
+func (s *stage) measure() func() {
+	start := time.Now()
+	return func() {
+		s.calls.Add(1)
+		s.ns.Add(time.Since(start).Nanoseconds())
+	}
+}
+
+func (s *stage) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string]any{"calls": s.calls.Load(),
+		"ms": float64(s.ns.Load()) / 1e6})
+}
+
+func NewBuildStats() *BuildStats {
+	s := &BuildStats{}
+	runtime.ReadMemStats(&s.before)
+	s.start = time.Now()
+	return s
+}
+
+func (s *BuildStats) Write(w io.Writer) error {
+	elapsed := time.Since(s.start)
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return json.NewEncoder(w).Encode(map[string]any{
+		"wall_ms":            float64(elapsed) / 1e6,
+		"alloc_bytes":        m.TotalAlloc - s.before.TotalAlloc,
+		"gc_cycles":          m.NumGC - s.before.NumGC,
+		"pause_ms":           float64(m.PauseTotalNs-s.before.PauseTotalNs) / 1e6,
+		"bound_reused":       s.boundHits.Load(),
+		"bound_computed":     s.boundMisses.Load(),
+		"rejected_by_score":  s.rejected.Load(),
+		"probe_hits":         s.probes.Load(),
+		"rejected_by_path":   s.pressureSkips.Load(),
+		"skipped_candidates": s.roundSkips.Load(),
+		"candidates":         s.candidates.Load(),
+		"layout_hits":        s.layoutHits.Load(),
+		"skipped_layouts":    s.skipped.Load(),
+		"order_hits":         s.orderHits.Load(),
+		"selection_hits":     s.selectionHits.Load(),
+		"selections":         s.selections.Load(),
+		"preprocess":         &s.preprocess,
+		"cache_read":         &s.cacheRead,
+		"cache_write":        &s.cacheWrite,
+		"read_bytes":         s.readBytes.Load(),
+		"written_bytes":      s.writtenBytes.Load(),
+		"analysis":           &s.analysis,
+		"selection":          &s.selection,
+		"lowering":           &s.lowering,
+		"registers":          &s.registers,
+		"scheduling":         &s.scheduling,
+		"linking":            &s.linking,
+		"placed":             s.placed.Load(),
+		"emitted":            s.emitted.Load(),
+		"failed":             s.failed.Load(),
+		"pruned":             s.pruned.Load(),
+		"parse":              &s.parse,
+		"search":             &s.search,
+		"placement":          &s.placement,
+		"outline":            &s.outline,
+		"pages":              &s.pages,
+	})
+}

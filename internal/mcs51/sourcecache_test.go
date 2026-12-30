@@ -1,0 +1,168 @@
+package mcs51
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/addrummond/djnz51/internal/ir"
+)
+
+func TestSourceLineCache(t *testing.T) {
+	// The same input line moves to two different output lines. The
+	// helper is in another unit, with its own independent line numbers.
+	for _, trial := range []bool{false, true} {
+		c := buildCache{dir: t.TempDir()}
+		opts := Options{Trial: trial}
+		var base Output
+		for i, sep := range []string{" ", "\n", "\n\n"} {
+			units := []ir.Unit{
+				{Name: "main.c", Source: []byte("volatile unsigned char v; void f(void); void main(void){v=10;" + sep + "f();v=20;}")},
+				{Name: "other.c", Source: []byte(strings.Repeat("\n", i) + "extern volatile unsigned char v; void f(void){v=1;" + sep + "v=2;}")},
+			}
+			m := new(searchMemo)
+			got, err := c.measureWith(units, opts, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := ir.ParseUnits(units)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := (*searchMemo)(nil).measureHot(p, trial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compareArtifacts(t, got, want)
+			if i > 0 && (m.seeds != nil || !equalImage(base.Image, got.Image) || got.Listing == base.Listing) {
+				t.Fatalf("edit %d did not reuse code and update listing", i)
+			}
+			base = got
+		}
+	}
+}
+
+func TestSourceLineCacheRejectsBadRows(t *testing.T) {
+	for _, ids := range [][]int{{0}, {0, 1, 2}, {0, -1}, {0, 3}} {
+		out := Output{Listing: "0000  00  L0  NOP\n0001  22  L2  RET\n"}
+		s := linkedTemplate{Rows: ids}
+		if s.resolve(&out, []int{0, 12, 15}) {
+			t.Errorf("accepted %v", ids)
+		}
+	}
+}
+
+func TestListingOrigins(t *testing.T) {
+	for _, dir := range []string{"", t.TempDir()} {
+		c := buildCache{dir: dir}
+		for _, pad := range []string{"", "", "\n"} {
+			units := []ir.Unit{
+				{Name: "main.c", Source: []byte("volatile unsigned char v; void f(void); void main(void){f();v++;}")},
+				{Name: "other.c", Source: []byte(pad + "extern volatile unsigned char v; void f(void){v=1;}")},
+			}
+			plain, err := c.measure(units, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := new(SourceListing)
+			pretty, err := c.measure(units, Options{Listing: src})
+			if err != nil {
+				t.Fatal(err)
+			}
+			compareArtifacts(t, plain, pretty)
+			if len(src.Rows) != strings.Count(pretty.Listing, "\n") {
+				t.Fatal(src.Rows)
+			}
+			found := false
+			for _, r := range src.Rows {
+				if r.Function == "f" && r.File == "other.c" && r.Line == len(pad)+1 {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal(src.Rows)
+			}
+		}
+	}
+}
+
+func TestSharedSourceLines(t *testing.T) {
+	a := Asm{multi: true}
+	a.Label("main")
+	for j := range 3 {
+		a.Line(2*j + 1)
+		a.Emit("XRLI", 0x5a)
+		a.Emit("ADDI", 0x0c)
+		a.Line(2*j + 2)
+		a.Emit("MOVDA", 0x23)
+		a.Emit("XRL", 0x21)
+	}
+	a.Emit("RET")
+	a.Label("@end.main")
+	outline(&a, map[string]bool{"main": true})
+	_, _, lst, err := a.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Output{Listing: lst}
+	var src linkedTemplate
+	for _, shift := range []int{0, 100} {
+		p := &ir.Program{Funcs: []ir.Func{{Name: "main", File: "f.c"}}}
+		for i := range 6 {
+			p.Funcs[0].Code = append(p.Funcs[0].Code, ir.Inst{Line: shift + i + 1})
+		}
+		_, lines := sourceRefs(p)
+		if !src.resolve(&out, lines) {
+			t.Fatal(lst)
+		}
+		var listing SourceListing
+		listing.record(p, &src, nil)
+		if len(listing.Shared) != 4 {
+			t.Fatal(lst, listing.Shared)
+		}
+		for row, others := range listing.Shared {
+			seen := map[int]bool{}
+			for _, l := range append(others, listing.Rows[row]) {
+				seen[l.Line-shift] = true
+			}
+			if len(seen) != 3 || !(seen[1] && seen[3] && seen[5] || seen[2] && seen[4] && seen[6]) {
+				t.Fatal(lst, seen)
+			}
+		}
+	}
+}
+
+func TestLoopSourceCache(t *testing.T) {
+	c := buildCache{dir: t.TempDir()}
+	for pad := 0; pad < 3; pad++ {
+		code := strings.Repeat("\n", pad) + `volatile unsigned char a[32];
+int main(void){
+ for(int i=0;i<16;i++){
+  if(i<20)
+   a[2*i+1]=7*i+3;
+ }
+ return 0;
+}`
+		units := []ir.Unit{{Name: "main.c", Source: []byte(code)}}
+		src := new(SourceListing)
+		memo := new(searchMemo)
+		_, err := c.measureWith(units, Options{Listing: src}, memo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pad > 0 && memo.seeds != nil {
+			t.Fatal("expected linked image reuse")
+		}
+		if len(src.RemovedTests) != 1 || src.References[src.RemovedTests[0].Ref].Line != 4+pad {
+			t.Fatal(src.RemovedTests, src.References)
+		}
+		found := false
+		for _, m := range src.Optimizations {
+			if m.Kind == "decrement" && m.Symbol == "i" && src.References[m.Header].Line == 3+pad {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal(src.Optimizations, src.References)
+		}
+	}
+}

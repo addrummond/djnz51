@@ -1,0 +1,121 @@
+package mcs51
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestPlaceHelpersNearCallers(t *testing.T) {
+	var a Asm
+	a.Label("main")
+	for range 4 {
+		a.Jump("CALL", "@outline.1")
+	}
+	a.Emit("RET")
+	a.Label("@end.main")
+	a.Label("table")
+	for range 2048 {
+		a.Emit("DB", 17)
+	}
+	a.Label("@outline.1")
+	a.Emit("RET")
+	img, labels, lst, err := a.buildPlaced()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(lst, "ACALL @outline.1") != 4 || labels["@end.main"] != 9 || labels["@outline.1"] != 9 || labels["table"] != 10 || len(img) != 2058 {
+		t.Fatal(labels, len(img))
+	}
+}
+
+func TestPageBound(t *testing.T) {
+	// A forced expansion grows the minimum from 130 to 132 bytes.
+	makeAsm := func() *Asm {
+		a := new(Asm)
+		a.Jump("JZ", "end")
+		for range 128 {
+			a.Emit("NOP")
+		}
+		a.Label("end")
+		return a
+	}
+	a := makeAsm()
+	buf := borrowPageBuffer(len(a.nodes))
+	defer buf.release()
+	if _, _, _, err := a.measureOrder(buf, 132); err != errNoGain {
+		t.Fatal(err)
+	}
+	if _, _, n, err := makeAsm().measureOrder(buf, 133); err != nil || n != 132 {
+		t.Fatal(n, err)
+	}
+	if _, _, n, err := makeAsm().measureOrder(nil, 130); err != nil || n != 132 {
+		t.Fatal("lost seed", n, err)
+	}
+}
+
+func TestRelaxCascadingBranches(t *testing.T) {
+	// Widening the inner branch pushes the outer target past +127.
+	// Two labels at that target must both reflect the final layout.
+	var a Asm
+	a.Jump("JZ", "outer")
+	a.Jump("JNZ", "far")
+	for range 125 {
+		a.Emit("NOP")
+	}
+	a.Label("outer")
+	a.Label("alias")
+	for range 10 {
+		a.Emit("NOP")
+	}
+	a.Label("far")
+	a.Emit("RET")
+	labels, pcs, err := a.relax()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labels["outer"] != 133 || labels["alias"] != 133 || labels["far"] != 143 || pcs[1] != 4 {
+		t.Fatalf("stale branch addresses: %v second branch at %d", labels, pcs[1])
+	}
+}
+
+func TestRelaxMovingDetour(t *testing.T) {
+	// Both DJNZ and its backward target precede the first widening.
+	// Its detour goes forward across a call that grows by one byte.
+	var a Asm
+	a.Label("back")
+	for range 140 {
+		a.Emit("NOP")
+	}
+	a.Jump("DJNZ", "back", 0x31)
+	a.Jump("CALL", "far")
+	a.Jump("JMP", "back")
+	a.Org(0x800)
+	a.Label("far")
+	a.Emit("RET")
+	img, _, _, err := a.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img[140] != 0xd5 || img[142] != 3 || img[143] != 0x12 || img[146]&31 != 1 {
+		t.Fatalf("stale detour: %02x %02x %02x %02x", img[140], img[142], img[143], img[146])
+	}
+}
+
+func TestBufferedSeed(t *testing.T) {
+	for _, count := range []int{1100, 2100} {
+		var a Asm
+		for range count {
+			a.Emit("NOP")
+		}
+		a.Label("end")
+		a.Emit("RET")
+		_, labels, _, err := a.placeWith(&searchMemo{}, 0)
+		if err != nil || labels["end"] != count {
+			t.Fatalf("seed labels after release: %v, %v", labels, err)
+		}
+		a.Emit("MOVRI", 8, 0)
+		if _, _, _, err := a.placeWith(&searchMemo{}, 0); err == nil {
+			t.Fatal("accepted an invalid register in the seed")
+		}
+	}
+}

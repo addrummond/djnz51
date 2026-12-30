@@ -1,0 +1,214 @@
+package mcs51
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"sync"
+
+	"github.com/addrummond/djnz51/internal/ir"
+)
+
+// During inlining, intact functions share all their immutable slices
+// with the input. A splice or a spill replaces the affected slices.
+// Identity is only a shortcut within this build of immutable variants.
+// Persistent keys always use the contents of the complete typed function.
+type functionFacts struct {
+	fn             ir.Func
+	key, boundsKey digest
+	inputs, names  []string
+	outputs        []boundOutput
+	calls          []string
+	returns        bool
+	registers      registerFacts
+}
+type boundOutput struct {
+	name  string
+	id    int
+	store bool
+}
+
+func sameSlice[T any](a, b []T) bool { return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0]) }
+
+func (m *searchMemo) factsFor(f ir.Func) *functionFacts {
+	if x := m.roots[f.Name]; x != nil && x.matches(f) {
+		return x
+	}
+	return summarize(f)
+}
+
+// A placement retry only lifts storage. The unchanged functions retain
+// their instruction slices until this candidate finishes.
+func (m *searchMemo) placementFacts(p *ir.Program, facts []*functionFacts) []*functionFacts {
+	if m == nil {
+		return nil
+	}
+	if facts == nil {
+		facts = make([]*functionFacts, len(p.Funcs))
+	}
+	for j, f := range p.Funcs {
+		if facts[j] == nil || !facts[j].matches(f) {
+			facts[j] = m.factsFor(f)
+		}
+	}
+	return facts
+}
+
+func (x *functionFacts) matches(f ir.Func) bool {
+	g := x.fn
+	return f.Name == g.Name && sameSlice(f.Code, g.Code) &&
+		sameSlice(f.Temps, g.Temps) &&
+		sameSlice(f.Objects, g.Objects) &&
+		sameSlice(f.Locals, g.Locals) &&
+		sameSlice(f.Params, g.Params) &&
+		sameSlice(f.Arguments, g.Arguments) &&
+		f.Recursion == g.Recursion && f.Ret == g.Ret && f.Hot == g.Hot &&
+		f.AccessWeight == g.AccessWeight && f.File == g.File &&
+		f.Inline == g.Inline && f.Internal == g.Internal
+}
+
+func summarize(f ir.Func) *functionFacts {
+	x := &functionFacts{fn: f, registers: summarizeRegisters(f)}
+	// Func contains only JSON-encodable types.
+	data, err := json.Marshal(f)
+	if err != nil {
+		panic(err)
+	}
+	x.key = sha256.Sum256(data)
+	x.boundsKey = boundProgramKey(f)
+	for _, i := range f.Code {
+		if name := boundInput(f.Name, i); name != "" {
+			x.inputs = append(x.inputs, name)
+		}
+		if i.Name != "" {
+			x.names = append(x.names, i.Name)
+		}
+		switch i.Op {
+		case ir.OpStore:
+			x.outputs = append(x.outputs, boundOutput{i.Name, i.X, true})
+		case ir.OpCall:
+			x.calls = append(x.calls, i.Name)
+			for j, id := range i.Args {
+				x.outputs = append(x.outputs, boundOutput{boundArg(i.Name, j), id, false})
+			}
+		case ir.OpRet:
+			x.returns = true
+			if i.X >= 0 {
+				x.outputs = append(x.outputs, boundOutput{"#" + f.Name, i.X, false})
+			}
+		}
+	}
+	return x
+}
+
+type boundCache struct {
+	entries  sync.Map
+	budget   memoBudget
+	previous map[digest][]byte
+}
+
+func appendBounds(buf []byte, inputs []string, limits map[string]bound) []byte {
+	for _, name := range inputs {
+		if v, ok := limits[name]; ok {
+			buf = binary.AppendUvarint(append(buf, 1), uint64(v))
+		} else {
+			buf = append(buf, 0)
+		}
+	}
+	return buf
+}
+
+// Only exported bounds are visible to other functions. Keep them in
+// instruction order so the consumer supplies the names and alias policy.
+func (m *searchMemo) exports(x *functionFacts, ids map[string]int, inputs []int, limits []bound) []bound {
+	if len(x.outputs) == 0 {
+		return nil
+	}
+	var scratch [256]byte
+	buf := append(scratch[:0], x.boundsKey[:]...)
+	for _, id := range inputs {
+		if id == 0 || limits == nil {
+			buf = append(buf, 0)
+		} else {
+			buf = binary.AppendUvarint(append(buf, 1), uint64(limits[id]))
+		}
+	}
+	var key digest = sha256.Sum256(buf)
+	c := &m.facts
+	if v, ok := c.entries.Load(key); ok {
+		return v.([]bound)
+	}
+	out := make([]bound, len(x.outputs))
+	if data, ok := c.previous[key]; ok && len(data) == 8*len(out) {
+		for i := range out {
+			out[i] = bound(binary.LittleEndian.Uint64(data[8*i:]))
+		}
+		if m.stats != nil {
+			m.stats.boundHits.Add(1)
+		}
+	} else {
+		v := x.fn.UnsignedBounds(func(i ir.Inst) (bound, bool) {
+			if limits == nil {
+				return 0, false
+			}
+			id := ids[boundInput(x.fn.Name, i)]
+			return limits[id], id != 0
+		})
+		for j, o := range x.outputs {
+			out[j] = v[o.id]
+		}
+		if m.stats != nil {
+			m.stats.boundMisses.Add(1)
+		}
+	}
+	if c.budget.admit(&c.entries, int64(160+8*len(out)), 16<<20) {
+		c.entries.Store(key, out)
+	}
+	return out
+}
+
+func (c *boundCache) save() []savedFact {
+	var saved []savedFact
+	c.entries.Range(func(k, v any) bool {
+		out := v.([]bound)
+		data := make([]byte, 8*len(out))
+		for i, b := range out {
+			binary.LittleEndian.PutUint64(data[8*i:], uint64(b))
+		}
+		saved = append(saved, savedFact{k.(digest), data})
+		return true
+	})
+	return saved
+}
+
+type savedFact struct {
+	Key  digest
+	Data []byte
+}
+
+// Include the instructions observed by UnsignedBounds and the import/export
+// wiring. Source IDs can all move when a preceding function grows.
+func boundProgramKey(f ir.Func) digest {
+	var scratch [1024]byte
+	buf := scratch[:0]
+	put := func(n int) { buf = binary.AppendVarint(buf, int64(n)) }
+	name := func(s string) { put(len(s)); buf = append(buf, s...) }
+	name(f.Name)
+	put(len(f.Temps))
+	for _, t := range f.Temps {
+		buf = append(buf, byte(t))
+	}
+	for _, i := range f.Code {
+		name(i.Op.String())
+		name(i.Name)
+		put(i.Dst)
+		put(i.X)
+		put(i.Y)
+		buf = binary.AppendUvarint(buf, i.Value)
+		put(len(i.Args))
+		for _, a := range i.Args {
+			put(a)
+		}
+	}
+	return sha256.Sum256(buf)
+}

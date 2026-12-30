@@ -1,0 +1,491 @@
+package mcs51
+
+import (
+	"cmp"
+	"encoding/binary"
+	"fmt"
+	"github.com/addrummond/djnz51/internal/ihex"
+	"hash/maphash"
+	"math/bits"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type outlineCandidate struct {
+	sites                  []int
+	start                  int
+	next                   uint32
+	count, bytes, callSize int
+	tail                   bool
+}
+
+// Charge the selected call estimate. A terminal call in the original run
+// could encode as a two-byte ACALL. Its replacement in the helper is
+// a jump of at most three bytes, and takes the place of RET.
+func (c *outlineCandidate) saving() int {
+	if c.tail {
+		return len(c.sites)*(c.bytes-c.callSize-1) - c.bytes
+	}
+	return len(c.sites)*(c.bytes-c.callSize) - (c.bytes + 1)
+}
+
+// No fall-through sequence can contain a second entry point, relocation,
+// timing NOP or stack operation. Conservatively reject any operand equal
+// to SP's direct address, even an immediate with the same value.
+func outlineBytes(n node) []byte {
+	if n.kind != instructionNode || n.label != "" || slices.Contains(n.args, 0x81) {
+		return nil
+	}
+	switch n.op {
+	case opINLINE, opRET, opRETI, opPUSH, opPOP, opNOP, opDB, opCJNE:
+		return nil
+	}
+	b, err := encodeInstruction(n, 0, nil)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// Only search functions with room for one more return address. A later
+// pass can share a prefix ending at an earlier helper call. It jumps to
+// that helper using the same return address, so stack depth stays bounded.
+func outline(a *Asm, eligible map[string]bool) {
+	(*searchMemo)(nil).outlineCalls(a, eligible, 3, false)
+}
+
+const outlinePasses = 3
+
+func (memo *searchMemo) outlineCalls(a *Asm, eligible map[string]bool, callSize int, nested bool) {
+	if memo != nil && memo.skipOutline {
+		return
+	}
+	if memo != nil && memo.stats != nil {
+		defer memo.stats.outline.measure()()
+	}
+	// Hold one buffer through all passes and return it to this build.
+	// The number of parallel candidates bounds the amount retained.
+	var buffers chan *outlineScratch
+	if memo != nil {
+		buffers = memo.outlines
+	}
+	var scratch *outlineScratch
+	select {
+	case scratch = <-buffers:
+	default:
+		scratch = new(outlineScratch)
+	}
+	defer func() {
+		select {
+		case buffers <- scratch:
+		default:
+		}
+	}()
+	for pass := range outlinePasses {
+		if !scratch.outlinePass(a, eligible, pass, callSize, nested) {
+			return
+		}
+	}
+}
+
+// The compact stream omits source-only labels. Keep their positions in
+// the original stream so we can restore them without copying each marker.
+type outlineScratch struct {
+	groups           []uint32
+	candidates       []outlineCandidate
+	nodes            []node
+	positions        []int
+	encoded          [][]byte
+	left, right, pcs []int
+	layout           relaxPlan
+	prefixes         [1 << 16]byte
+	targets, calls   map[string]bool
+	helpers          []node
+	profitable       []*outlineCandidate
+	used             []bool
+	starts           []int
+}
+
+var outlineSeed = maphash.MakeSeed()
+
+func resizeScratch[T any](buf *[]T, n int) []T {
+	*buf = slices.Grow((*buf)[:0], n)[:n]
+	return *buf
+}
+
+func (b *outlineScratch) release() {
+	clear(b.nodes)
+	clear(b.groups)
+	clear(b.encoded)
+	clear(b.prefixes[:])
+	clear(b.targets)
+	clear(b.calls)
+	clear(b.helpers)
+	clear(b.profitable)
+}
+
+// Bucket chains use one-based indices so growing candidates cannot
+// invalidate them. Compare the complete encoding and final call target
+// on every hit. Only insertion order determines the order of candidates.
+func (b *outlineScratch) record(data string, start, size, site, count, callSize int) {
+	body := data[start : start+size]
+	key := (int(maphash.String(outlineSeed, body)) ^ count) & (len(b.groups) - 1)
+	end := &b.nodes[site+count-1]
+	tail := end.op == opLCALL
+	for link := b.groups[key]; link != 0; {
+		c := &b.candidates[link-1]
+		link = c.next
+		if c.count != count || c.bytes != size || c.tail != tail || data[c.start:c.start+size] != body {
+			continue
+		}
+		if tail && b.nodes[c.sites[0]+count-1].label != end.label {
+			continue
+		}
+		if c.sites[len(c.sites)-1]+count <= site {
+			c.sites = append(c.sites, site)
+		}
+		return
+	}
+	index := len(b.candidates)
+	if index == cap(b.candidates) {
+		b.candidates = append(b.candidates, outlineCandidate{})
+	} else {
+		b.candidates = b.candidates[:index+1]
+	}
+	c := &b.candidates[index]
+	*c = outlineCandidate{sites: append(c.sites[:0], site), start: start, next: b.groups[key],
+		callSize: callSize, count: count, bytes: size, tail: tail,
+	}
+	b.groups[key] = uint32(index + 1)
+}
+
+// Source positions are transparent to matching only when no transfer
+// enters at the marker. Keep every other label as a scheduling barrier.
+func sourceMarker(n node, targets, eligible map[string]bool) bool {
+	if n.kind != labelNode || targets[n.label] {
+		return false
+	}
+	j := strings.LastIndexByte(n.label, '.')
+	if j < 0 || !eligible[n.label[:j]] {
+		return false
+	}
+	_, err := strconv.Atoi(n.label[j+1:])
+	return err == nil
+}
+
+func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pass, callSize int, nested bool) bool {
+	if len(eligible) == 0 {
+		return false
+	}
+	// Consecutive IR instructions have numeric PC labels. An untargeted
+	// PC is a source marker only. Attach these markers to the shared call
+	// at their own site, as for a fused instruction selection.
+	if scratch.targets == nil {
+		scratch.targets = make(map[string]bool)
+		scratch.calls = make(map[string]bool)
+	}
+	targets := scratch.targets
+	calls := scratch.calls
+	for i := range a.nodes {
+		n := &a.nodes[i]
+		if n.kind == instructionNode && n.label != "" {
+			targets[n.label] = true
+			if n.op == opLCALL {
+				calls[n.label] = true
+			}
+		}
+	}
+
+	defer scratch.release()
+	scratch.nodes = slices.Grow(scratch.nodes[:0], len(a.nodes))
+	scratch.positions = slices.Grow(scratch.positions[:0], len(a.nodes))
+	for i, n := range a.nodes {
+		if sourceMarker(n, targets, eligible) {
+			continue
+		}
+		scratch.nodes = append(scratch.nodes, n)
+		scratch.positions = append(scratch.positions, i)
+	}
+	nodes := scratch.nodes
+	pos := scratch.positions
+	// Each branch and its destination must move together. At a label,
+	// include every incoming branch, even those outside eligible functions.
+	// A call target is always an entry point and cannot move.
+	encoded := resizeScratch(&scratch.encoded, len(nodes))
+	local := Asm{nodes: nodes}
+	// Keep definition indices so both edge analysis and encoding
+	// can use a single binding. The PC array supplies byte addresses.
+	idx := borrowLabels()
+	defer releaseLabels(idx)
+	pcs := resizeScratch(&scratch.pcs, len(nodes))
+	resizeScratch(&scratch.layout.widths, len(nodes))
+	scratch.layout.branches = scratch.layout.branches[:0]
+	if _, err := local.layoutInto(idx, pcs, &scratch.layout); err != nil {
+		return false
+	}
+	left, right := resizeScratch(&scratch.left, len(nodes)), resizeScratch(&scratch.right, len(nodes))
+	for i := range nodes {
+		left[i], right[i] = i, i
+	}
+	for i := range nodes {
+		n := &nodes[i]
+		if n.kind == instructionNode && n.label != "" && n.op != opLCALL {
+			dest, ok := idx[n.label]
+			if !ok {
+				return false
+			}
+			left[i], right[i] = min(i, dest), max(i, dest)
+			left[dest], right[dest] = min(i, left[dest]), max(i, right[dest])
+		}
+	}
+
+	end := ""
+	for i := range nodes {
+		n := &nodes[i]
+		if n.op == opCJNE && n.label == "" {
+			// An explicit displacement could cross any replacement.
+			return false
+		}
+		if n.kind == labelNode {
+			if eligible[n.label] {
+				end = "@end." + n.label
+			} else if n.label == end {
+				end = ""
+			}
+		}
+		// Preserve distinct trap addresses for source-level diagnostics.
+		if end != "" && n.trap == "" && !n.localCode {
+			switch n.op {
+			case opLCALL, opJC, opJNC, opJZ, opJNZ, opDJNZR0, opDJNZ, opCJNEA, opCJNER, opJMP, opSJMP, opCJNE:
+				dest, ok := idx[n.label]
+				encoded[i], _ = encodeTarget(*n, pcs[i], pcs[dest], ok)
+			default:
+				if n.kind == labelNode && targets[n.label] && !eligible[n.label] && !calls[n.label] {
+					encoded[i] = []byte{}
+				} else {
+					encoded[i] = outlineBytes(*n)
+				}
+			}
+		}
+	}
+
+	// Index only complete instructions. Bound the search at each start
+	// to keep the number of candidate strings linear in image size.
+	const limit = 48
+	// Slice keys from one encoding. The scan still stops at each nil
+	// entry, even though it occupies no space in the byte stream.
+	var stream strings.Builder
+	stream.Grow(len(nodes) * 2)
+	for _, b := range encoded {
+		stream.Write(b)
+	}
+	data := stream.String()
+	// Count four- and eight-byte prefixes in a saturating index. A
+	// collision or reading past a barrier only produces extra probes.
+	// Bits 0..1 count four-byte starts and bits 2..3 count eight-byte starts.
+	// Full signatures still decide equality and ordering.
+	hash := func(pos int) uint16 {
+		return uint16((binary.LittleEndian.Uint32([]byte(data[pos:pos+4])) * 0x9e3779b1) >> 16)
+	}
+	var offset int
+	for _, b := range encoded {
+		if b != nil && offset+4 <= len(data) {
+			k := hash(offset)
+			if scratch.prefixes[k]&3 < 2 {
+				scratch.prefixes[k]++
+			}
+			if offset+8 <= len(data) {
+				k ^= hash(offset + 4)
+				if scratch.prefixes[k] < 8 {
+					scratch.prefixes[k] += 4
+				}
+			}
+		}
+		offset += len(b)
+	}
+	offset = 0
+	// Allow several candidate lengths per starting instruction. Grow
+	// with the stream so bucket chains stay short even for large images.
+	resizeScratch(&scratch.groups, 1<<bits.Len(uint(len(nodes)*4)))
+	scratch.candidates = scratch.candidates[:0]
+	for i, bytes := range encoded {
+		start := offset
+		offset += len(bytes)
+		if bytes == nil || start+4 > len(data) {
+			continue
+		}
+		k := hash(start)
+		if scratch.prefixes[k]&3 < 2 {
+			continue
+		}
+		maxSize := limit
+		if start+8 <= len(data) && scratch.prefixes[k^hash(start+4)] < 8 {
+			maxSize = 7
+		}
+		size, required := 0, i
+		for j := i; j < len(encoded); j++ {
+			if !nested && j > i && nodes[j-1].op == opLCALL {
+				break
+			}
+			b := encoded[j]
+			if b == nil || left[j] < i || size+len(b) > maxSize {
+				break
+			}
+			size += len(b)
+			required = max(required, right[j])
+			if size <= 3 || j < required {
+				continue
+			}
+			scratch.record(data, start, size, i, j-i+1, callSize)
+		}
+	}
+	candidates := scratch.profitable[:0]
+	for i := range scratch.candidates {
+		c := &scratch.candidates[i]
+		if c.saving() > 0 {
+			candidates = append(candidates, c)
+		}
+	}
+	scratch.profitable = candidates
+	slices.SortFunc(candidates, func(x, y *outlineCandidate) int {
+		return cmp.Or(cmp.Compare(y.saving(), x.saving()), cmp.Compare(y.bytes, x.bytes), cmp.Compare(x.sites[0], y.sites[0]))
+	})
+
+	// Earlier choices can consume some sites of a later candidate.
+	// Require a strict net saving on its remaining disjoint sites.
+	used := resizeScratch(&scratch.used, len(nodes))
+	clear(used)
+	starts := resizeScratch(&scratch.starts, len(nodes))
+	clear(starts)
+	helpers := Asm{nodes: scratch.helpers[:0]}
+	for _, c := range candidates {
+		c.sites = slices.DeleteFunc(c.sites, func(i int) bool { return slices.Contains(used[i:i+c.count], true) })
+		if c.saving() <= 0 {
+			continue
+		}
+		start := c.sites[0]
+		name := fmt.Sprintf("@outline.%d.%d", pass, start)
+		helpers.Label(name)
+		for offset, n := range nodes[start : start+c.count] {
+			if a.multi {
+				for _, site := range c.sites[1:] {
+					n.mergeSources(nodes[site+offset])
+				}
+			}
+			// Identical encodings at other sites may need the carry.
+			if n.bitTest {
+				for _, site := range c.sites {
+					n.bitTest = n.bitTest && nodes[site+offset].bitTest
+				}
+			}
+			if n.label != "" && n.op != opLCALL {
+				n.label = "@local." + n.label
+			}
+			helpers.nodes = append(helpers.nodes, n)
+		}
+		if c.tail {
+			helpers.nodes[len(helpers.nodes)-1].op = opJMP
+		} else {
+			helpers.emit(opRET)
+		}
+		for _, i := range c.sites {
+			n := &nodes[i]
+			for j := range c.count {
+				used[i+j] = true
+			}
+			n.kind, n.op, n.label, n.args = instructionNode, opLCALL, name, nil
+			starts[i] = c.count
+		}
+	}
+	scratch.helpers = helpers.nodes
+	if len(helpers.nodes) == 0 {
+		return false
+	}
+	// Each replacement consumes at least one instruction. Writing the
+	// labels followed by one call cannot overtake the unread input.
+	out := a.nodes[:0]
+	src := 0
+	for i := 0; i < len(nodes); {
+		out = append(out, a.nodes[src:pos[i]]...)
+		count := starts[i]
+		if count == 0 {
+			count = 1
+		} else {
+			for _, n := range a.nodes[pos[i] : pos[i+count-1]+1] {
+				if n.kind == labelNode {
+					out = append(out, n)
+				}
+			}
+		}
+		out = append(out, nodes[i])
+		i += count
+		src = pos[i-1] + 1
+	}
+	out = append(out, a.nodes[src:]...)
+	a.nodes = append(out, helpers.nodes...)
+	return true
+}
+
+// Placement determines which new calls can use ACALL. Compare the linked
+// result of charging three bytes per call with an optimistic two-byte
+// estimate and shared tails. Extra jumps can change nearby branch sizes.
+func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *searchMemo, limit int) (ihex.Image, map[string]int, string, error) {
+	build := func(b *Asm, compact bool) (ihex.Image, map[string]int, string, error) {
+		if compact {
+			memo.outlineCalls(b, eligible, 2, m.HelperStack > 0)
+			foldTails(b, hot)
+			if m.HelperStack > 0 {
+				if err := checkNested(b, m); err != nil {
+					return nil, nil, "", err
+				}
+			}
+		} else {
+			memo.outlineCalls(b, eligible, 3, false)
+		}
+		for i := range b.nodes {
+			if b.nodes[i].op == opLCALL {
+				b.nodes[i].op = opCALL
+			}
+		}
+		if memo != nil && memo.stats != nil {
+			defer memo.stats.linking.measure()()
+		}
+		return b.placeWith(memo, limit)
+	}
+	if m.HelperStack > 0 {
+		if limit == 0 || memo == nil || memo.scores.previous == nil || len(hot) != 0 || memo.schedule || memo.refineSize != 0 {
+			return build(a, true)
+		}
+		key, ok := a.scoreKey(eligible)
+		if !ok {
+			return build(a, true)
+		}
+		if floor := memo.scores.lookup(key); floor >= limit {
+			memo.scores.record(key, floor)
+			if memo.stats != nil {
+				memo.stats.rejected.Add(1)
+			}
+			return nil, nil, "", errNoGain
+		}
+		img, labels, lst, err := build(a, true)
+		if err == nil {
+			memo.scores.record(key, len(img))
+		} else if err == errNoGain {
+			memo.scores.record(key, limit)
+		}
+		return img, labels, lst, err
+	}
+	// Clone before starting either pass because both rewrite the stream.
+	plain := Asm{nodes: append(borrowNodes(len(a.nodes)), a.nodes...), multi: a.multi}
+	defer plain.releaseNodes()
+	var img, small ihex.Image
+	var labels, syms map[string]int
+	var lst, listing string
+	var err, fail error
+	memo.pair(func() { img, labels, lst, err = build(&plain, false) }, func() { small, syms, listing, fail = build(a, true) })
+	if fail == nil && (err != nil || compareImages(Output{Image: small}, Output{Image: img}) < 0) {
+		return small, syms, listing, nil
+	}
+	return img, labels, lst, err
+}

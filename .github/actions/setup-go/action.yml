@@ -1,0 +1,36 @@
+name: Set up Go and cache build inputs
+description: Keep each job's Go modules and compiler outputs separate.
+inputs:
+  mise:
+    description: Use the Go and TinyGo installations from the preceding mise step
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v6
+      if: inputs.mise != 'true'
+      with:
+        go-version-file: go.mod
+        # The built-in key would let the first Linux job populate every job's cache.
+        cache: false
+    - id: paths
+      shell: bash
+      run: |
+        echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        echo "version=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v5
+      with:
+        path: |
+          ${{ steps.paths.outputs.modules }}
+          ${{ steps.paths.outputs.build }}
+        key: go-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.paths.outputs.version }}-${{ hashFiles('go.mod', 'go.sum') }}
+    - id: tinygo
+      if: inputs.mise == 'true'
+      shell: bash
+      run: echo "build=$(tinygo env GOCACHE)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v5
+      if: inputs.mise == 'true'
+      with:
+        path: ${{ steps.tinygo.outputs.build }}
+        key: tinygo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.tool-versions', 'go.mod', 'go.sum') }}

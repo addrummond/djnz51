@@ -1,0 +1,281 @@
+package cpp
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Tokens retain the presumed line until argument prescan. The hide set
+// travels with a token across substitution and subsequent rescans.
+type ppToken struct {
+	text, gap string
+	line      int
+	newline   bool
+	hide      []string
+}
+
+var errOpenMacro = errors.New("unterminated function macro invocation")
+
+type literalError struct{ line int }
+
+func (e *literalError) Error() string { return "unterminated string or character literal" }
+
+func tokenize(s string, line int) ([]ppToken, error) {
+	return tokenizeAt(s, line, nil)
+}
+
+func tokenizeAt(s string, line int, breaks []int) ([]ppToken, error) {
+	var tokens []ppToken
+	for i := 0; i < len(s); {
+		start := i
+		newline := false
+		for i < len(s) && space(s[i]) {
+			if s[i] == '\n' {
+				line++
+				newline = true
+				start = i + 1
+			}
+			i++
+		}
+		if i == len(s) {
+			break
+		}
+		// A splice changes the next token's location without adding
+		// whitespace or splitting a token that spans the splice.
+		for len(breaks) > 0 && breaks[0] <= i {
+			line++
+			breaks = breaks[1:]
+		}
+		end := tokenEnd(s, i)
+		if _, literal, closed := literalTokenEnd(s, i); literal && !closed {
+			return nil, &literalError{line}
+		}
+		tokens = append(tokens, ppToken{text: s[i:end], gap: s[start:i], line: line, newline: newline})
+		i = end
+	}
+	return tokens, nil
+}
+
+// Keep token boundaries when the parser lexes the expanded text.
+func spelling(tokens []ppToken, line int) string {
+	var out strings.Builder
+	prev := ""
+	for i, t := range tokens {
+		gap := t.gap
+		if line != 0 && t.line > line {
+			out.WriteString(strings.Repeat("\n", t.line-line))
+			line = t.line
+			prev = ""
+		} else if line == 0 {
+			if i == 0 {
+				gap = ""
+			}
+		}
+		if gap == "" && prev != "" && (prev == "/" && (t.text == "*" || t.text == "/") || prev == "." && t.text == "." || tokenEnd(prev+t.text, 0) != len(prev)) {
+			gap = " "
+		}
+		out.WriteString(gap)
+		out.WriteString(t.text)
+		prev = t.text
+	}
+	return out.String()
+}
+
+func (p *processor) expand(text string) (string, error) {
+	return p.expandAt(text, nil, "")
+}
+
+func (p *processor) expandAt(text string, breaks []int, file string) (string, error) {
+	line := p.line
+	tokens, err := tokenizeAt(text, line, breaks)
+	if err != nil {
+		if loc, ok := err.(*literalError); ok {
+			p.line = loc.line
+		}
+		return "", err
+	}
+	result, err := p.rescan(tokens, 0)
+	if err != nil {
+		return "", err
+	}
+	if p.sources != nil && file != "" {
+		p.recordConstants(file, result)
+	}
+	p.line = line
+	end := line + len(breaks) + strings.Count(text, "\n")
+	if len(result) > 0 {
+		end -= result[len(result)-1].line
+	} else {
+		end -= line
+	}
+	return spelling(result, line) + strings.Repeat("\n", end), nil
+}
+
+// Replacement lists are pushed ahead of the remaining input. Both the
+// opening and closing parenthesis may come from a different list.
+type stream [][]ppToken
+
+func (s *stream) peek() string {
+	if len(*s) == 0 {
+		return ""
+	}
+	return (*s)[len(*s)-1][0].text
+}
+func (s *stream) pop() ppToken {
+	i := len(*s) - 1
+	a := (*s)[i]
+	if len(a) == 1 {
+		*s = (*s)[:i]
+	} else {
+		(*s)[i] = a[1:]
+	}
+	return a[0]
+}
+
+func (s *stream) arguments(m macro) ([][]ppToken, ppToken, error) {
+	s.pop()
+	var args [][]ppToken
+	var arg []ppToken
+	depth := 0
+	for len(*s) > 0 {
+		t := s.pop()
+		switch t.text {
+		case "(":
+			depth++
+		case ")":
+			if depth == 0 {
+				if len(arg) > 0 || len(args) > 0 || len(m.params) > 0 {
+					args = append(args, arg)
+				}
+				if m.optional && len(args) == len(m.params)-1 {
+					args = append(args, nil)
+				}
+				return args, t, nil
+			}
+			depth--
+		case ",":
+			if depth == 0 && (!m.variadic || len(args) < len(m.params)-1) {
+				args = append(args, arg)
+				arg = nil
+				continue
+			}
+		}
+		if len(arg) > 0 && t.newline {
+			t.gap = " "
+		}
+		arg = append(arg, t)
+	}
+	return nil, ppToken{}, errOpenMacro
+}
+
+func (p *processor) rescan(input []ppToken, depth int) ([]ppToken, error) {
+	if len(input) == 0 {
+		return nil, nil
+	}
+	pending := stream{input}
+	out := make([]ppToken, 0, len(input))
+	for len(pending) > 0 {
+		t := pending.pop()
+		m, ok := p.macros[t.text]
+		if !ok || m.fn && pending.peek() != "(" || slices.Contains(t.hide, t.text) {
+			out = append(out, t)
+			continue
+		}
+		p.line = t.line
+		if depth+len(t.hide) >= maxExpansionDepth {
+			return nil, fmt.Errorf("macro expansion exceeded %d levels", maxExpansionDepth)
+		}
+		if t.text == "__LINE__" {
+			t.text = strconv.Itoa(t.line)
+			out = append(out, t)
+			continue
+		}
+		hide := t.hide
+		var args [][]ppToken
+		if m.fn {
+			var close ppToken
+			var err error
+			args, close, err = pending.arguments(m)
+			if err != nil {
+				return nil, err
+			}
+			if len(args) != len(m.params) {
+				return nil, fmt.Errorf("macro %s expects %d arguments, got %d", t.text, len(m.params), len(args))
+			}
+			hide = nil
+			for _, name := range t.hide {
+				if slices.Contains(close.hide, name) {
+					hide = append(hide, name)
+				}
+			}
+		}
+		hide = append(slices.Clone(hide), t.text)
+		if m.tokens == nil && m.body != "" {
+			var err error
+			m.tokens, err = tokenize(m.body, 0)
+			if err != nil {
+				return nil, err
+			}
+		}
+		call := invocation{p: p, m: m, args: args, depth: depth}
+		repl, err := call.substitute(m.tokens)
+		if err != nil {
+			return nil, err
+		}
+		for i := range repl {
+			repl[i].line = t.line
+			if len(repl[i].hide) == 0 {
+				repl[i].hide = hide
+			} else {
+				repl[i].hide = append(slices.Clone(repl[i].hide), hide...)
+			}
+		}
+		if len(repl) > 0 {
+			repl[0].gap = t.gap
+			pending = append(pending, repl)
+		}
+	}
+	return out, nil
+}
+
+// ConstantName returns a unique object macro for a byte literal at this
+// presumed location. Conflicting spellings (including bare literals) cancel.
+func (s *Sources) ConstantName(file string, line int, value byte) string {
+	return s.constants[position{file, line}][value]
+}
+
+func (p *processor) recordConstants(file string, tokens []ppToken) {
+	for _, t := range tokens {
+		if t.text == "" || t.text[0] < '0' || t.text[0] > '9' {
+			continue
+		}
+		v, err := strconv.ParseUint(strings.TrimRight(t.text, "uUlL"), 0, 8)
+		if err != nil {
+			continue
+		}
+		name := ""
+		if len(t.hide) > 0 {
+			first := t.hide[0]
+			m := p.macros[first]
+			if !m.fn && strings.Trim(strings.TrimSpace(m.body), "() \t") == t.text {
+				name = first
+			}
+		}
+		if p.sources.constants == nil {
+			p.sources.constants = map[position]map[byte]string{}
+		}
+		key := position{file, t.line}
+		line := p.sources.constants[key]
+		if line == nil {
+			line = map[byte]string{}
+			p.sources.constants[key] = line
+		}
+		if prev, ok := line[byte(v)]; ok && prev != name {
+			name = ""
+		}
+		line[byte(v)] = name
+	}
+}

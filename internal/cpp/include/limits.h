@@ -1,0 +1,39 @@
+#ifndef __DJNZ51_LIMITS_H
+#define __DJNZ51_LIMITS_H
+
+#define BOOL_WIDTH 1
+#define BOOL_MAX 1
+#define CHAR_BIT 8
+#define MB_LEN_MAX 1
+#define CHAR_WIDTH 8
+#define CHAR_MIN 0
+#define CHAR_MAX 255
+#define SCHAR_WIDTH 8
+#define SCHAR_MIN (-127 - 1)
+#define SCHAR_MAX 127
+#define UCHAR_WIDTH 8
+#define UCHAR_MAX 255
+#define SHRT_WIDTH 16
+#define USHRT_WIDTH 16
+#define SHRT_MIN INT_MIN
+#define SHRT_MAX INT_MAX
+#define USHRT_MAX UINT_MAX
+#define INT_WIDTH 16
+#define INT_MIN (-32767 - 1)
+#define INT_MAX 32767
+#define UINT_WIDTH 16
+#define UINT_MAX 65535U
+#define LONG_WIDTH 32
+#define LONG_MIN (-2147483647L - 1L)
+#define LONG_MAX 2147483647L
+#define ULONG_WIDTH 32
+#define ULONG_MAX 4294967295UL
+#ifdef __DJNZ51__
+#define LLONG_WIDTH 64
+#define ULLONG_WIDTH 64
+#define LLONG_MIN (-9223372036854775807LL - 1LL)
+#define LLONG_MAX 9223372036854775807LL
+#define ULLONG_MAX 18446744073709551615ULL
+#endif
+
+#endif

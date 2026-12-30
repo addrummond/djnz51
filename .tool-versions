@@ -1,0 +1,3 @@
+go 1.26.11
+aqua:tinygo-org/tinygo 0.45.0
+aqua:WebAssembly/binaryen 124

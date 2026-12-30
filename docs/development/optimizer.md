@@ -1,0 +1,1124 @@
+# Whole-program optimization
+
+For firmware tuning, see [optimizing for speed](../speed.md) and
+[reading an optimized listing](../listing.md). This guide describes the
+passes that operate on the [frontend's intermediate representation](frontend.md#phase-contracts)
+and the linked machine code.
+
+## Where to start
+
+* **An expression costs more than expected.** Trace [constant evaluation](#call-evaluation),
+  [partial values](#partially-known-integers), [byte arithmetic](#integer-promotions-and-byte-arithmetic)
+  and [instruction selection](#backend-instructions).
+* **A loop or switch expands.** Check [countdown eligibility](#counting-loops),
+  [constant tables](#loops-over-constant-tables) and [switch dispatch](#state-machines-and-switch-dispatch).
+* **A change saves instructions but grows the image.** Check [whole-program search](#whole-program-size-search),
+  [registers and shared helpers](#register-and-helper-allocation) and
+  [frame placement](#recursion-and-frame-placement). Compare all translation
+  units together, including startup, tables, stack and interrupt costs.
+* **Rebuilds differ or slow down.** Check [identity and scope](#names-and-numeric-identities)
+  and [cache reuse](#build-cache). [Compare warm and clean builds](testing.md#compiler-resource-measurements)
+  before interpreting timings.
+
+When adding a rewrite, keep a [small independent test](historical-bugs.md#how-to-build-a-probe-family)
+and exercise the case that prevents the rewrite as well as the case that
+enables it. See [robustness checks](testing.md#maintaining-coverage)
+for testing live effects and interactions.
+
+## Linked scalar constants
+
+After checking all translation units, [constant propagation](../../internal/ir/code_objects.go)
+replaces direct reads of initialized, immutable scalar objects with their
+target values before soft-float lowering. This can eliminate a conversion
+or arithmetic helper even when the definition lives in a different file.
+Address uses still go through normal placement. Volatile, atomic,
+thread-local, RAM-constrained, fixed-address and relocatable objects are
+excluded from this early pass. C constant expression checks run first.
+
+## Integer identities
+
+The [constant folder](../../internal/ir/fold.go) tries a separate image
+when it can simplify integer multiplication by 1 or −1, division or
+remainder by 1, or subtraction or XOR of equal operands. For example,
+`x / ((y - y) | 1u)` reduces to `x` for an ordinary unsigned variable
+`y`. Separate volatile or atomic reads may differ and must still execute.
+The backend compares linked sizes after inlining and placement because
+a shorter expression can reduce opportunities to share instructions.
+
+After placement, an indirect access confined to one RAM space only
+needs the low address byte. Stored pointers, CODE reads and mixed-space
+accesses retain the tag or high byte. The peephole pass can reuse both
+outputs of `DIV AB` when the next division has identical inputs and
+saving the quotient preserves the dividend, A and B.
+
+## Multi-byte arithmetic
+
+[Byte demand](../../internal/mcs51/demand.go) uses operand bounds to
+omit high bytes known to be zero. For AND either zero operand clears
+the result byte. OR and XOR copy the other byte. A constant left shift
+also produces zero low bytes. Adding such a value or subtracting it
+cannot generate carry or borrow in those bytes.
+
+For unsigned shifts by one less than a multiple of eight, the backend
+moves whole bytes and rotates one bit in the opposite direction.
+The [soft-float routines](../../internal/ir/runtime/softfloat.h) keep seven
+rounding bits below the significand and one overflow bit above it.
+This puts normalization and exponent extraction on these shift counts.
+For a direct unsigned update `x = (x >> 1) | (x & 1)`, the last rotate
+leaves the discarded bit in carry so the backend can preserve it as
+a sticky bit without reloading the original word. The scheduling pass
+also removes a carry clear on the fallthrough edge of `JC` or `CJNE`.
+Both guarantee a clear carry there. A branch into the clear prevents
+that rewrite.
+
+The packer reads the sign from bit 7 of its first argument. This lets
+the caller pass an operand's high byte or the XOR of two high bytes.
+The other seven bits are ignored.
+
+Multiplication and division share a loop that decodes both operands.
+For each precision, [float lowering](../../internal/ir/float.go) checks
+whether every product has a known normal right operand. Multiplication
+can put a constant on the right after evaluating both inputs. When
+this check succeeds, the helper only classifies the left operand.
+Division fills the entire word with quotient bits. For normalized inputs
+the ratio is in [½, 2), so the result needs at most one right shift
+before rounding, apart from gradual underflow. If the program uses only
+products and quotients, specialization drops the left-shift loop used
+by addition and integer conversions.
+
+## Register banks and DATA placement
+
+The [bank pass](../../internal/mcs51/bankuse.go) examines the selected
+call graph after register allocation. For each dedicated interrupt bank
+it combines explicit and implicit register uses across all handlers,
+callees and calling conventions. It ranks one-byte DATA objects by the
+number of instructions that can use a shorter register form. After
+repacking it checks register use again before replacing direct operands.
+Any conflict discards the candidate.
+
+For code running in bank 0, a sequence of immediate or accumulator
+stores can use register encodings when the destination bytes fall
+within one available bank. Each store saves one byte. Banks 1 and 2
+cost four bytes to enter and leave with bit instructions. Bank 3 costs
+six using two `XRL PSW,#0x18` instructions. Only untargeted source
+markers can separate stores. Interrupt entry accounts for every bank
+select bit that can be live during a sequence.
+
+The [allocator](../../internal/place/place.go) tries putting the object
+with the greatest estimated savings at the first available bank start.
+It scores stores to the first eight bytes of arrays and records, keeps
+the assigned storage spaces and limits direct memory to the ordinary
+layout's high-water mark. The final comparison includes startup, interrupt
+wrappers, shared code and page placement. The original image wins ties.
+Thread builds keep the scheduler's register conventions.
+
+## Counting loops
+
+The [loop analysis](../../internal/ir/countdown.go) starts at an IR back
+edge. It finds the initializer, test and update of a private integer
+counter, then follows the control instructions in their target types.
+The body can contain calls, branches and nested loops. A jump into the
+loop from outside, an escaped counter address or a volatile or atomic
+counter prevents the rewrite. The analysis handles leading and trailing
+tests, including a jump to a trailing test before the first iteration.
+
+For a counter used only for loop control, the compiler tries a byte
+countdown when the control path admits 1 through 256 iterations. An
+early exit still leaves the loop immediately. A count of 256 starts at
+zero and wraps to 255 on the first decrement. The compiler compares
+complete linked images with and without the eligible countdowns as a
+group. The [unroller](../../internal/ir/speed.go) substitutes the original
+counter value at each body entry and restores its final value on exit.
+Forward branches stay within each copy. A `continue` advances to the
+next copy or the final store.
+
+### XDATA byte copies
+
+[Copy analysis](../../internal/ir/bytecopy.go) traces a private counter
+and requires consecutive increasing indexes, a single byte load and
+a matching store. The final counter must be unobserved. Both accesses
+retain their order on every iteration, including for volatile arrays.
+[Library expansion](../../internal/ir/memcpy.go) also tries a linked
+candidate for a constant-sized bundled `memcpy` between the starts of
+named global unsigned byte arrays. The destination remains the return
+value. Dynamic lengths and unknown pointers keep the library path.
+
+After placement the [selector](../../internal/mcs51/bytecopy.go)
+uses the following forms for two XDATA arrays.
+
+* On SB1, DPTR reads the source and R0 writes the destination with
+  `MOVX @R0,A`. Other profiles leave P2 and EMI0CN under firmware control.
+* If the page pairs differ by a constant XOR and their low bytes match,
+  exchange pages through DPH and advance with `INC DPTR`.
+* For two ranges each contained in a single page, keep the low bytes
+  in R0 and R1 and count in B.
+* For other crossings, add the displacement to DPTR and then add the
+  reverse displacement plus one. B holds the byte during address arithmetic.
+
+The selected loops use one DPTR. None of the target profiles provides
+a second DPTR or automatic pointer updates. Run `TestXDataCopy` and
+`TestXDataMemcpy` in `internal/mcs51` for linked simulator probes.
+
+### Derived values and bounds
+
+[Induction reduction](../../internal/ir/induction.go) evaluates integer
+expressions of the counter and literals over every possible iteration.
+The pass bounds the table at 65,536 values per loop and skips cyclic
+bodies. A condition with the same truth value throughout the sequence
+can lose its test. A constant difference between successive values
+allows one initialization and an addition at each loop update. Identical
+sequences share storage. An unsigned update preserves modular results
+and avoids signed overflow on the unused final increment.
+
+For example, `a[2*i+1] = 7*i+3` starting at zero can use a pointer
+starting at `a+1` and a value starting at 3. The pointer advances by
+two elements and the value by seven. The compiler checks the complete
+byte range of each access against the array extent and requires a
+constant byte displacement. Pointer storage can shrink after placement.
+Each access stays in its original branch and advances occur on the
+loop update path, including after `continue`. The linker compares this
+candidate separately because extra live values can increase RAM use.
+
+For runtime limits, [branch facts](../../internal/ir/guards.go) track
+ordered comparisons of private integers, parameters and constants.
+A second `i < n` test can disappear inside the loop even if neither
+value is known. A write to either operand invalidates the fact and
+only facts shared by all incoming paths survive at a join. The compiler
+does not insert implicit checks on ordinary C array accesses.
+
+The [update selector](../../internal/mcs51/update.go) combines a byte
+decrement and nonzero branch into a single `DJNZ` for direct RAM.
+A register counter takes two bytes and a direct RAM counter takes three.
+Branch layout uses the selected width and expands distant branches
+when the signed displacement would exceed one byte.
+
+## One-element arrays
+
+A load or store that spans the entire backing array has only one valid
+byte offset, zero. The [offset pass](../../internal/ir/array_offsets.go)
+compares the access width with the linked RAM object or CODE table size.
+For example, `a[i++]` on a single unsigned word can access `a[0]`
+directly while still incrementing `i`. Calls and volatile reads in
+the index retain their effects.
+
+Forming `&a[i]` can produce a one-past pointer, so it keeps the index.
+A parameter declared as `a[1]` can refer to a larger array. Only a
+known backing object supplies a bound. Recursion save arrays whose
+depth depends on final RAM placement have no fixed size at this stage.
+
+## Right shifts
+
+When only the low result byte is live and a constant right shift leaves
+fewer than eight bits, the [shift selector](../../internal/mcs51/demand.go)
+reads just the highest source byte. For example, converting a 16-bit
+`x >> 10` to a byte needs two shifts of the high byte. Arithmetic
+shifts copy the sign through carry for one or two steps. For larger
+counts the selector biases the signed byte by 128, performs a logical
+shift and subtracts the shifted bias.
+
+## Division and remainder
+
+The [8051 backend](../../internal/mcs51/remainder.go) uses bounds on
+nonnegative operands to choose a smaller sequence. A constant power of
+two turns remainder into a mask. If the dividend is below twice the
+minimum divisor, a single subtraction and a borrow test suffice.
+Ordinary byte operands can use the one-byte `DIV AB` instruction.
+
+The [division pairing pass](../../internal/ir/divmod.go) tries a single
+loop for a byte conversion of `v % d` followed by `v /= d`, where
+`v` is a private unsigned scalar and the constant divisor is 2 through
+128. It saves the byte remainder and updates the quotient before the
+remainder consumer, even when that consumer calls a function. An
+intervening access to `v`, a control-flow boundary, inline assembly
+or an escaped address prevents this move. The backend can then use
+one shift-and-subtract loop with the remainder in R1. The compiler
+prices the paired form with and without single-use value inlining.
+
+A byte divided by `limit + 1` can still use hardware division when
+`limit` is an unsigned byte. The divisor ranges from 1 to 256. A zero
+low byte means 256, so the quotient is zero and the remainder is the
+dividend. For `(v + 1) % (limit + 1)`, the promoted dividend can also
+reach 256. For a direct byte assignment, the [counter
+selector](../../internal/mcs51/counter.go) reduces `v` first and
+increments the remainder. That sum can reach the divisor but cannot
+exceed it, so an equality test handles the final wrap. Carry from
+`limit + 1` bypasses division when the divisor is 256.
+
+For `v = (v + 1) % 10`, if all stores constrain an unsigned byte
+counter to 0 through 9, the increment can reach at most 10. A compare
+and conditional clear implements the wrap. The arithmetic simplifier
+also tries forwarding the converted increment in `++v; v %= 10;`
+when the intermediate store is unobservable. Volatile and atomic
+accesses keep their original reads and writes. A changing divisor can
+drop below the counter, so a reset on overflow generally gives a
+different result from remainder.
+
+For a reset on overflow, `v = v < limit ? v + 1 : 0` tests the borrow
+from `v - limit`. Clearing the accumulator preserves that borrow, so
+the increment arm can add `v` with carry. The result goes straight
+to the destination. This selection requires a private conditional
+temporary with no other branch entering either arm or the join.
+
+## Bit operations and register fields
+
+The [peripheral selector](../../internal/mcs51/peripheral.go) follows a
+single byte or bit through constant masks, shifts and conversions. For
+each result bit it tracks the source position and the outputs for a
+source zero and one. This represents a constant, a copied bit or an
+inverted bit. Comparisons can use the same representation when just one
+bit varies. Width changes apply at each conversion, including the final
+byte store.
+
+For example, `TCON |= 1 << 4` and `TCON = (1 << 4) | TCON` both select
+`SETB TCON.4`. A test of `(TCON >> 4) & 1` can branch directly on that
+bit. A register without bit addressing can use a bit of the accumulator
+after a byte read. The selector keeps normal reads for GPIO port
+updates because a read-modify-write instruction reads the latch instead
+of the pins. Multiple volatile accesses stay separate.
+
+Byte shifts can rotate through the shorter direction and mask off the
+wrapped bits. A four-bit rotation uses `SWAP A`. Complementary shifts
+of the same nonvolatile byte can share that rotation. Field insertion
+from two volatile reads keeps their evaluation order. A variable mask
+`1u << n` can use a rotate loop when the count is proven below eight
+and only the low byte is needed.
+
+## Load reuse with `restrict`
+
+The [restricted load pass](../../internal/ir/restrict.go) tries a separate
+linked image when a function reads the same address twice in one basic
+block. A store through a different restricted parameter can leave the
+first result available. In this example both pointers have the same
+array base, but the store through `q` leaves the value read through `p`
+unchanged.
+
+```c
+typedef unsigned char B;
+volatile B input, output;
+B a[2];
+
+B update(B *restrict p, B *restrict q) {
+    B old = *p;
+    *q = 7;
+    return old + *p;
+}
+
+void main(void) {
+    B x = input, i = x & 1;
+    a[0] = x;
+    a[1] = x + 13;
+    output = update(a + i, a + (1 - i));
+    output = a[0] ^ a[1];
+}
+```
+
+[C11 6.7.3.1](https://www.sigbus.info/n1570#6.7.3.1) concerns accesses to
+a modified object during one execution of a block. Two read-only pointers
+may still alias. Only the outer pointer qualifiers in the function
+definition establish parameter identities. The linked cache key includes
+these identities and the access qualifiers. The pass resolves each reuse
+before helper inlining so different calls never share load facts.
+
+The pass follows private copies, array-relative offsets, full addresses
+and arithmetic with independent offsets. A match requires the same
+address computation, access type and index width. A store through the
+same parameter invalidates all its loads. Unknown stores invalidate all
+loads. Branches, calls and assembly barriers end reuse. A private copy
+initialized once at entry can still identify a parameter inside a loop.
+Volatile, atomic and peripheral reads are excluded. Local `restrict`
+declarations do not establish new identities.
+
+The [image test](../../internal/mcs51/restrict_test.go) checks both writes
+over all byte inputs on the EFM8SB1 simulator. Without the qualifiers,
+passing `a + i` twice must produce `old + 7` for the first write.
+The size search compares complete images with and without reuse because
+keeping a value live can increase register pressure.
+
+## Call evaluation
+
+Before placement, [one evaluator](../../internal/ir/path.go) follows known
+control flow in the linked typed IR for constant calls, mixed-input
+specialization and loop expansion. It stops at an unresolved branch.
+A constant call must complete without runtime instructions. The other
+two modes can emit runtime operations, reusing caller temporaries for
+an inline call or assigning fresh ones on each loop iteration.
+
+The [value model](../../internal/ir/evaluate.go) uses target arithmetic and tracks
+initialized bytes by local object and offset. Symbolic pointers into
+immutable CODE tables can supply known values, including fields of
+constant configuration records. Fixed addresses, relocated payloads and
+volatile accesses stay unknown. Calls stage changes in
+private memory. Failure discards those changes. A caller whose modified
+plan escapes keeps its original implementation. Pure scalar results can
+be reused within one build. The evaluator budgets 200,000 units for
+instructions and memory costs, with at most 24 nested calls and 8,192
+temporaries per interpreted frame.
+
+The [specializer](../../internal/ir/residual.go) can also substitute a short
+known path into the caller, retaining runtime operands and ordered SFR
+accesses. The compiler checks the rewritten IR and recomputes reachability
+from main and interrupt handlers. For optional evaluation the normal
+build compares complete linked images. A [compile-time assertion](../configuration.md)
+or [metadata statement](../configuration.md#publishing-metadata)
+excludes the original variant containing unresolved requirements.
+The checked result becomes the baseline for a separate optional pass.
+This lets unrelated functions benefit from loop expansion and retains the
+source contributions of calls that supplied the initial plan.
+
+The optional [loop pass](../../internal/ir/trace.go) uses literal arguments
+shared by every caller of a helper, including offsets within a specialized
+pointer base. It follows up to 512 IR instructions per helper and requires
+a complete path to a return with every branch resolved. It can remove
+loop counters while retaining runtime loads, calls and writes in order.
+Only shorter IR bodies go into the linked size comparison. When the
+original image spills globals, the expanded variant keeps the original
+DATA budget for globals. This prevents smaller frames from making room for
+a large array at the expense of frequently accessed scalars.
+
+### Loops over constant tables
+
+[Table specialization](../../internal/ir/tableloops.go) uses the known-bit
+analysis below to follow immutable CODE data through wrappers. It keeps
+separate copies of the outer loop for successive cursor positions.
+For example, `printf("x=%c", ch)` can resolve the format dispatch while
+leaving calls to `putchar`, the runtime character and error exits in place.
+The pass has no knowledge of the formatting library.
+
+The trial considers nonrecursive helpers of up to 2,048 IR instructions
+with a table of at most 64 bytes. It bounds expansion to 65,536 combined
+instructions and temporaries per helper. The last copy still loops. If
+analysis reaches it, the compiler keeps the original body. Otherwise it
+removes dead branches, checks the resulting IR and compares complete
+images. Repeating an expensive conversion can favor the original loop.
+The linked cache includes the specialized instructions so an edit to
+table data also invalidates constants derived from those bytes.
+
+## Partially known integers
+
+The [known-bit pass](../../internal/ir/joins.go) follows both sides of a runtime
+branch. At a join it keeps only bits that agree on every incoming path.
+For example, if a branch assigns either `0x1234` or `0x12ab` to an unsigned
+16-bit local, a subsequent write of its high byte can use the immediate
+`0x12`. The low byte still depends on the branch. Loop back edges can
+invalidate a proof, so rewriting waits until the facts stabilize.
+
+[Integer operations](../../internal/ir/bits.go) propagate known zeros and ones
+through conversions, masks, shifts, addition and subtraction. The operand
+bit widths bound the high bits of a product. An equality test or unsigned
+upper bound can constrain a later read of the same scalar, including
+a read in a switch case. Calls invalidate these facts for globals.
+A condition is true if any bit is known to be set. A comparison for equality is false
+if even one bit must differ. Callees inherit only argument bits shared
+by all reachable calls. The pass skips recursive bodies and tracks local
+storage only for private, nonvolatile scalars whose addresses cannot escape.
+Folding an expression containing a volatile read preserves the read.
+
+When the pass changes the IR, the compiler tries one extra linked image
+and keeps the smaller result. This optimization runs after compile-time
+requirements have been checked.
+
+## State machines and switch dispatch
+
+A branch into a shared test can carry more information than the join.
+For example, a yield path clears a flag and a resume path enters the
+test with the flag set. The known-bit pass evaluates short, side-effect-free
+integer predicates using each incoming jump's facts. It redirects a jump
+only after the loop facts stabilize, then repeats the analysis to simplify
+the remaining paths.
+
+[State encoding](../../internal/ir/states.go) follows copies between
+private 16-bit integer slots, including the saved selector of a switch.
+Literal assignments, equality comparisons and zero tests allow a common
+byte encoding with zero preserved. The compiler includes initial values
+and case constants in the set, even for cases that might never execute.
+It keeps the ordinary representation for volatile or address-exposed
+storage, observable arithmetic and sets with more than 256 values.
+The map's `StateValues` arrays give the source value at each byte index.
+The HTML memory map shows the encoding, and annotated stores and tests
+identify the original state.
+
+For a runtime selector, [dispatch narrowing](../../internal/ir/dispatch.go)
+can subtract the lowest case in unsigned arithmetic and test the high
+byte once. The low byte then distinguishes cases within a 256-value
+window. Out-of-range inputs follow the same miss path as the original
+comparisons. [Jump tables](../../internal/mcs51/tables.go) compete with
+comparison chains after linking, including switches that return on a miss.
+The compiler compares complete images so a short chain can win even
+when a table is possible.
+
+## Names and numeric identities
+
+The linker [interns identifiers](../../internal/ir/names.go) across
+translation units after resolving linkage. A program owns its canonical
+spellings. Equality always uses string contents, including for names
+introduced later by inlining and storage lifting.
+
+[IR operations](../../internal/ir/operation.go) and allocated
+[memory spaces](../../internal/place/space.go) use small integer values
+in memory and text names in JSON. The placement solver has an explicit
+preference order. Lexical order breaks ties when sorting occupied regions.
+
+Frame allocation resolves call edges to indices in the current function
+slice. The traversal preserves call order for equal-depth stack paths.
+[Bound propagation](../../internal/mcs51/bounds.go) assigns each eligible
+object, argument and return value a slot shared by all its producers.
+Slot zero discards excluded stores and represents an unknown input. A
+known bound of zero has its own slot. These indices are valid for one
+candidate. Persistent summaries identify dependencies by name and value.
+
+## Build cache
+
+The [cache](../firmware.md#build-cache) operates on preprocessed source units.
+A complete hit skips the optimizer.
+On a miss, djnz51 parses and links all units before considering reuse.
+
+* A second key covers the project and the whole linked program. Stable
+  instruction indices replace line numbers during optimization. A cached
+  index for each listing row lets djnz51 apply the current source lines even
+  when a line splits or code from another file gets inlined. Diagnostics
+  use the original source coordinates.
+* The linked key also zeroes CODE table payloads. Names, lengths, order
+  and the effects of literal merging remain visible. Evaluation runs before
+  reuse and the key includes the rewritten IR, so changing a folded table
+  lookup invalidates the affected code. Before updating an image, djnz51
+  checks table labels, flash
+  bounds, disjointness, original bytes and listing rows. It regenerates
+  the affected rows and keeps the map. A table eliminated during
+  optimization has no linked address. Its payload must match exactly
+  for the template to be reused.
+* During inlining search, workers share instruction selections keyed by
+  typed function IR, speed hint, memory spaces and volatility.
+  DATA addresses bind by name during emission. Other addresses stay in
+  the key because a selection can capture a bit or peripheral location.
+  [Frame templates](../../internal/mcs51/memo.go) also depend on leaf
+  status and imported bounds for loads, arguments and call results.
+  Workers can relocate a template if its frame bytes are distinct from
+  registers and literal indices. Relocation adjusts frame slots, local
+  and parameter addresses, scratch space and the caller storage that
+  must survive a call. It preserves registers and literal references.
+  Promotion computes the incoming register map for the current candidate.
+  The plans contain Go emitters and live for one build. Unchanged
+  functions share immutable summaries of their typed IR, call edges and
+  named operands. Each candidate still solves placement and stack depth
+  for its own call graph.
+* Each selection shares immutable source label names across trials.
+  [Register passes](../../internal/mcs51/reglabels.go) bind references
+  once per candidate. A branch rewrite can remove an edge or copy an
+  existing destination together with its ID. Introducing a new target
+  requires rebinding. After compaction the passes refresh positions and
+  incoming edges before querying them. Copy propagation uses these IDs
+  for joins and arithmetic helper extraction uses them for reference
+  counts. The IDs expire before page layout
+  reuses the same node field. Register, frame and carry liveness propagate
+  changes from branches whose destinations require additional live bits.
+* [Unsigned bounds](../../internal/mcs51/facts.go) have a separate
+  persistent key. It covers the operations the analysis observes and
+  the imported bounds for loads, arguments and call results. A change
+  that produces the same exported bounds leaves those inputs unchanged
+  for callers. Alias restrictions still apply at the point of use.
+* [Exclusion rounds](../../internal/mcs51/round.go) compare alternative
+  inlining choices. Replay requires the same optimized program, search
+  options, retained helpers, ordered alternatives, and incumbent size and
+  flash fit. Source IDs and the payload bytes of opaque inline assembly
+  do not affect that comparison. Assembly widths, relocations, bindings
+  and clobbers do. A round that found no improvement can skip every
+  alternative. Otherwise the winner is rebuilt with current inputs,
+  including its ordinary-stack retry. A staged first round also needs
+  the cached runner-up decision. If either entry is missing, the
+  compiler evaluates the round again.
+* When a placement fails because the frames alone exceed direct RAM,
+  the compiler remembers [call paths](../../internal/mcs51/pressurepath.go)
+  that required the most storage. Other candidates and later builds
+  check those paths before selecting instructions for every function.
+  Each edge must still exist. The allocator recomputes each caller's
+  live prefix and the last frame's size with current bounds and storage
+  assignments. It sums the foreground and the largest path per interrupt
+  priority. Only a proven overflow with required DATA and register banks
+  can reject a placement. A stale path simply misses this shortcut.
+* A previous round winner can move to the front of the work queue.
+  Source order still breaks ties. Before outlining, a matching
+  [assembly cost bound](../../internal/mcs51/score.go) can rule out a
+  candidate against an image that fits. For selected immediate operands
+  only equality affects sharing. The key preserves equality within each
+  opcode and destination, treating the stack pointer byte specially.
+  A collision usually forces a fresh search. When exactly two identical
+  two-byte register loads occur, the compiler checks whether they can
+  belong to a common run. To rule out a match, the following opcodes
+  must differ and a backwards scan must encounter different opcodes
+  before matching two preceding bytes.
+  Even with the loads, that leaves at most three matching bytes. A new
+  shared call replacing a neighbour would itself require an identical
+  sequence at both sites. Unknown cases keep the equality dependency.
+  Registers stay literal throughout this check. Changing one function's
+  register assignments can change sharing with another function.
+* The initial inlining pass caches substitutions within a budget equal
+  to the input program's IR instruction count. A worker can reuse a
+  substitution when the call site and callee body both match the cached
+  versions. Once a worker makes a private copy of a caller it can splice
+  more helpers into that copy. Each alternative builds its own source
+  mapping.
+* For images above 2 KiB the page optimizer tries permutations to make
+  more transfers fit in two bytes. After inlining and register bank
+  selection, the ordinary search shifts the estimated page boundaries by
+  up to eight bytes in either direction. Each search starts from the original
+  order. The compiler checks branch widths at the real addresses and
+  keeps the original layout unless a smaller image wins. No padding is
+  added. The cache records the winning permutations as runs of
+  consecutive nodes. Ordinary placement and the final searches for
+  bank selection and instruction scheduling have distinct keys. This
+  prevents a late improvement from changing the earlier inlining search.
+  Each key preserves origins, labels, targets, data boundaries and transfer
+  forms. Within an uninterrupted run of fixed instructions, individual
+  widths can change if the instruction count and total size stay the same.
+  For example, a one-byte register load and a two-byte subtraction may
+  become a two-byte load and a one-byte register subtraction. A switch
+  comparison with a zero displacement falls through on both paths and
+  is eligible for replay. Other raw displacements
+  disable replay. An optional inlining trial can skip assembly when its
+  recorded size cannot beat a fitting image, accounting for source-order
+  ties. Otherwise djnz51 checks the permutation, repeats branch relaxation and
+  local retries, encodes the current instructions and verifies the size.
+  Unsupported forms or failed checks fall back to the search.
+  Packed orders bind branch and table references to numeric symbols
+  in the validated seed. Each permutation keeps its definition indices
+  and instruction addresses together through clustering and local
+  retries. The final expanded image publishes the named address map.
+  Within each permutation, branch expansion updates addresses starting
+  at the first widened instruction. Transfers with both endpoints before
+  that point remain valid unless they use a detour through another jump.
+* On a layout miss, the search can still reuse a routine order when the
+  starting order, pinned prefix, addresses, sizes and scored transfer
+  edges match. The score compares the page of the return PC with the
+  page of the destination. Each routine stores its local offset and
+  the other endpoint for each incident transfer. Direction is immaterial
+  to this comparison. For routines smaller than one page with many
+  transfers, the search indexes local offsets in 64-byte buckets.
+  When a move spans one page boundary, only endpoints that cross it
+  can change the score. The search checks all edges for larger moves.
+  The final assembler still checks each actual transfer.
+  Both starting orders get a full evaluation. Within one
+  order, labels identify fixed instruction positions while branch widths
+  change. The assembler publishes symbol addresses once the widths
+  stabilize. Relaxation only increases widths, so a challenger can stop
+  once it reaches the best size. Ties keep the incumbent.
+
+Page search scores runs of fixed instructions and untargeted source
+markers by their combined width. The original instructions supply the
+final encoding and listing. The packing buffer holds the validated
+initial addresses until all ordering trials finish. A winning initial
+order copies its labels before the buffer returns to the pool.
+In packed streams of at most 65,535 nodes,
+the validated starting order gives each label and its references a common
+16-bit ID. Each permutation rebuilds the ID-to-position table while
+computing addresses. Only the binding survives a move. Branch widths,
+detours and page crossings still depend on the current addresses.
+Larger streams use the assembler's string lookup.
+
+Routine permutations stay delta-encoded
+in memory until used. Workers
+also consult layouts and routine orders completed in this build. Shared
+memo tables evict generations on estimated byte budgets. Worker counts
+depend on program size, GOMAXPROCS and the Go runtime memory limit.
+These are working-set estimates, not a hard bound on resident memory.
+
+The project record stores complete layouts first, then search hints
+and scores, function bounds and finally routine orders. Only whole
+records are written within the 128 MiB entry budget. A missing decision
+causes the compiler to rerun that part of the search.
+
+Run `go test -race ./internal/mcs51 -run 'Cache|Memo|Incremental'` to check
+invalidation, concurrent writes, corruption recovery and equivalence.
+The tests use temporary directories and an internal uncached path.
+
+## Inferring read-only arrays
+
+After pointer specialization and interrupt sharing analysis,
+`promoteTables` checks initialized arrays for indexed loads only.
+It excludes addresses referenced by initializers, pointer bases passed
+to calls, explicit RAM constraints, volatile accesses and thread builds.
+`placeConstants` rewrites eligible loads and retains pointer relocations.
+Test both an indexed read and an escaping or written table. Include
+startup and the CODE payload in flash measurements.
+
+## Whole-program size search
+
+[Definition sharing](../../internal/ir/share.go) competes with the ordinary
+linked image after evaluation and before register allocation. It groups
+equal CODE tables used only for indexed reads, excluding fixed addresses,
+relocations and pointer bases. Table equivalence participates in the
+linked cache key so a payload edit can separate a merged pair.
+
+Compare internal helpers from callees to callers within one entry point.
+Normalize source positions and private scalar slots while retaining linked
+storage identities and callback selectors. Keep recursive frames, aggregate
+frames, assembly, hot functions and speed regions separate. The shared
+candidate can change call depth. Compare stack usage as well as flash in
+the [two-unit benchmark](../../benchmarks/header). Build both C files
+with one of `-DMASK`, `-DPOLL`, `-DLOOP` or `-DLOOKUP`. Add
+`-DINLINE_LINKAGE` to check the external inline variant.
+
+[Inline definitions](../../internal/ir/shared_definition.go) have one
+identity across units when they supply external linkage. Resolve ordinary
+C definitions first, including later `extern` declarations. If any bodies
+are inline-only, replay checking on the same syntax trees with the selected
+linkage. Only the first matching definition contributes storage and code.
+Check repeated objects before pruning. For fallback functions, combine
+references recorded during name resolution with reachable functions and
+callback targets. Dead code can still require a definition under C11
+6.9p5. Exclude operands of constant `sizeof` and `_Alignof` expressions.
+Compare [definition tokens](../compiler.md#when-definitions-must-match)
+as well as lowered bodies, storage and callback bindings. Each duplicate
+has scratch storage for comparison. The optimizer can still specialize a
+function for different pointer bases or interrupt contexts.
+
+A separate candidate joins single-use straight-line helpers to their
+callers. These include static helpers with arguments, inline definitions,
+simple conversions and specialized array readers. The same candidate
+can include ordinary functions from other translation units that compute
+a multi-byte result from scalar arguments, constants and private locals.
+This lets the caller use intermediate values directly and saves the
+register moves needed to pass a wide result. Function-level hot annotations
+preserve the call boundaries for this pass even at `-speed=0`, so profile
+collection and speed selection agree on the baseline image.
+
+After joining, a load
+from a private local or a fixed array element can reuse a value stored
+earlier in the same block. This can remove an entire temporary array.
+Forwarding can cross calls when the local's address cannot escape.
+A subsequent inline expansion may introduce branches between the store
+and the load. The compiler [repairs temporary lifetimes](#register-and-helper-allocation)
+after expanding nested calls and before verifying the candidate.
+
+For large programs, [staged search](../../internal/mcs51/survey.go)
+compares linked probes of whole-program rewrites before doing the
+expensive inlining and storage search. The best probe and at most one
+runner-up within 32 occupied bytes with the same flash fit receive the
+full search. Each gets independent inlining, placement and scheduling
+choices. A tie after scheduling keeps the initial winner. This applies
+from 2,048 IR instructions and 16 single-site parameterless void helpers,
+excluding recursive and speed-directed programs. A register allocation
+probe on the unexpanded program supplies the DATA budget for loop
+expansion. The winner must still satisfy any pointer narrowing assumptions.
+
+Region trials share assembly cost bounds and survey results within a
+build. The compiler checks completed trials first, then the saved project
+record. A survey probe can reuse a successful link's occupied byte count
+and flash fit after placement, register optimization and interrupt trimming.
+Its key includes the assembly score dependencies, flash capacity and
+fixed CODE ranges. An oversized probe may participate in comparisons
+but cannot prune alternatives. The compiler rebuilds
+each selected probe with the current operands and source references
+and checks its size and fit before the exclusion search.
+
+A probe can underestimate how much a different variant would improve.
+If staging fails or the result exceeds flash, the compiler retries the
+broader search and keeps the better image. This policy depends only on
+the program and target. Cache history and worker count cannot select a
+different search policy.
+
+When [ranking speed edits](../../internal/mcs51/speed.go), the compiler
+keeps the linked output of the leading option. Its first budget check
+uses that image because the baseline is unchanged. Once the compiler
+accepts an edit, it relinks each combination to account for changes
+in sharing and placement.
+
+For parameterless void helpers, the search starts with all eligible
+single-use helpers inlined and
+tries retaining each helper separately. If retaining one improves the
+best linked image, the compiler keeps that call and tries retaining
+each remaining helper in turn. The search stops when another round
+cannot improve the result. This greedy search can miss a pair of
+helpers that only saves space when retained together.
+
+Each round considers every remaining helper. With N eligible helpers
+the first round tests N + 1 choices and subsequent rounds test at most
+N − 1, N − 2 and so on.
+
+In a staged search, a second helper within two bytes of the winning
+first exclusion can seed an alternative path. Ties follow source order.
+If the greedy path already retains that helper, the search stops there.
+Otherwise the compiler substitutes the runner-up for the first exclusion,
+replays the remaining exclusions and takes the best prefix. It tries
+one more round from that prefix. Both paths go through placement,
+pointer validation and scheduling before comparing complete images.
+An equal size preserves the greedy result.
+
+The [worker budget](../../internal/mcs51/budget.go) is shared across a
+build. Go's available parallelism, the program's IR instruction count
+and the runtime memory limit determine how many workers can run together.
+The memory estimate reserves space for shared data and garbage collection.
+It does not enforce a hard limit on process memory.
+
+Independent survey variants, inlining choices, calling conventions,
+outlining strategies, page layouts and constant-argument specializations
+can run concurrently. Nested trials borrow idle workers and run locally
+when the budget is full. Each inlining round finishes before the next
+one starts because its winner determines the remaining choices.
+
+A fitting image wins over an overflowing one. Occupied bytes and source
+order determine the winner among peers. The search uses direct RAM for
+the stack when space permits and tries upper IDATA under pressure.
+It retries a winning choice without the extra reservation for nested
+helpers, preferring less stack on a size tie. Fixed placement experiments
+skip the additional search.
+
+[Scalar forwarding](../../internal/ir/forward_scalar.go) removes private
+slots when a same-typed temporary reaches each read within a basic block.
+Immediate call results are forwarded before inlining decisions. For
+other scalars, the compiler compares linked images on the chosen call
+graph, pricing spilled slots separately from the full set.
+
+[Automatic storage](../../internal/mcs51/overlay.go) uses the original
+call graph and local declarations even when placement lifts locals out
+of DATA frames. Within a placement candidate, each spill adds whole
+objects. The planner recomputes lifetimes for the function gaining
+objects and reuses the others, including the calls through which a
+descendant may run while each object is live.
+Scalar frame slots retain their block-level sharing.
+
+If the call path still exceeds direct RAM after ordinary spills, the
+[allocator](../../internal/mcs51/pressure.go) moves private scalar
+parameter copies into the placement solver one function at a time.
+It tries callers before leaves so a nested call can reuse the incoming
+slots. Arguments still arrive in registers or DATA. When a single entry
+store consumes the argument before any branch target, its DATA bytes
+join the temporary pool after that store. The saved copy can live in
+DATA, IDATA or XDATA for as long as the function needs it.
+
+Aggregates and spilled locals are live at every access and on paths from
+an access to a subsequent read. Backward propagation stops at a matching
+store to the same member, byte offset and width. For a proven match at
+a variable index, [walk back](../../internal/mcs51/index_lifetime.go)
+from the read to the store along just the paths reaching the read.
+A conservative bit covers unknown indices and excess cells.
+
+[Value numbering](../../internal/ir/available.go) intersects available
+definitions at forward control-flow joins. A back edge resets the facts
+at its target. Calls invalidate the names written by the callee or any
+descendant. Indirect stores and inline assembly invalidate memory facts.
+Volatile operations can constrain lifetimes but cannot be eliminated.
+The compiler prices a separate candidate that reuses indexed values and
+expensive arithmetic, repairing temporary lifetimes before placement.
+This comparison includes any extra register pressure or frame storage.
+
+[Pointer capture analysis](../../internal/mcs51/escape.go) works backward
+from uses such as returns, global stores and inline assembly. It follows
+copies through private local variables and consults the corresponding
+parameter of each callee. An escaping address extends the lifetime to
+the entire activation. A dereference of a specialized base in another
+function counts as an access at each call site that can reach it.
+
+For each descendant, the allocator checks every call site that can
+reach it. Foreground and distinct interrupt priorities always conflict.
+The packer visits large objects first, fitting noninterfering subranges
+inside existing reservations. A [bounded search](../../internal/mcs51/pack.go)
+tries other orders and permits a view to span several adjacent slots.
+It exhausts the orders for up to eight objects per eligibility class,
+pruning with lower bounds on simultaneous storage. This optimizes the
+contiguous span within a class. For larger groups, if the visit budget
+cannot cover even one complete order, the packer keeps the current
+reservations and skips building the pairwise conflict table.
+Region selection and larger groups still use heuristics.
+If the combined reservation prevents placement, the
+allocator retries the original reservations and can relax the separation
+between objects eligible for faster and slower spaces. The region solver
+prices each reservation using the combined access weights.
+
+If the ordinary build fails at placement, [the feasibility search](../../internal/place/fit.go)
+reconsiders the logical objects before grouping. It enumerates bit
+backing intervals and memoizes the remaining capacities after placing
+dedicated objects. Within a free range, sliding each shared object left
+until it hits a conflict or the range boundary preserves feasibility.
+Trying these orders in each region covers the possible layouts without
+enumerating byte addresses. The first fit wins. The search has a per-attempt
+work budget and a bounded failed-state table. If the budget runs out
+and no candidate fits, the diagnostic reports unknown feasibility. The enclosing searches for call graphs, spills and
+frame sizes remain heuristic. The same final overlap and containment
+checks apply to both placement paths.
+
+When globals spill, the compiler tests moving individual unpinned DATA
+arrays to IDATA on the winning call graph. Freeing direct addresses can
+save more bytes in other functions than the array accesses cost. The
+compiler also tries bit storage for ordinary unsigned byte globals whose
+stores are proven to write only zero or one. This excludes volatile,
+address-taken, explicitly placed and aggregate storage. Only a smaller
+linked image or one that fits flash in place of an overflowing image
+wins. The map distinguishes actual placements from source constraints.
+
+For the winning size candidate, the compiler tries [reordering independent
+instructions](../../internal/mcs51/schedule.go) to expose longer sequences
+that can share one helper or function ending. For example, a register
+copy can move past an addition if neither instruction changes an input
+or output of the other. The scheduler checks register aliases, private
+frame bytes, the accumulator and arithmetic flags. It stops at branch
+targets, calls, inline assembly, peripheral accesses, indirect memory
+operations and instructions whose effects it cannot prove safe.
+
+The scheduler scores repeated sequences of up to six instructions and
+can move an instruction up to eight places. The compiler repeats helper
+selection and linking. Since different helpers can move entire groups of
+functions between pages, this final trial explores estimated page shifts
+of up to 64 bytes in either direction. The original image wins ties.
+Builds with a speed report skip the scheduling trial.
+
+Each candidate uses the callee's actual argument locations to determine
+which bytes must survive until a call. By default, byte arguments in
+the first three positions use R5, R4 and R3 respectively. Other arguments
+use callee frame slots.
+
+| Result width | Default registers |
+| --- | --- |
+| 8 bits | R6 |
+| 16 bits | R6–R7 |
+| 24 bits | R5–R7 |
+| 32 bits | R4–R7 |
+| 64 bits | R0–R7 |
+
+The optimizer can also use the accumulator for byte arguments and results.
+
+The allocator follows private frame bytes through branches and loop
+back edges. For each argument byte in a frame slot it also joins all
+call sites at the callee entry. A byte can move to R2 through R7 when
+the same register is free along every path from argument setup to its
+last use. R0 and R1 remain available for scratch operations.
+Borrowed storage stays in memory.
+
+Forward branches also carry known register and accumulator
+values to their targets. Only facts shared by all incoming paths survive
+a join. Loop headers and call targets start with unknown values.
+After promotion the compiler folds copies through temporary registers,
+then repeats value and liveness analysis once to remove redundant moves.
+
+The second pass allocates registers for private caller bytes that
+survive calls. It visits callees first and records the registers used
+by each function and all its nested calls, including argument and
+result registers. A caller can use a register only if every call in
+the byte's live range leaves it untouched.
+
+The size search can also pass one argument byte and return one result
+byte in A, chosen independently for each function.
+A wider value can use A for one byte while the others stay in their
+usual locations. The compiler counts copies at every call and return.
+It can move a frame store into the callee only if all callers end
+argument setup with that store. Borrowed parameters keep their existing
+storage. Each inlining choice retains the smaller linked image after
+comparing register allocation with and without accumulator transfers.
+
+Shared sequences can include calls. Before accepting a candidate the
+compiler walks the machine control flow, including both branch successors,
+tail jumps, register saves and interrupt entry. It rejects candidates whose combined foreground and
+interrupt depth exceeds the reserved stack.
+
+## Integer promotions and byte arithmetic
+
+The backend tracks how many low bytes each use needs, propagates upper
+bounds across calls and stores, and tracks ranges for byte and word
+expressions. A comparison can use one byte when both operands fit the same signed or
+unsigned byte range. Comparing a signed byte with an unsigned byte may
+still need a word because `-1` and `255` have identical low bytes.
+
+For a private scalar `int x`, a guard such as `x >= 0 && x <= 255` can
+enable `DIV AB` on the guarded path when the divisor also fits an unsigned
+byte. Branch facts follow single-predecessor forward paths. Calls, stores,
+joins and loop headers discard them. A volatile read cannot constrain a
+later read of the same object.
+
+For two directly available unsigned bytes, `(a + b) >> 1` needs the carry
+out of the low byte. The selector keeps the nine-bit sum in the carry flag
+and accumulator. A single `RRC A` then gives the average. Other constant
+shifts and divisions by powers of two can rotate in either direction and
+mask the result. A test such as `a + b > 255` can branch on carry directly.
+
+For widened subtraction the backend stops at the last byte that can
+be nonzero in either operand. The borrow supplies every higher result
+bit. A sign test can branch directly on carry. When a wider result is
+needed, `SUBB A,ACC` turns the borrow into a fill byte and preserves
+carry for a following arithmetic right shift. Far pointer subtraction
+uses this rule because pointers into the same array share their
+address-space tag. The signed byte distance is computed before division
+by the element size.
+
+In staged searches the compiler keeps ordinary two-byte subtraction
+during inlining. A local saving can disrupt instruction sharing and
+change which helpers stay out of line. For byte operands widened to
+a word, the final scheduling pass prices both forms on the winning
+call graph and keeps the smaller linked image.
+
+## Backend instructions
+
+Emit typed instruction forms with `Asm.emit` and `Asm.jump`. The
+[opcode table](../../internal/mcs51/opcode.go) describes each form's
+shortest width, carry effect, direct operand count, encoding and available
+register or immediate variants. Branch relaxation and inline assembly
+determine variable widths. When adding a form, also check the register,
+frame and scheduling analyses for operand-specific effects.
+
+Opcode numbers are local to the compiler. Listings and persistent search
+keys use the mnemonic. The textual assembler interface accepts mixed case.
+
+## Searching for short instruction sequences
+
+Run [seqsearch](../../internal/seqsearch/main.go) from the repository root.
+With no operands it tries all 256 masks in `SUBB A,ACC` followed by
+`ANL A,#mask`. Each command-line operand is a separate sequence of hex
+bytes. For example, `c333` encodes `CLR C` followed by `RLC A`.
+
+```sh
+go run ./internal/seqsearch
+go run ./internal/seqsearch -live ac -copy c333
+go run ./internal/seqsearch -bytes 4 -live a 95e05410 95e05408
+```
+
+The search builds instruction tables with the simulator and enumerates
+replacements in order of encoded size. It merges prefixes only when A
+and carry agree on all 512 initial states. At the end, `-live a` checks
+A alone, `-live c` checks carry alone and `-live ac` checks both. Here
+`ac` means A and carry together. Auxiliary carry and overflow are always
+ignored. With `-copy`, R0 is read-only and contains the entry value of A
+even after A changes.
+
+With `-pair`, A and R0 vary independently. The search includes register
+writes and exchanges. The final R0 must match the original sequence
+unless `-scratch` is set. For example, these commands search for ways to
+add carry to a byte and to compare a byte using carry alone.
+
+```sh
+go run ./internal/seqsearch -pair -live ac e83400
+go run ./internal/seqsearch -pair -live c e834ff
+go run ./internal/seqsearch -listing firmware.hex.lst -live ac -bytes 4
+```
+
+The listing option selects pair mode and extracts distinct windows of
+two through six instructions involving a single Rn, renamed to R0.
+It skips data, inline assembly and gaps. These are candidate patterns
+only. Check control-flow entries and liveness in the backend before
+rewriting a site.
+
+Pair mode uses 32 fixed boundary and pseudorandom inputs to group
+prefixes. This can miss a shorter encoding. Every reported match is
+checked over all 131,072 combinations of A, carry and R0. For example,
+`CLR A` followed by `SUBB A,R0` borrows when R0 is nonzero or carry was
+set. Loading R0 into A and adding 255 with carry sets carry under exactly
+the same condition. The accumulator results differ, so the
+[backend](../../internal/mcs51/carry.go) needs A dead for this rewrite.
+
+Only strictly smaller sequences are printed. The vocabulary covers a
+subset of straight-line operations and selected immediate constants.
+The default bound is three bytes. Larger bounds through five bytes can
+require substantially more memory. A missing result says nothing about
+instructions or constants outside that search.
+
+The compiler uses individual verified rules in the
+[peephole pass](../../internal/mcs51/peephole.go). For example, after a
+copy between A and Rn, adding Rn doubles A and puts the high bit in carry.
+When a temporary register holds a copy of another register solely for
+an `ADD` after a literal load into A, the [forwarding pass](../../internal/mcs51/forward.go)
+lets the addition read the original register directly. An incoming
+branch or another use of the copy prevents this rewrite.
+
+Adding zero to A preserves its value and clears carry. The peephole pass
+keeps `CLR C` if any successor needs that carry and removes the addition
+entirely otherwise. Explicit PSW accesses disable these arithmetic rewrites.
+
+For a carry-dependent mask of 0x10, clearing A and rotating through carry
+puts the bit at position zero. Swapping nibbles moves it to position four.
+This form clears carry, so the pass checks that carry is dead. Keep
+assembly listing explanations with any non-obvious sequences. Check
+both the text and HTML listings, test against an independent expected
+result and measure the complete linked image.
+
+## Register and helper allocation
+
+Every temporary must be defined and used within one basic block.
+[Lifetime repair](../../internal/ir/spill.go) regenerates constants and
+immutable argument reads in each block that needs them. For other values,
+it saves the original result to a compiler-generated local and reloads it
+once per consuming block. For example, a saved hardware register value
+survives an inlined conditional without a second hardware read. Values of
+the same type with disjoint lifetimes can share a slot. Straight-line
+inlining needs no such saves.
+
+The allocator uses R2–R7 for block-local temporaries. It reserves live
+incoming parameter registers. Values that cannot safely stay in a
+register across a call use frame storage.
+A comparison can consume a call result in its return registers. Shifts,
+conversions and bytewise arithmetic can reuse an input's register range
+at its final read if all additional bytes are free.
+
+Unchanged functions share the names and widths of loads, volatile
+locals, address-taken locals and aggregate storage. Each placement
+resolves these names to current frame addresses. A load below the
+callee's frame can keep borrowed caller storage live. A volatile or
+indirect use in any overlapping frame prevents register promotion
+of that byte.
+
+[Register and frame liveness](../../internal/mcs51/forward.go) start
+with a backward sweep. Each branch passes through all bits live at
+its target, so a missing bit at the branch identifies work to repeat.
+Propagation follows fallthrough predecessors until their live sets stop
+changing. The solver rechecks edges until all are satisfied. The rule
+requires monotone transfers and branches that preserve target bits.
+Each changed assembly stream gets a fresh solve, including the current
+call inputs, result masks and inline assembly constraints. Promotion
+scratch belongs to one reduction at a time and carries no decisions
+between candidates.
+
+On the winning size candidate, the [register allocator](../../internal/mcs51/promote.go)
+also tries promoting frame bytes in descending order of estimated flash
+savings. It prices each live range independently using register encodings
+and removable copies, then rechecks availability after each allocation.
+The original allocation wins ties after scheduling, outlining and placement.
+
+The map identifies arithmetic helpers by `@arith.` labels, outlined code
+by `@outline.` and shared endings by `@tail.`. Function sizes count calls
+and jumps at their sites and count each shared ending at its destination.
+
+The backend searches for repeated runs up to 48 bytes long. It counts
+four- and eight-byte prefixes at instruction boundaries, saturating each
+count at two. A unique prefix rules out every longer match. The remaining
+runs are grouped by hash, with exact comparisons of encoded bytes,
+instruction count and final call target. Collisions only cost extra
+comparisons. Candidates stay in discovery order before sorting by
+savings, length and first site. Branches and
+their targets must move together. A final call can become a jump that
+reuses the return address. Untargeted source labels inside a shared run
+map to its call site. The compiler compares linked images using two- and
+three-byte estimates for the cost of new calls.
+
+Source-declared interrupt handlers save registers on entry and jump to a
+shared restore sequence ending in RETI. For [hot functions](../speed.md), the compiler can
+keep arithmetic loops and repeated sequences inside the function to save
+call and return cycles. Verify interrupt timing on hardware.
+
+## Recursion and frame placement
+
+[Direct scalar recursion](../../internal/ir/recursion.go) can use a
+loop with separate save arrays. [Component lowering](../../internal/ir/cycles.go)
+handles the general case. The first reachability walk detects back edges
+after callback resolution. On cyclic paths, request full addresses for
+specialized pointer arguments, then split interrupt contexts and find
+the strongly connected components of the resulting graph.
+
+Each external entry into a component gets a merged body with its
+original parameter and result convention. A branch boundary after a
+suspending call forces temporary lifetime repair before the liveness
+walk. All arguments are evaluated before any parameter is replaced.
+Return paths store results by type. A continuation restores the live
+scalars before consuming its result. Internal jumps leave an acyclic
+machine call graph for the hardware stack analysis.
+
+In a packed frame the top offset points just beyond the current
+activation's resident area. The area is as large as the largest member's
+aggregate, volatile and addressable storage combined. On suspension,
+check capacity, save the live scalars, append the site byte if needed,
+and advance past the child's resident area. A return reads the site
+immediately below that area. The site determines how far to rewind.
+A pointer into an ancestor's resident area remains valid throughout.
+
+Bounded placement sizes a local array for the largest suspension times
+the number of suspended callers plus one resident area. XDATA mode
+shares a fixed global allocation and top offset across nested components
+within an execution context. Each component saves its incoming top in
+its own ordinary frame. A byte check compares the current top against
+the budget minus the required space before adding, so an overflowing
+addition cannot bypass the guard.

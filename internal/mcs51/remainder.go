@@ -1,0 +1,170 @@
+package mcs51
+
+import "github.com/addrummond/djnz51/internal/ir"
+
+type reduction struct {
+	kind string
+	k    uint64
+}
+
+// Choose a division sequence using mathematical bounds. The unsigned
+// bit-pattern bound excludes negative inputs only below the sign bit.
+func (d *demand) reduce(f ir.Func, i ir.Inst, defs []int, values []interval) {
+	t := f.Temps[i.X]
+	x, y := d.max[i.X], d.max[i.Y]
+	if t.Signed() && max(x, y) > fullBound(t)/2 {
+		return
+	}
+	var r reduction
+	if i.Op == ir.OpMod {
+		// A conversion of a nonnegative literal may truncate it. Only
+		// follow conversions that leave its bit pattern unchanged.
+		id := i.Y
+		for f.Code[defs[id]].Op == ir.OpConv {
+			src := f.Code[defs[id]].X
+			if d.max[src] != y || f.Temps[src].Signed() && y > fullBound(f.Temps[src])/2 {
+				break
+			}
+			id = src
+		}
+		divisor := f.Code[defs[id]]
+		var lo bound
+		if v := values[i.Y]; v.lo > 0 && v.lo <= v.hi {
+			lo = bound(v.lo)
+		}
+		if divisor.Op == ir.OpConst {
+			lo = y
+			if y != 0 && y&(y-1) == 0 {
+				r = reduction{"mask", uint64(y - 1)}
+			} else if x == y && y <= 255 && y != 0 {
+				r = reduction{"wrap", uint64(y)}
+			}
+		}
+		if r.kind == "" && lo > 0 {
+			switch {
+			case x < lo:
+				r.kind = "copy"
+			case x/2 < lo && !d.bytePair(i):
+				// At most one subtraction. Ordinary byte pairs already
+				// have DIV AB, which is smaller than subtract and restore.
+				r.kind = "subtract"
+			}
+		}
+	}
+	if r.kind == "" && i.Op == ir.OpMod && x == 256 && values[i.X].lo > 0 && values[i.X].hi == 256 && y <= 256 {
+		r.kind = "increment"
+	}
+	if r.kind == "" && x <= 255 && y == 256 {
+		r.kind = "guard"
+	}
+	if r.kind != "" {
+		if d.reductions == nil {
+			d.reductions = make(map[int]reduction)
+		}
+		d.reductions[i.Dst] = r
+	}
+}
+
+// The destination is distinct from both inputs. Only the low w result
+// bytes are live, but the borrow test must include every input lane.
+func (r reduction) emit(a *Asm, op ir.Operation, here string, dst, x, y, n, w, immediate int) {
+	done := here + ".reduced"
+	switch r.kind {
+	case "mask", "copy":
+		for j := range w {
+			mask := byte(r.k >> (8 * j))
+			switch {
+			case r.kind == "copy" || mask == 255:
+				a.emit(opMOVDD, dst+j, x+j)
+			case mask == 0:
+				a.emit(opMOVDI, dst+j, 0)
+			default:
+				a.emit(opMOVAD, x+j)
+				a.emit(opANLI, int(mask))
+				a.emit(opMOVDA, dst+j)
+			}
+		}
+		return
+	case "subtract":
+		a.emit(opCLR)
+		for j := range n {
+			a.emit(opMOVAD, x+j)
+			if immediate != 0 {
+				a.emit(opSUBBI, int(byte(immediate>>(8*j))))
+			} else {
+				a.emit(opSUBB, y+j)
+			}
+			if j < w {
+				a.emit(opMOVDA, dst+j)
+			}
+		}
+		a.jump(opJNC, done)
+		for j := range w {
+			a.emit(opMOVDD, dst+j, x+j)
+		}
+		a.Label(done)
+		return
+	case "wrap":
+		a.emit(opMOVAD, x)
+		a.jump(opCJNE, done, int(r.k))
+		a.emit(opCLR_A)
+		a.Label(done)
+		a.emit(opMOVDA, dst)
+	case "increment":
+		// A promoted byte increment is in 1..256. Subtract one in
+		// byte arithmetic, then use ((x-1)%y + 1)%y. For y==256
+		// the low byte of x is already the answer.
+		if immediate != 0 {
+			a.emit(opMOVDI, 0xf0, immediate)
+		} else {
+			a.emit(opMOVDD, dst, x)
+			a.emit(opMOVAD, y)
+			a.jump(opJZ, done)
+			a.emit(opMOVDA, 0xf0)
+		}
+		a.emit(opMOVAD, x)
+		a.emit(opDECA)
+		a.emit(opDIVAB)
+		a.emit(opMOVAD, 0xf0)
+		a.emit(opINCA)
+		if immediate != 0 {
+			a.emit(opMOVDI, 0xf0, immediate)
+		} else {
+			a.emit(opMOVDD, 0xf0, y)
+		}
+		a.emit(opDIVAB)
+		a.emit(opMOVDD, dst, 0xf0)
+		a.Label(done)
+	case "guard":
+		// 256 is the only defined divisor whose low byte is zero.
+		// For a byte dividend the quotient is zero and the remainder
+		// is the original dividend.
+		a.emit(opMOVAD, y)
+		if op == ir.OpMod {
+			guardedRemainder(a, done, dst, x)
+		} else {
+			a.jump(opJZ, done)
+			a.emit(opMOVDA, 0xf0)
+			a.emit(opMOVAD, x)
+			a.emit(opDIVAB)
+			a.Label(done)
+			a.emit(opMOVDA, dst)
+		}
+	}
+	for j := 1; j < w; j++ {
+		a.emit(opMOVDI, dst+j, 0)
+	}
+}
+
+// A holds the low byte of a divisor in 1..256.
+func guardedRemainder(a *Asm, done string, dst, x int) {
+	if dst != x {
+		a.emit(opMOVDD, dst, x)
+	}
+	a.jump(opJZ, done)
+	a.emit(opMOVDA, 0xf0)
+	a.emit(opMOVAD, x)
+	a.emit(opDIVAB)
+	a.emit(opMOVDD, dst, 0xf0)
+	a.Label(done)
+}

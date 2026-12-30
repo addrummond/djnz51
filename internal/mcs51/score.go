@@ -1,0 +1,241 @@
+package mcs51
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"slices"
+	"sync"
+)
+
+// A hint changes evaluation order only. A bound skips work only for a
+// matching assembly stream and a fitting incumbent at least as good.
+type scoreBook struct {
+	previous map[digest]int
+	current  sync.Map
+	budget   memoBudget
+}
+type savedScore struct {
+	Key   digest
+	Value int
+}
+
+// Region trials can encounter the same candidate within one build.
+func (b *scoreBook) lookup(k digest) int {
+	if v, ok := b.current.Load(k); ok {
+		return v.(int)
+	}
+	return b.previous[k]
+}
+
+func (b *scoreBook) record(k digest, n int) {
+	if b.previous != nil && b.budget.admit(&b.current, 128, 16<<20) {
+		b.current.Store(k, n)
+	}
+}
+func (b *scoreBook) save() []savedScore {
+	var out []savedScore
+	b.current.Range(func(k, v any) bool {
+		out = append(out, savedScore{k.(digest), v.(int)})
+		return len(out) < 1<<17
+	})
+	return out
+}
+
+func (m *searchMemo) roundHint(names []string, keep hotSet) (digest, int) {
+	if m == nil || m.scores.previous == nil {
+		return digest{}, 0
+	}
+	data, _ := json.Marshal([][]string{names, keep})
+	k := sha256.Sum256(append([]byte("round"), data...))
+	if i := m.scores.previous[k]; i > 0 && i < len(names) {
+		return k, i
+	}
+	return k, 0
+}
+
+// After register promotion and interrupt trimming, these immediate
+// encodings participate only in equality tests. 8051 opcodes uniquely
+// delimit instructions. Renaming the immediate bijectively per opcode
+// and destination preserves all matching subsequences and tails. Keep
+// SP's byte value distinct (outlineBytes), and leave switch XOR deltas,
+// addresses, labels and branch displacements literal.
+type immediateClasses struct {
+	loads [8][256]struct{ first, count int }
+	ids   [270][256]byte
+	next  [270]byte
+}
+
+func (c *immediateClasses) class(group, v int) byte {
+	if v == 0x81 {
+		return 0
+	}
+	if c.ids[group][v] == 0 {
+		c.next[group]++
+		c.ids[group][v] = c.next[group]
+	}
+	return c.ids[group][v]
+}
+
+var classPool = sync.Pool{New: func() any { return new(immediateClasses) }}
+
+func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
+	c := classPool.Get().(*immediateClasses)
+	defer func() { *c = immediateClasses{}; classPool.Put(c) }()
+	buf, _ := layoutBuffers.Get().([]byte)
+	defer func() {
+		if cap(buf) <= 4<<20 {
+			layoutBuffers.Put(buf[:0])
+		}
+	}()
+	// Serialize directly into one buffer, including the opcode names.
+	buf = slices.Grow(buf, len(a.nodes)*16)
+	buf = append(buf, "outline"...)
+	for i := range a.nodes {
+		n := &a.nodes[i]
+		if n.op == opMOVRI {
+			if len(n.args) != 2 || uint(n.args[0]) > 7 || uint(n.args[1]) > 255 {
+				return digest{}, false
+			}
+			sites := &c.loads[n.args[0]][n.args[1]]
+			if sites.count == 0 {
+				sites.first = i
+			}
+			sites.count++
+		}
+	}
+	put := func(s string) { buf = binary.AppendUvarint(buf, uint64(len(s))); buf = append(buf, s...) }
+	for i := range a.nodes {
+		n := &a.nodes[i]
+		if n.localCode || n.longBranch || n.pageBranch || n.via != 0 {
+			return digest{}, false
+		}
+		buf = append(buf, byte(n.kind))
+		put(n.label)
+		if n.kind == labelNode {
+			buf = append(buf, boolValue(eligible[n.label]))
+			continue
+		}
+		if n.kind == orgNode {
+			buf = binary.AppendVarint(buf, int64(n.org))
+			continue
+		}
+		put(n.op.String())
+		if n.fixup != nil {
+			buf = append(buf, 1)
+			put(n.fixup.base)
+			buf = binary.AppendVarint(buf, int64(n.fixup.addend))
+			buf = binary.AppendVarint(buf, int64(n.fixup.shift))
+		} else {
+			buf = append(buf, 0)
+		}
+		buf = append(buf, boolValue(n.trap != ""), boolValue(n.caseTest), boolValue(n.bitTest))
+		if n.inline != nil {
+			buf = binary.AppendUvarint(buf, uint64(len(n.inline.data)+1))
+			buf = append(buf, n.inline.data...)
+		} else {
+			buf = append(buf, 0)
+		}
+		buf = binary.AppendUvarint(buf, uint64(len(n.args)))
+		group := -1
+		switch n.op {
+		case opMOVDI:
+			if len(n.args) != 2 || uint(n.args[0]) > 255 {
+				return digest{}, false
+			}
+			group = n.args[0]
+		case opMOVRI:
+			r, v := n.args[0], n.args[1]
+			sites := c.loads[r][v]
+			id := sites.first + 1
+			if v == 0x81 {
+				id = 0
+			} else if sites.count == 2 && i != sites.first && disjointLoads(a.nodes, sites.first, i) {
+				id = i + 1
+			}
+			buf = binary.AppendUvarint(append(buf, byte(r)), uint64(id))
+			continue
+		case opMOVAI:
+			group = 264
+		case opADDI:
+			group = 265
+		case opADDCI:
+			group = 266
+		case opSUBBI:
+			group = 267
+		case opANLI:
+			group = 268
+		case opORLI:
+			group = 269
+		}
+		for j, v := range n.args {
+			if n.op == opMOVDPTR {
+				buf = binary.AppendVarint(buf, int64(v))
+				continue
+			}
+			if v < 0 || v > 255 {
+				return digest{}, false
+			}
+			if group >= 0 && j == len(n.args)-1 {
+				buf = append(buf, c.class(group, v))
+			} else {
+				buf = append(buf, byte(v))
+			}
+		}
+	}
+	return sha256.Sum256(buf), true
+}
+
+func (a *Asm) probeKey(eligible map[string]bool, m Map) (digest, bool) {
+	k, ok := a.scoreKey(eligible)
+	if !ok {
+		return digest{}, false
+	}
+	b, _ := json.Marshal([]any{m.Device().FlashBytes, m.FixedCode})
+	return sha256.Sum256(append(append([]byte("probe"), k[:]...), b...)), true
+}
+
+// A two-byte MOV Rn,#imm needs at least two more bytes to participate
+// in a shared sequence. When only two sites exist, compare the next
+// opcode and enough preceding opcodes to rule out every such sequence.
+// An intervening outline can replace a neighbour with a call, but two
+// equal new calls would require equal original sequences. Exclude call
+// and return neighbours so tail-call conversion cannot create a match.
+func disjointLoads(nodes []node, x, y int) bool {
+	step := func(i, d int) int {
+		i += d
+		for i >= 0 && i < len(nodes) && nodes[i].kind == labelNode {
+			i += d
+		}
+		return i
+	}
+	opcode := func(i int) int {
+		if i < 0 || i >= len(nodes) {
+			return -1
+		}
+		n := nodes[i]
+		if n.op == opCJNER {
+			return 0xb8
+		}
+		if b := outlineBytes(n); len(b) > 0 {
+			return int(b[0])
+		}
+		return -1
+	}
+	u, v := opcode(step(x, 1)), opcode(step(y, 1))
+	if u < 0 || v < 0 || u == v {
+		return false
+	}
+	for left := 2; left > 0; {
+		x, y = step(x, -1), step(y, -1)
+		u, v = opcode(x), opcode(y)
+		if u < 0 || v < 0 {
+			return false
+		}
+		if u != v {
+			return true
+		}
+		left -= nodes[x].width()
+	}
+	return false
+}
