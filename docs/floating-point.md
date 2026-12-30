@@ -74,14 +74,14 @@ stack estimate. Check the map for indirect or external storage too.
 
 | Workload | Format | Flash bytes | RAM | Stack |
 | --- | --- | ---: | ---: | ---: |
-| [ADC temperature](../benchmarks/temperature.c) | 24 | 609 | 48 | 12 |
-| ADC temperature | 32 | 740 | 65 | 12 |
-| ADC temperature | 48 | 994 | 87 | 12 |
-| [Low-pass filter](../benchmarks/filter.c) | 24 | 657 | 52 | 10 |
-| Low-pass filter | 32 | 804 | 72 | 10 |
-| Low-pass filter | 48 | 1,115 | 98 | 10 |
+| [ADC temperature](../benchmarks/temperature.c) | 24 | 585 | 48 | 12 |
+| ADC temperature | 32 | 730 | 65 | 12 |
+| ADC temperature | 48 | 971 | 87 | 12 |
+| [Low-pass filter](../benchmarks/filter.c) | 24 | 621 | 52 | 10 |
+| Low-pass filter | 32 | 794 | 72 | 10 |
+| Low-pass filter | 48 | 1,092 | 98 | 10 |
 | `y = sqrtf(x)` with volatile globals | 32 | 388 | 50 | 6 |
-| `y = sinf(x)` with volatile globals | 32 | 2,359 | 128 | 16 |
+| `y = sinf(x)` with volatile globals | 32 | 2,333 | 128 | 16 |
 
 The temperature example models a 10-bit ADC with a 3.3 V reference and a
 sensor with a 500 mV offset and 10 mV/°C slope. The simulator injects
@@ -90,9 +90,9 @@ maximum absolute rounding error against the exact formula is 1/256 °C.
 The 32-bit and 48-bit calculations are exact for these inputs. This measures arithmetic
 error alone. The sensor and ADC introduce their own uncertainty.
 
-From entry to `main` through its return the 24-bit build takes 196–1,623
-classic machine cycles, the 32-bit build 226–2,318 and the 48-bit
-build 324–4,483. These are data-dependent
+From entry to `main` through its return the 24-bit build takes 194–1,134
+classic machine cycles, the 32-bit build 226–2,337 and the 48-bit
+build 324–4,498. These are data-dependent
 costs. For high-rate interrupt handlers, measure worst-case latency and
 consider moving arithmetic to foreground code.
 
@@ -114,7 +114,7 @@ Whole-program specialization and code sharing mean the cost of adding
 an operation can differ from its standalone size.
 The [binary32 arithmetic benchmark](../benchmarks/float/arithmetic.c)
 links all four arithmetic operations and an unsigned long conversion.
-With `-target efm8bb31f64g -speed=0` it uses 1,039 bytes of flash,
+With `-target efm8bb31f64g -speed=0` it uses 1,025 bytes of flash,
 77 bytes of direct RAM and an estimated 10 bytes of stack.
 
 ## Formatted output
@@ -173,8 +173,8 @@ the input character. UART initialization and transmission are application costs.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Volatile integer, `printf("reading=%d\n", reading)` | 370 | 32 | 12 | 0 | 0 |
 | Volatile double, `printf("reading=%f\n", reading)` | 1,043 | 66 | 14 | 0 | 129 |
-| [Temperature](../benchmarks/temperature.c) using `float`, no output | 740 | 65 | 12 | 0 | 0 |
-| Same temperature calculation with `printf("%.2f C\n", celsius)` | 1,768 | 85 | 14 | 0 | 129 |
+| [Temperature](../benchmarks/temperature.c) using `float`, no output | 730 | 65 | 12 | 0 | 0 |
+| Same temperature calculation with `printf("%.2f C\n", celsius)` | 1,760 | 85 | 14 | 0 | 129 |
 
 The first two examples store the return value in a volatile `int`.
 The last prints the volatile result immediately after computing it.

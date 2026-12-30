@@ -155,14 +155,21 @@ WORD FP(product)(WORD a, WORD b, bool divide) {
         }
         if (x) m |= 1;
     } else {
+#if FP_BITS == 24
+        // Two 16-bit significands fit exactly in a 32-bit product.
+        // Keep the upper 24 bits and jam the discarded byte into bit 0.
+        const unsigned long product = (unsigned long)(unsigned int)x * (unsigned int)y;
+        m = (WORD)(product >> 8);
+        if ((unsigned char)product) m |= 1;
+#else
         x <<= 7;
-        unsigned char n = FRAC;
+        unsigned char n = PREC;
         do {
-            if (y & 1) m += x;
             m = (m >> 1) | (m & 1);
+            if (y & 1) m += x;
             y >>= 1;
         } while (--n);
-        m += x;
+#endif
     }
     return FP(pack)(sign_byte, e, m, false);
 }

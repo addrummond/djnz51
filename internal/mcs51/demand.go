@@ -118,11 +118,15 @@ func (p plan) propagateDemand(f ir.Func, narrow map[string]int, spaces map[int]s
 		case ir.OpConv, ir.OpShl:
 			use(i.X, d.need[i.Dst])
 		case ir.OpMul:
+			n := d.need[i.Dst]
+			if d.wordProduct(i) && !d.octetProduct(i) {
+				n = 2
+			}
 			if !d.octet[i.X] {
-				use(i.X, d.need[i.Dst])
+				use(i.X, n)
 			}
 			if !d.octet[i.Y] {
-				use(i.Y, d.need[i.Dst])
+				use(i.Y, n)
 			}
 		case ir.OpSub:
 			n := d.subtractWidth(i)
@@ -434,4 +438,9 @@ func shiftMasked(a *Asm, shift int, mask byte) {
 	if mask != 255 {
 		a.emit(opANLI, int(mask))
 	}
+}
+
+func (d demand) wordProduct(i ir.Inst) bool {
+	n := d.need[i.Dst]
+	return i.Op == ir.OpMul && (n == 2 || (n == 3 || n == 4) && d.max[i.X] <= 0xffff && d.max[i.Y] <= 0xffff)
 }

@@ -1,0 +1,209 @@
+package mcs51
+
+import (
+	"slices"
+
+	"github.com/addrummond/djnz51/internal/ir"
+	"github.com/addrummond/djnz51/internal/place"
+)
+
+// Shift a comparison bit directly into the low end of an unsigned word.
+func shiftInCarry(a *Asm, addr, n int) {
+	for k := range n {
+		a.emit(opMOVAD, addr+k)
+		a.emit(opRLC)
+		a.emit(opMOVDA, addr+k)
+	}
+}
+
+func shiftOne(c []ir.Inst) bool {
+	return c[0].Op == ir.OpLoad && c[1].Op == ir.OpConst && c[1].Value == 1 && c[2].Op == ir.OpShl && c[2].X == c[0].Dst && c[2].Y == c[1].Dst
+}
+
+// Match q = (q << 1) | (x < y), including a widening conversion of the bit.
+func comparisonShift(f ir.Func, e []ir.Inst, s ir.Inst, vol map[string]bool) emitter {
+	if s.Op != ir.OpStore || (len(e) != 7 && len(e) != 8) || !shiftOne(e) || s.Name != e[0].Name {
+		return nil
+	}
+	x, y, cmp, join := e[3], e[4], e[5], e[len(e)-1]
+	if x.Op != ir.OpLoad || y.Op != ir.OpLoad || cmp.X != x.Dst || cmp.Y != y.Dst ||
+		(join.Op != ir.OpOr && join.Op != ir.OpAdd && join.Op != ir.OpXor) || join.X != e[2].Dst || join.Y != e[len(e)-2].Dst || s.X != join.Dst ||
+		len(e) == 8 && (e[6].Op != ir.OpConv || e[6].X != cmp.Dst) {
+		return nil
+	}
+	for _, i := range []ir.Inst{e[0], x, y, s} {
+		if vol[i.Name] || i.Volatile || i.Atomic != nil {
+			return nil
+		}
+	}
+	t, q := f.Temps[x.Dst], f.Temps[e[0].Dst]
+	if t.Signed() || t != f.Temps[y.Dst] || q.Signed() || q != f.Temps[join.Dst] {
+		return nil
+	}
+	switch cmp.Op {
+	case ir.OpGt, ir.OpLe:
+		x, y = y, x
+	case ir.OpLt, ir.OpGe:
+	default:
+		return nil
+	}
+	return func(a *Asm, data map[string]int, label func(int) string) {
+		a.emit(opCLR)
+		for k := range width(t) {
+			a.emit(opMOVAD, data[x.Name]+k)
+			a.emit(opSUBB, data[y.Name]+k)
+		}
+		if cmp.Op == ir.OpGe || cmp.Op == ir.OpLe {
+			a.emit(opCPLC)
+		}
+		shiftInCarry(a, data[s.Name], width(q))
+	}
+}
+
+// Recognize if (x >= y) x -= y, optionally bracketed by q <<= 1
+// and a conditional q |= 1. Delay the shift only for an independent
+// automatic scalar, so a union alias cannot change the comparison.
+func conditionalSubtract(f ir.Func, pc int, leaders []bool, uses []int, loc map[string]place.Location, vol map[string]bool) (int, emitter) {
+	c := f.Code[pc:]
+	if len(c) < 8 || c[0].Op != ir.OpLoad {
+		return 0, nil
+	}
+	digit := len(c) >= 16 && shiftOne(c)
+	body := c[:8]
+	if digit {
+		body = c[4:12]
+		c = c[:16]
+	} else {
+		c = body
+	}
+	x, y, cmp, branch := body[0], body[1], body[2], body[3]
+	l, r, sub, out := body[4], body[5], body[6], body[7]
+	if cmp.Op != ir.OpGe || x.Op != ir.OpLoad || y.Op != ir.OpLoad || cmp.X != x.Dst || cmp.Y != y.Dst ||
+		branch.Op != ir.OpJz || branch.X != cmp.Dst || branch.Target != pc+len(c) ||
+		l.Op != ir.OpLoad || l.Name != x.Name || r.Op != ir.OpLoad || r.Name != y.Name ||
+		sub.Op != ir.OpSub || sub.X != l.Dst || sub.Y != r.Dst || out.Op != ir.OpStore || out.X != sub.Dst || out.Name != x.Name {
+		return 0, nil
+	}
+	t := f.Temps[x.Dst]
+	if t.Signed() || f.Temps[y.Dst] != t || f.Temps[sub.Dst] != t || !digit && width(t) > 4 {
+		return 0, nil
+	}
+	if digit {
+		q := c[0].Name
+		if c[3].Op != ir.OpStore || c[3].Name != q || c[3].X != c[2].Dst ||
+			c[12].Op != ir.OpLoad || c[12].Name != q || c[13].Op != ir.OpConst || c[13].Value != 1 ||
+			c[14].Op != ir.OpOr || c[14].X != c[12].Dst || c[14].Y != c[13].Dst ||
+			c[15].Op != ir.OpStore || c[15].Name != q || c[15].X != c[14].Dst ||
+			q == x.Name || q == y.Name || f.Temps[c[0].Dst].Signed() ||
+			!independentLocal(f, q) {
+			return 0, nil
+		}
+	}
+	if !directWindow(c, pc, leaders, uses, loc, vol, -1) {
+		return 0, nil
+	}
+	return pc + len(c) - 1, func(a *Asm, data map[string]int, label func(int) string) {
+		skip := label(pc) + ".borrow"
+		var dst [8]int
+		for k := range width(t) {
+			dst[k] = data[x.Name] + k
+		}
+		a.emit(opCLR)
+		subtractIfEnough(a, dst[:width(t)], data[y.Name], []int{0, 1, 0xf0}, skip)
+		a.Label(skip)
+		if digit {
+			a.emit(opCPLC)
+			shiftInCarry(a, data[c[0].Name], width(f.Temps[c[0].Dst]))
+		}
+	}
+}
+
+// Enter with carry clear. Save the low bytes until the last SUBB decides
+// whether to commit. MOV preserves the borrow for a following quotient bit.
+// With insufficient scratch, recompute on success (carry is clear again).
+func subtractIfEnough(a *Asm, d []int, y int, tmp []int, skip string) {
+	save := len(d)-1 <= len(tmp)
+	for k, x := range d {
+		a.emit(opMOVAD, x)
+		a.emit(opSUBB, y+k)
+		if save && k < len(d)-1 {
+			a.emit(opMOVDA, tmp[k])
+		}
+	}
+	a.jump(opJC, skip)
+	if save {
+		a.emit(opMOVDA, d[len(d)-1])
+		for k, x := range d[:len(d)-1] {
+			a.emit(opMOVDD, x, tmp[k])
+		}
+	} else {
+		for k, x := range d {
+			a.emit(opMOVAD, x)
+			a.emit(opSUBB, y+k)
+			a.emit(opMOVDA, x)
+		}
+	}
+}
+
+func independentLocal(f ir.Func, name string) bool {
+	for _, obj := range f.Objects {
+		if slices.Contains(obj.Members, name) {
+			return false
+		}
+	}
+	return slices.ContainsFunc(f.Locals, func(g ir.Global) bool { return g.Name == name })
+}
+
+// The caller verifies the operand wiring and any internal branch to join.
+func directWindow(c []ir.Inst, pc int, leaders []bool, uses []int, loc map[string]place.Location, vol map[string]bool, join int) bool {
+	for k, i := range c {
+		if k != 0 && k != join && leaders[pc+k] || i.Atomic != nil || i.Volatile {
+			return false
+		}
+		if (i.Op == ir.OpLoad || i.Op == ir.OpStore) && (loc[i.Name].Space != place.DATA || vol[i.Name]) {
+			return false
+		}
+		if i.Op != ir.OpJz && i.Op != ir.OpStore && uses[i.Dst] != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// if (y & 1) m += x; y >>= 1;
+// Shift first so RRC supplies the branch condition. The shift must have
+// no other incoming edge, and y must be independent of both addends.
+func shiftAndAdd(f ir.Func, pc int, leaders, shared []bool, uses []int, loc map[string]place.Location, vol map[string]bool) (int, emitter) {
+	c := f.Code[pc:]
+	if len(c) < 12 || c[2].Op != ir.OpAnd || c[3].Op != ir.OpJz || c[3].Target != pc+8 || shared != nil && shared[pc+8] {
+		return 0, nil
+	}
+	c = c[:12]
+	y, m, x, add := c[0], c[4], c[5], c[6]
+	if y.Op != ir.OpLoad || c[1].Op != ir.OpConst || c[1].Value != 1 || c[2].X != y.Dst || c[2].Y != c[1].Dst || c[3].X != c[2].Dst ||
+		m.Op != ir.OpLoad || x.Op != ir.OpLoad || add.Op != ir.OpAdd || add.X != m.Dst || add.Y != x.Dst ||
+		c[7].Op != ir.OpStore || c[7].Name != m.Name || c[7].X != add.Dst ||
+		c[8].Op != ir.OpLoad || c[8].Name != y.Name || c[9].Op != ir.OpConst || c[9].Value != 1 ||
+		c[10].Op != ir.OpShr || c[10].X != c[8].Dst || c[10].Y != c[9].Dst ||
+		c[11].Op != ir.OpStore || c[11].Name != y.Name || c[11].X != c[10].Dst ||
+		y.Name == x.Name || y.Name == m.Name || f.Temps[y.Dst].Signed() || !independentLocal(f, y.Name) || !independentLocal(f, m.Name) ||
+		!directWindow(c, pc, leaders, uses, loc, vol, 8) {
+		return 0, nil
+	}
+	return pc + 11, func(a *Asm, data map[string]int, label func(int) string) {
+		a.emit(opCLR)
+		for k := width(f.Temps[y.Dst]) - 1; k >= 0; k-- {
+			a.emit(opMOVAD, data[y.Name]+k)
+			a.emit(opRRC)
+			a.emit(opMOVDA, data[y.Name]+k)
+		}
+		a.jump(opJNC, label(pc+12))
+		op := opADD
+		for k := range width(f.Temps[add.Dst]) {
+			a.emit(opMOVAD, data[m.Name]+k)
+			a.emit(op, data[x.Name]+k)
+			a.emit(opMOVDA, data[m.Name]+k)
+			op = opADDC
+		}
+	}
+}

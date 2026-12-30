@@ -171,20 +171,8 @@ func arithmeticLoop(a *Asm, op ir.Operation, here string, scratch, d []int, y in
 		shift(scratch)
 		shift(d)
 		// Before each shift the remainder is bounded by the prefix
-		// already consumed (at most 8*n-1 bits), so the shift clears
-		// carry. The second subtraction runs only when JC falls through.
-		for pass := range 2 {
-			for k := range n {
-				a.emit(opMOVAD, d[k])
-				a.emit(opSUBB, y+k)
-				if pass == 1 {
-					a.emit(opMOVDA, d[k])
-				}
-			}
-			if pass == 0 {
-				a.jump(opJC, next)
-			}
-		}
+		// already consumed (at most 8*n-1 bits), so the shift clears carry. bankLong owns R1 and B for n == 4.
+		subtractIfEnough(a, d, y, []int{1, 0xf0}, next)
 		a.emit(opINC, scratch[0])
 	}
 	a.Label(next)
@@ -311,5 +299,47 @@ func divideImmediate(a *Asm, op ir.Operation, here string, d, x, n, divisor int)
 	a.emit(opCLR_A)
 	for k := 1; k < n; k++ {
 		a.emit(opMOVDA, d+k)
+	}
+}
+
+// multiplyWord uses three byte products modulo 2^16. For wider results
+// both inputs are known unsigned words. Add the two cross products at
+// byte one, propagating each carry through the high half.
+func multiplyWord(a *Asm, here string, d, x, y, n int) {
+	product := func(i, j int) {
+		a.emit(opMOVDD, 0xf0, y+j)
+		a.emit(opMOVAD, x+i)
+		a.emit(opMULAB)
+	}
+	product(0, 0)
+	a.emit(opMOVDA, d)
+	if n == 2 {
+		a.emit(opMOVRD, 1, 0xf0)
+		product(0, 1)
+		a.emit(opADD, 1)
+		a.emit(opMOVRA, 1)
+		product(1, 0)
+		a.emit(opADD, 1)
+		a.emit(opMOVDA, d+1)
+		return
+	}
+	a.emit(opMOVDD, d+1, 0xf0)
+	product(1, 1)
+	a.emit(opMOVDA, d+2)
+	if n == 4 {
+		a.emit(opMOVDD, d+3, 0xf0)
+	}
+	for i, suffix := range []string{".cross0", ".cross1"} {
+		product(i, 1-i)
+		a.emit(opADD, d+1)
+		a.emit(opMOVDA, d+1)
+		a.emit(opMOVAD, 0xf0)
+		a.emit(opADDC, d+2)
+		a.emit(opMOVDA, d+2)
+		if n == 4 {
+			a.jump(opJNC, here+suffix)
+			a.emit(opINC, d+3)
+			a.Label(here + suffix)
+		}
 	}
 }

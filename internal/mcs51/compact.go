@@ -12,6 +12,9 @@ func paramKey(n uint64) string { return fmt.Sprintf("@arg%d", n) }
 // Only replace closed, single-use expressions. Interior labels and
 // non-direct scalar storage require the ordinary instruction path.
 func compact(f ir.Func, start int, leaders []bool, uses []int, loc map[string]place.Location, vol map[string]bool) (int, emitter) {
+	if end, emit := conditionalSubtract(f, start, leaders, uses, loc, vol); emit != nil {
+		return end, emit
+	}
 	if end, emit := byteOverflow(f, start, leaders, uses, loc); emit != nil {
 		return end, emit
 	}
@@ -111,6 +114,9 @@ func divPair(f ir.Func, c []ir.Inst, pc int, leaders []bool, uses []int, vol map
 }
 
 func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool) emitter {
+	if emit := comparisonShift(f, e, s, vol); emit != nil {
+		return emit
+	}
 	// Match the complete expression tree, including the evaluation order
 	// of memory operations. Index expressions use only their low byte.
 	defs := map[int]ir.Inst{}

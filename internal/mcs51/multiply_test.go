@@ -54,3 +54,28 @@ func TestOctetProducts(t *testing.T) {
 	}
 	runStorage(t, src, out, inputs, want)
 }
+
+func TestWordProducts(t *testing.T) {
+	for _, typ := range []string{"unsigned", "unsigned __int24", "unsigned long"} {
+		t.Run(typ, func(t *testing.T) {
+			m := buildTestImage(t, "volatile unsigned a,b; volatile "+typ+" z; void main(void){ z=("+typ+")a*b; }")
+			n := len(m.slot("z"))
+			mask := uint64(1)<<(8*n) - 1
+			if strings.Count(m.out.Listing, "MULAB") != min(n+1, 4) {
+				t.Fatalf("unexpected partial products\n%s", m.out.Listing)
+			}
+			values := []uint64{0, 1, 0xff, 0x100, 0x101, 0x7fff, 0x8000, 0x81fe, 0xff00, 0xfffe, 0xffff}
+			for _, a := range values {
+				for _, b := range values {
+					m.start()
+					m.write("a", a)
+					m.write("b", b)
+					m.until("@halt")
+					if got, want := m.read("z"), a*b&mask; got != want {
+						t.Fatalf("%x * %x = %x, want %x", a, b, got, want)
+					}
+				}
+			}
+		})
+	}
+}

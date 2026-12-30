@@ -57,6 +57,9 @@ func selectCode(f ir.Func, locations map[string]place.Location, volatile map[str
 			end, emit = counterChoice(f, start, leaders, shared, uses, locations, volatile)
 		}
 		if emit == nil {
+			end, emit = shiftAndAdd(f, start, leaders, shared, uses, locations, volatile)
+		}
+		if emit == nil {
 			end, emit = compact(f, start, leaders, uses, locations, volatile)
 		}
 		if emit == nil {

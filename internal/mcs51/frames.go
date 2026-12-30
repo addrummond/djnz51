@@ -201,7 +201,7 @@ func computeFrame(f ir.Func, p plan, base int, leaf bool) (frame, int) {
 			fr.slots[id] = fr.params[i.Value]
 			continue
 		}
-		multiply := i.Op == ir.OpMul && n > 1 && !demand.octetProduct(i)
+		multiply := i.Op == ir.OpMul && n > 1 && !demand.octetProduct(i) && !demand.wordProduct(i)
 		divide := (i.Op == ir.OpDiv || i.Op == ir.OpMod) && fr.immediate[i.Y] == 0 && demand.reductions[id].kind == ""
 		if (multiply || divide) && !demand.bytePair(i) {
 			// The long loop can own the bank once its inputs are captured.

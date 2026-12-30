@@ -1073,6 +1073,8 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 					x, y = y, x
 				}
 				multiplyOctet(a, here, d, x, y, w, upper, fr.literals)
+			} else if demand.wordProduct(i) {
+				multiplyWord(a, here, d, x, y, w)
 			} else if i.Op != ir.OpMul && f.Temps[i.X].Signed() && divisor != 1 {
 				signedDivide(a, i.Op, here, d, x, y, fr.scratch, n, divisor)
 			} else if divisor != 0 {
