@@ -510,8 +510,11 @@ On a miss, djnz51 parses and links all units before considering reuse.
   Promotion computes the incoming register map for the current candidate.
   The plans contain Go emitters and live for one build. Unchanged
   functions share immutable summaries of their typed IR, call edges and
-  named operands. Each candidate still solves placement and stack depth
-  for its own call graph.
+  named operands across survey and scheduling trials. The first instruction
+  locates a possible match. Reuse also requires matching slice identities,
+  lengths and function attributes. Independent scheduling trials share
+  the worker budget and resolve ties in a fixed order. Each candidate still
+  solves placement and stack depth for its own call graph.
 * Each selection shares immutable source label names across trials.
   [Register passes](../../internal/mcs51/reglabels.go) bind references
   once per candidate. A branch rewrite can remove an edge or copy an
@@ -633,9 +636,12 @@ depend on program size, GOMAXPROCS and the Go runtime memory limit.
 These are working-set estimates, not a hard bound on resident memory.
 
 The project record stores complete layouts first, then search hints
-and scores, function bounds and finally routine orders. Only whole
-records are written within the 128 MiB entry budget. A missing decision
-causes the compiler to rerun that part of the search.
+and scores, function bounds and finally routine orders. The most recent
+build's scores take priority over older scores with distinct keys.
+Retaining these scores lets an edit reuse work even when an intervening
+build took a different search path.
+Only whole records are written within the 128 MiB entry budget. A missing
+decision causes the compiler to rerun that part of the search.
 
 Run `go test -race ./internal/mcs51 -run 'Cache|Memo|Incremental'` to check
 invalidation, concurrent writes, corruption recovery and equivalence.

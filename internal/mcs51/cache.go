@@ -296,7 +296,18 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		return retry(err)
 	}
 	opts.Listing.record(p, &src, units)
-	saved = savedSearch{Facts: memo.facts.save(), Scores: memo.scores.save()}
+	scores := memo.scores.save()
+	// Preserve recent decisions across intervening edits. Only a matching
+	// key can reuse a score. New records come first in the entry budget.
+	for _, old := range saved.Scores {
+		if len(scores) >= 1<<17 {
+			break
+		}
+		if _, replaced := memo.scores.current.Load(old.Key); !replaced {
+			scores = append(scores, old)
+		}
+	}
+	saved = savedSearch{Facts: memo.facts.save(), Scores: scores}
 	memo.pressure.Range(func(k, v any) bool {
 		data, _ := json.Marshal(v)
 		saved.Paths = append(saved.Paths, savedFact{k.(digest), data})

@@ -37,6 +37,31 @@ func (m *searchMemo) factsFor(f ir.Func) *functionFacts {
 	return summarize(f)
 }
 
+// Share only within passes that operate on immutable program variants.
+// Standalone selection callers can edit their instruction slices in place.
+func (m *searchMemo) placementSummary(f ir.Func) *functionFacts {
+	if !m.survey && !m.schedule {
+		return m.factsFor(f)
+	}
+	// Survey variants often share most of their instruction slices. Use
+	// identity only to locate a candidate, then check every other input.
+	if len(f.Code) == 0 {
+		return summarize(f)
+	}
+	if m.parent != nil {
+		m = m.parent
+	}
+	key := &f.Code[0]
+	if v, ok := m.summaries.Load(key); ok && v.(*functionFacts).matches(f) {
+		return v.(*functionFacts)
+	}
+	x := summarize(f)
+	if m.summaryBudget.admit(&m.summaries, int64(len(f.Code)+1)*512, 32<<20) {
+		m.summaries.Store(key, x)
+	}
+	return x
+}
+
 // A placement retry only lifts storage. The unchanged functions retain
 // their instruction slices until this candidate finishes.
 func (m *searchMemo) placementFacts(p *ir.Program, facts []*functionFacts) []*functionFacts {
@@ -48,7 +73,7 @@ func (m *searchMemo) placementFacts(p *ir.Program, facts []*functionFacts) []*fu
 	}
 	for j, f := range p.Funcs {
 		if facts[j] == nil || !facts[j].matches(f) {
-			facts[j] = m.factsFor(f)
+			facts[j] = m.placementSummary(f)
 		}
 	}
 	return facts
@@ -64,7 +89,7 @@ func (x *functionFacts) matches(f ir.Func) bool {
 		sameSlice(f.Arguments, g.Arguments) &&
 		f.Recursion == g.Recursion && f.Ret == g.Ret && f.Hot == g.Hot &&
 		f.AccessWeight == g.AccessWeight && f.File == g.File &&
-		f.Inline == g.Inline && f.Internal == g.Internal
+		f.Inline == g.Inline && f.Internal == g.Internal && f.SharedFrame == g.SharedFrame && f.HotDisabled == g.HotDisabled
 }
 
 func summarize(f ir.Func) *functionFacts {

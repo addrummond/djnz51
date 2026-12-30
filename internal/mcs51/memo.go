@@ -35,6 +35,8 @@ type searchMemo struct {
 	orderBudget, layoutBudget, planBudget memoBudget
 	incomplete                            atomic.Bool
 
+	summaries      sync.Map // First instruction to immutable function summary.
+	summaryBudget  memoBudget
 	roots          map[string]*functionFacts
 	facts          boundCache
 	scores         scoreBook

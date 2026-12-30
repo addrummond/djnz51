@@ -118,3 +118,28 @@ func TestIndexedBoundsAcrossPermutations(t *testing.T) {
 		p.Funcs = append(p.Funcs[1:], p.Funcs[0])
 	}
 }
+
+func TestMemoVariantSummaries(t *testing.T) {
+	m := &searchMemo{survey: true}
+	child := &searchMemo{parent: m, schedule: true}
+	f := ir.Func{Name: "sample", Code: []ir.Inst{{Op: ir.OpRet, X: -1}}}
+	cached := m.placementSummary(f)
+	if child.placementSummary(f) != cached {
+		t.Fatal("unchanged body missed")
+	}
+	for _, edit := range []func(*ir.Func){
+		func(v *ir.Func) { v.SharedFrame = true },
+		func(v *ir.Func) { v.HotDisabled = true },
+		func(v *ir.Func) { v.AccessWeight = 2 },
+		func(v *ir.Func) { v.Locals = []ir.Global{{Name: "temp", Type: ir.Byte}} },
+	} {
+		v := f
+		edit(&v)
+		if got := child.placementSummary(v); got.key != summarize(v).key || got == cached {
+			t.Fatal("stale function summary")
+		}
+		if m.placementSummary(f).key != cached.key {
+			t.Fatal("variant changed original")
+		}
+	}
+}

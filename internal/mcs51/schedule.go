@@ -101,20 +101,19 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 	// choices can break sharing even when individual instructions shrink.
 	ranked := *plan
 	ranked.rankRegisters = true
-	if alt := memo.scheduleVariant(best, trial, &ranked, plan.wordBorrow, nil, nil); compareImages(alt, out) < 0 {
-		out = alt
+	// All trials start from the same graph. Compare results in the
+	// original preference order, independent of worker completion.
+	type variant struct {
+		plan        *schedulePlan
+		deferBorrow bool
+		use         *bankOptions
 	}
+	variants := []variant{{&ranked, plan.wordBorrow, nil}}
 	if plan.wordBorrow {
-		if alt := memo.scheduleVariant(best, trial, plan, false, nil, nil); compareImages(alt, out) < 0 {
-			out = alt
-		}
+		variants = append(variants, variant{plan, false, nil})
 	}
-	// Try only placements justified by the selected instruction stream.
-	// Rebuild from the same graph and compare complete linked images.
 	try := func(option bankOptions) {
-		if alt := memo.scheduleVariant(best, trial, plan, plan.wordBorrow, nil, &option); compareImages(alt, out) < 0 {
-			out = alt
-		}
+		variants = append(variants, variant{plan, plan.wordBorrow, &option})
 	}
 	if len(uses.slots) > 0 {
 		try(bankOptions{slots: uses.slots})
@@ -129,6 +128,16 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 		try(bankOptions{windows: true, first: uses.first})
 		if len(uses.slots) > 0 {
 			try(bankOptions{slots: uses.slots, windows: true, first: uses.first})
+		}
+	}
+	results := make([]Output, len(variants))
+	memo.parallel(len(variants), len(variants), func(i int) {
+		v := variants[i]
+		results[i] = memo.scheduleVariant(best, trial, v.plan, v.deferBorrow, nil, v.use)
+	})
+	for _, alt := range results {
+		if compareImages(alt, out) < 0 {
+			out = alt
 		}
 	}
 	return out

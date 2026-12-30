@@ -10,8 +10,9 @@ import (
 
 func TestIncrementalExclusions(t *testing.T) {
 	c := buildCache{dir: t.TempDir()}
+	// The last edit can reuse the MOV A round across a different register write.
 	var last Output
-	for step, asm := range []string{"SWAP A", "RL A", "INC A", "MOV A,#5", "MOV A,#6", "MOV R3,#5"} {
+	for step, asm := range []string{"SWAP A", "RL A", "INC A", "MOV A,#5", "MOV A,#6", "MOV R3,#5", "MOV A,#7"} {
 		src := fmt.Sprintf(`volatile unsigned char sink;
  void a(void){sink=1;} void b(void){sink=2;}
  void c(void){sink=3;} void d(void){sink=4;}
@@ -30,7 +31,7 @@ func TestIncrementalExclusions(t *testing.T) {
 		if step > 0 && maps.Equal(last.Image, got.Image) {
 			t.Fatal("edit did not affect linked bytes")
 		}
-		if skipped := stats.roundSkips.Load(); (skipped > 0) != (step == 1 || step == 2 || step == 4) {
+		if skipped := stats.roundSkips.Load(); (skipped > 0) != (step == 1 || step == 2 || step == 4 || step == 6) {
 			t.Fatalf("%s skipped %d", asm, skipped)
 		}
 		last = got
