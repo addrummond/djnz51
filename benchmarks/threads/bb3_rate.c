@@ -33,7 +33,7 @@ void main(void) {
 
     thrd_t t;
     if (thrd_create(&t, worker, 0))
-        for (;;) {}
+        __halt();
     left = HZ;
     go = 1;
     CKCON0 = 0x10;
@@ -46,5 +46,5 @@ void main(void) {
     thrd_join(t, 0);
     IE = 0;
     done = 42;
-    for (;;) {}
+    __halt();
 }

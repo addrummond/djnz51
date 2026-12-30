@@ -78,6 +78,7 @@ func simulate(args []string, out, diagnostics io.Writer) error {
 		Target      target.Profile
 		Semihosting *target.Semihosting
 		ImageSHA256 string
+		Code        map[string]int
 		Interrupts  []mcs51.Interrupt
 	}
 	mapping, mapErr := os.ReadFile(fs.Arg(0) + ".map")
@@ -133,6 +134,11 @@ func simulate(args []string, out, diagnostics io.Writer) error {
 	m.Reset()
 	if mapErr != nil || meta.Target.Name != dev.Name || meta.ImageSHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) {
 		meta.Interrupts = nil
+		meta.Code = nil
+	}
+	halts := mcs51.HaltPCs(meta.Code)
+	for _, pc := range halts {
+		m.Break[pc] = true
 	}
 	for _, irq := range meta.Interrupts {
 		if irq.Vector >= 0 && irq.Vector < 256 && irq.Priority >= 0 && irq.Priority < dev.PriorityLevels() {
@@ -192,6 +198,7 @@ func simulate(args []string, out, diagnostics io.Writer) error {
 	if outputErr != nil {
 		return outputErr
 	}
+	finished := hit && slices.Contains(halts, m.CPU.PC)
 	var entries []hot
 	for pc, counter := range m.Profile {
 		entries = append(entries, hot{pc, counter})
@@ -208,14 +215,17 @@ func simulate(args []string, out, diagnostics io.Writer) error {
 			ImageSHA256                                       string
 			PC                                                uint16
 			Breakpoint                                        bool
+			Finished                                          bool `json:",omitempty"`
 			Instructions, Cycles, Interrupts, InterruptCycles uint64
 			PeakSP                                            byte
 			Profile                                           []hot
 			Warnings                                          []string `json:",omitempty"`
-		}{dev.Name, dev.Unit, digest, m.CPU.PC, hit, m.Instructions, m.CPU.Cycles, m.Interrupts, m.InterruptCycles, m.PeakSP, entries, warnings})
+		}{dev.Name, dev.Unit, digest, m.CPU.PC, hit && !finished, finished, m.Instructions, m.CPU.Cycles, m.Interrupts, m.InterruptCycles, m.PeakSP, entries, warnings})
 	}
 	reason := "step limit"
-	if hit {
+	if finished {
+		reason = "Program finished"
+	} else if hit {
 		reason = "breakpoint"
 	}
 	fmt.Fprintf(out, "PC 0x%04X (%s) · %d instructions · %d %s · peak SP 0x%02X\n", m.CPU.PC, reason, m.Instructions, m.CPU.Cycles, dev.Unit, m.PeakSP)

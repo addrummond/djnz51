@@ -34,7 +34,7 @@ func metadataOperand(x *checkedExpr) bool {
 		return false
 	}
 	switch x.kind {
-	case exAssign, exUpdate, exPostUpdate, exCall, exAtomic, exVAArg, exCheckedInteger, exAssert, exNop, exIRQSave, exIRQRestore, exParity, exTestAndClear, exCompound:
+	case exAssign, exUpdate, exPostUpdate, exCall, exAtomic, exVAArg, exCheckedInteger, exAssert, exNop, exHalt, exIRQSave, exIRQRestore, exParity, exTestAndClear, exCompound:
 		return false
 	}
 	return metadataOperand(x.left) && metadataOperand(x.right) && metadataOperand(x.third)

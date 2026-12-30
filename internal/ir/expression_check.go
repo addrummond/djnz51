@@ -41,6 +41,7 @@ const (
 	exSubrow
 	exCheckedInteger
 	exNop
+	exHalt
 	exIRQSave
 	exIRQRestore
 	exParity
@@ -927,7 +928,7 @@ func (p *frontend) checkCall(s *parse.Expr, depth int, recordResult bool) *check
 		case "__djnz51_ckd_add", "__djnz51_ckd_sub", "__djnz51_ckd_mul":
 			op := map[string]Operation{"__djnz51_ckd_add": OpAdd, "__djnz51_ckd_sub": OpSub, "__djnz51_ckd_mul": OpMul}[id.Text]
 			return p.checkIntegerOperation(id, op, s.Args, depth)
-		case "__djnz51_nop", "__djnz51_irq_save", "__djnz51_irq_restore", "__djnz51_parity", "__djnz51_test_and_clear":
+		case "__halt", "__djnz51_nop", "__djnz51_irq_save", "__djnz51_irq_restore", "__djnz51_parity", "__djnz51_test_and_clear":
 			return p.checkIntrinsic(id, s.Args, depth)
 		case "__djnz51_assert":
 			if len(s.Args) < 2 || len(s.Args) > 3 || s.Args[0].Kind != parse.ExprString {

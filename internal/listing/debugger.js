@@ -6,6 +6,7 @@ const byteHex=n=>hex(n).slice(-2);
 let cpu,running=false,nextFrame,executing,atBreakpoint=false;
 
 async function startCPU(){
+ const halts=new Set(model.Halts);
  const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
  const stream=new Blob([decode(wasmData)]).stream().pipeThrough(new DecompressionStream('gzip'));
  let output=[],profile;
@@ -54,6 +55,7 @@ async function startCPU(){
   const priorities=bytes(7,512);
   for(const irq of model.Memory.Interrupts||[])priorities[2*irq.Vector]=irq.Priority+1;
   const flags=bytes(3,65536);
+  for(const pc of halts)flags[pc]=1;
   for(const pc of breaks)flags[pc]=1;
  }
  resetCPU();
@@ -96,7 +98,7 @@ async function startCPU(){
   }
   case 'input':for(const v of new TextEncoder().encode(a))peripheral.input(Number(el('inputChannel').value),v);break;
   case 'reset':resetCPU();break;
-  case 'break':bytes(3,65536)[a]=Number(b);break;
+  case 'break':bytes(3,65536)[a]=Number(b||halts.has(a));break;
   case 'run':{
    const result=check(core.run(BigInt(Math.min(Math.max(a,0),50000)),Number(b)));
    if(model.Memory.Interrupts?.length){
@@ -105,7 +107,7 @@ async function startCPU(){
      `Warning at ${i.Location||i.Handler} — vector ${i.Vector} (${i.Handler}) entered at PC 0x${hex(i.Address)} with priority ${priorities[2*i.Vector+1]}, declared ${i.Priority}.`);
     el('irqWarnings').textContent=warnings.join(' ');
    }
-   return result;
+   return result==='Breakpoint'&&halts.has(state(0))?'Program finished':result;
   }
   case 'state':return {pc:state(0),steps:state(1),cycles:state(2),peak:state(3),irqs:state(4),irqCycles:state(5)};
   case 'memory':{

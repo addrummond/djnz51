@@ -5,5 +5,5 @@ volatile unsigned long n;
 
 void main(void) {
     z = (x - y) * x / y + n;
-    for (;;) {}
+    __halt();
 }

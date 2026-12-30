@@ -353,11 +353,9 @@ func TestOfflinePrimes(t *testing.T) {
 (async()=>{
  try{
   await el('simulate').onclick();
-  const loop=[...document.querySelectorAll('#c .line')].find(row=>row.textContent.includes('for (;;)'));
-  loop.firstChild.click();
   el('run').click();
   for(let i=0;i<10 && el('run').textContent==='Pause';i++)await new Promise(r=>requestAnimationFrame(r));
-  if(el('state').textContent!=='Breakpoint'||el('consolePane').hidden)throw Error(el('state').textContent);
+  if(el('state').textContent!=='Program finished'||el('consolePane').hidden)throw Error(el('state').textContent);
   const primes='2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59 61 67 71 73 79 83 89 97';
   const expected=primes.split(' ').join('\n')+'\n';
   if(el('consoleOutput').textContent!==expected)throw Error(el('consoleOutput').textContent);

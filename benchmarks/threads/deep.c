@@ -49,6 +49,5 @@ void main(void) {
     thrd_join(t, &result);
     if (SFRPAGE == 0x10)
         done = r + result;
-    for (;;) {
-    }
+    __halt();
 }

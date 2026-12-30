@@ -187,3 +187,47 @@ void main(void){
 		})
 	}
 }
+
+func TestSimCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		body     string
+		finished bool
+	}{
+		{"__halt();", true},
+		{"return;", true},
+		{"for (;;) {}", false},
+		{"if (flag) __halt(); for (;;) {}", false},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			dir := t.TempDir()
+			src, hex := filepath.Join(dir, "finish.c"), filepath.Join(dir, "finish.hex")
+			if err := os.WriteFile(src, []byte("volatile unsigned char flag; void main(void){"+tc.body+"}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := run([]string{"-target", "classic", "-o", hex, src}); err != nil {
+				t.Fatal(err)
+			}
+			check := func(want bool) {
+				t.Helper()
+				var b bytes.Buffer
+				if err := runSim([]string{"-target", "classic", "-steps", "100", "-json", hex}, &b); err != nil {
+					t.Fatal(err)
+				}
+				var profile struct {
+					Finished, Breakpoint bool
+					Instructions         int
+				}
+				if err := json.Unmarshal(b.Bytes(), &profile); err != nil || profile.Finished != want || profile.Breakpoint || (profile.Instructions < 100) != want {
+					t.Fatal(err, b.String())
+				}
+			}
+			check(tc.finished)
+			if tc.finished {
+				if err := os.WriteFile(hex+".map", []byte(`{"Target":{"Name":"classic"},"ImageSHA256":"stale","Code":{"@halt":0}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				check(false)
+			}
+		})
+	}
+}

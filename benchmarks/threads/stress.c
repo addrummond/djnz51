@@ -92,6 +92,5 @@ void main(void) {
     IE = 0;
     TMR2CN0 = 0;
     done = r;
-    for (;;) {
-    }
+    __halt();
 }

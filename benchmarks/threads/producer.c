@@ -42,6 +42,5 @@ void main(void) {
     }
     thrd_join(t, 0);
     done = sum;
-    for (;;) {
-    }
+    __halt();
 }

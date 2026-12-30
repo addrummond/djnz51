@@ -30,5 +30,5 @@ void main(void) {
     }
     emit('!');
     emit('\n');
-    for (;;) {}
+    __halt();
 }

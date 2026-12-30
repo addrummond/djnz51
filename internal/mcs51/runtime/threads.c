@@ -68,8 +68,7 @@ _Noreturn void thrd_exit(int value) {
     for (byte j = 0; j < N; ++j)
         if (__state[j] != DONE && __state[j] != FREE)
             __exit_request = 2;
-    for (;;) {
-    }
+    __halt();
 }
 
 int thrd_join(thrd_t i, int *out) {

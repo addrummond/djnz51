@@ -232,7 +232,7 @@ void main(void) {
             composite[j] = true;
     }
 
-    for (;;) {}
+    __halt();
 }
 ```
 
@@ -246,7 +246,7 @@ From the repository root, use `benchmarks/primes.c` in place of `primes.c`.
 
 Open `primes.hex.html` in a browser, select **Simulator** and click **Run**.
 The console opens automatically and prints one prime per line, from 2 to
-97. Click **Pause** to stop the final loop.
+97. The simulator pauses at `__halt()` and shows **Program finished**.
 
 You can also run the same firmware in a terminal.
 
@@ -254,7 +254,7 @@ You can also run the same firmware in a terminal.
 djnz51 sim -console primes.hex
 ```
 
-The simulator stops at its step limit because of the final loop.
+Keep the matching `.map` file beside the HEX file for automatic stopping.
 The [simulator console](docs/simulator.md#firmware-console) reads
 `printf` output directly from the firmware's semihosting buffer, so
 you don't need to configure a UART.

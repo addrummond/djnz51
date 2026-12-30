@@ -18,7 +18,7 @@ func (out Output) Write(path string) error {
 	if err != nil {
 		return err
 	}
-	if len(out.Map.Interrupts) > 0 {
+	if len(out.Map.Interrupts) > 0 || len(HaltPCs(out.Map.Code)) > 0 {
 		out.Map.ImageSHA256 = fmt.Sprintf("%x", sha256.Sum256(hex))
 	}
 	if info := out.Map.Semihosting; info != nil {

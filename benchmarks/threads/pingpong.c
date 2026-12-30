@@ -28,6 +28,5 @@ void main(void) {
     int total = play();
     thrd_join(t, &result);
     done = total + result;
-    for (;;) {
-    }
+    __halt();
 }

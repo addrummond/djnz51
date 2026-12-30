@@ -99,7 +99,7 @@ void main(void) {
     for (unsigned char i = 1; i < N; ++i) {
         if (thrd_create(&t, worker, 0) || t != i) {
             done = 98;
-            for (;;) {}
+            __halt();
         }
     }
     IP = 0x12;
@@ -120,5 +120,5 @@ void main(void) {
     IE = 0;
     if (!done)
         done = nested ? 42 : 96;
-    for (;;) {}
+    __halt();
 }

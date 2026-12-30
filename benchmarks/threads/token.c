@@ -33,6 +33,5 @@ void main(void) {
     int r;
     thrd_join(t, &r);
     done = r;
-    for (;;) {
-    }
+    __halt();
 }

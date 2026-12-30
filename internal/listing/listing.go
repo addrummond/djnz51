@@ -79,6 +79,7 @@ type listedFact struct {
 type report struct {
 	Plugin      []byte              `json:",omitempty"`
 	Metadata    []listedFact        `json:",omitempty"`
+	Halts       []uint16            `json:",omitempty"`
 	Semihosting *target.Semihosting `json:",omitempty"`
 	Remarks     []remark
 	Counters    []counter
@@ -365,6 +366,8 @@ func build(name string, out mcs51.Output, src *mcs51.SourceListing) (report, err
 			}
 			if _, reason, ok := strings.Cut(op, "  ; Trap: "); ok {
 				ins.Note = "Trap: " + reason
+			} else if strings.HasSuffix(op, "  ; "+ir.HaltTrap) {
+				ins.Note = ir.HaltTrap
 			} else if strings.HasSuffix(op, "  ; "+mcs51.CarryLoadNote) {
 				ins.Idiom = mcs51.CarryLoadNote
 			} else if strings.HasSuffix(op, "  ; "+mcs51.BorrowTestNote) {
@@ -405,6 +408,7 @@ func build(name string, out mcs51.Output, src *mcs51.SourceListing) (report, err
 	explainIdioms(r.Rows, out.Image)
 	r.annotate(src, marks, out.Image, fileID)
 	r.describeValues(src, out.Map, origins)
+	r.Halts = mcs51.HaltPCs(out.Map.Code)
 	r.Semihosting = out.Map.Semihosting
 	r.Memory = buildMemory(out.Map, r.Rows)
 	return r, nil

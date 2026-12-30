@@ -28,9 +28,8 @@ firmware and selected peripheral plugin. It works directly from disk.
 
 1. Select **Simulator**. The program counter starts at the reset vector.
    **Step** executes one instruction or interrupt entry.
-2. Click the line number beside the final `for (;;) {}` in `primes.c`.
-   A red dot marks the breakpoint. Click **Run** to stop there once the
-   sieve has finished.
+2. Click **Run**. The simulator pauses at `__halt()` and displays
+   **Program finished** when the sieve is complete.
 3. The console opens on the first flush. Check that it prints 25 lines,
    starting with 2, 3, 5, 7 and 11 and ending with 83, 89 and 97.
 4. Click **Console** to return to memory inspection. Choose `composite`
@@ -40,7 +39,7 @@ firmware and selected peripheral plugin. It works directly from disk.
 5. Open **Profile**. Click an address to inspect a hot instruction. The
    successor column shows the number of transfers to each observed next PC.
 
-Click the address or line number again to remove a breakpoint. A function
+Click an address or line number to set a breakpoint. Click again to remove it. A function
 definition covers its linked entries. A statement covers every instruction
 attributed to that line, so consecutive stops can belong to one expression.
 Shared instructions may be reached from several places. Select a single
@@ -76,6 +75,23 @@ preserves breakpoints. The default models use zero for variable reset
 bits. Without a plugin, the classic profile sets SP to 7 and port
 latches to FF. Closing the panel pauses
 execution and retains the session until the page is reloaded.
+
+## Program completion
+
+Call `__halt();` to end a simulation at a specific point. This built-in
+takes no arguments, returns no value and never returns to its caller.
+On the chip it executes a two-byte jump to itself (`SJMP $`, bytes
+`80 FE`). It leaves interrupts, peripherals and the watchdog alone.
+Use `fflush(stdout)` first if semihosted output has a partial line.
+
+The simulator stops before that jump, so the idle loop contributes no
+cycles to the profile. Returning from `main` or exiting the last thread
+also stops the simulator. Use `thrd_exit` to let other threads finish.
+An ordinary infinite loop can still service interrupts and keeps running.
+
+The HTML file embeds the completion addresses. For `djnz51 sim`, keep
+the matching `.hex.map` beside the HEX file. Without a matching target
+and image hash the profiler ignores completion addresses.
 
 ## Firmware console
 
@@ -139,13 +155,9 @@ djnz51 sim -target efm8sb10f8g -break 0x0000 primes.hex
 djnz51 sim -target efm8sb10f8g -steps 20000 -json primes.hex > profile.json
 ```
 
-The sieve spends most of a long run in its final loop. To profile just
-the computation and startup, use `-break` with the address of that loop
-from your listing. For a worked comparison that stops after a fixed
-amount of work, see [optimizing for speed](speed.md#speed-selection).
-
-The profiler starts at zero and stops before the first breakpoint it
-reaches or at the step limit (default 100,000). Repeat `-break` to set
+The profiler starts at zero and stops at [program completion](#program-completion),
+a breakpoint or the step limit (default 100,000). JSON includes
+`"Finished": true` on completion. Repeat `-break` to set
 multiple addresses. The second example stops at the reset vector.
 Use an address from your listing to stop later in the program. Use `-top 0` for all visited PCs. JSON always
 includes the target, timing unit and complete profile. Each entry records hits, cycles and

@@ -35,13 +35,13 @@ djnz51 -target efm8sb10f8g -speed=0 -o base.hex scale.c
 djnz51 -target efm8sb10f8g -o fast.hex scale.c
 ```
 
-Find `SJMP @halt` in each `.hex.lst` file. Stop **before** this
-instruction to measure startup and exactly 100 samples. Substitute the
-address in the first column of each listing if it differs from `000E`.
+Keep both matching `.hex.map` files. The simulator stops before
+`SJMP @halt` on return from `main`, measuring startup and exactly
+100 samples in each build.
 
 ```sh
-djnz51 sim -target efm8sb10f8g -break 0x000E base.hex
-djnz51 sim -target efm8sb10f8g -break 0x000E fast.hex
+djnz51 sim -target efm8sb10f8g base.hex
+djnz51 sim -target efm8sb10f8g fast.hex
 ```
 
 In one build, expanding the shift cost 7 bytes (42 to 49) and reduced
@@ -154,12 +154,12 @@ to both scores. Measure the complete workload before relying on a deadline.
 ### Weighting with a simulator profile
 
 For a representative workload, build a baseline, record a profile, and
-supply it when compiling the same sources. Use `scale.c` above and the
-halt address from the baseline listing.
+supply it when compiling the same sources. Use `scale.c` above and keep the
+baseline map next to the HEX file.
 
 ```sh
 djnz51 -target efm8sb10f8g -speed=0 -o base.hex scale.c
-djnz51 sim -target efm8sb10f8g -json -break 0x000E base.hex > run.json
+djnz51 sim -target efm8sb10f8g -json base.hex > run.json
 djnz51 -target efm8sb10f8g -profile run.json -o weighted.hex scale.c
 ```
 

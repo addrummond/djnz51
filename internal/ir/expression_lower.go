@@ -130,6 +130,9 @@ func (p *lowerer) lowerExpression(x *checkedExpr) int {
 		return p.atomicBarrier(t, "irq_restore", "leave", seqOrder, p.convert(enabled, Byte, t))
 	case exParity, exTestAndClear:
 		return p.bitIntrinsic(x)
+	case exHalt:
+		p.trap(t.Line, HaltTrap)
+		return -1
 	case exNop:
 		p.emit(Inst{Op: OpNop, Dst: -1, Line: t.Line})
 		return -1

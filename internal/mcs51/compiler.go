@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/addrummond/djnz51/internal/ihex"
 	"github.com/addrummond/djnz51/internal/ir"
@@ -104,6 +105,18 @@ func (memo *searchMemo) compileVariant(p *ir.Program, trial bool, fixed map[stri
 		return Output{}, err
 	}
 	return out, nil
+}
+
+// HaltPCs returns linked completion sites, excluding unmarked idle loops.
+func HaltPCs(code map[string]int) []uint16 {
+	var pcs []uint16
+	for name, pc := range code {
+		if (name == "@halt" || strings.HasPrefix(name, "@halt.")) && pc >= 0 && pc <= 0xffff {
+			pcs = append(pcs, uint16(pc))
+		}
+	}
+	slices.Sort(pcs)
+	return slices.Compact(pcs)
 }
 
 // Internal layout experiments use the classic comparison geometry.
@@ -1052,6 +1065,9 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				}
 			}
 		case ir.OpJmp:
+			if i.Trap == ir.HaltTrap {
+				a.Label("@halt." + here)
+			}
 			a.jump(opJMP, label(i.Target))
 			a.nodes[len(a.nodes)-1].caseFirst = i.CaseFirst
 			a.nodes[len(a.nodes)-1].trap = i.Trap

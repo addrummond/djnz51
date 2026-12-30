@@ -3,6 +3,7 @@ package mcs51
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -437,7 +438,8 @@ void main(void){thrd_t t;done=1;thrd_create(&t,work,0);IE=0x82;` + tc.finish + "
 			}
 			out := threadBuild(t, path, 2)
 			c := threadCPU(out)
-			for j := 0; j < 50000; j++ {
+			halts := HaltPCs(out.Map.Code)
+			for j := 0; j < 50000 && !slices.Contains(halts, c.PC); j++ {
 				if j%1000 == 999 {
 					c.SetDirect(0x88, c.Direct(0x88)|32)
 				}
@@ -445,7 +447,7 @@ void main(void){thrd_t t;done=1;thrd_create(&t,work,0);IE=0x82;` + tc.finish + "
 					t.Fatal(err)
 				}
 			}
-			if got := c.IRAM[out.Map.Data["done"]]; got != tc.want || c.Direct(0xa8)&128 != 0 {
+			if got := c.IRAM[out.Map.Data["done"]]; got != tc.want || c.Direct(0xa8)&128 != 0 || !slices.Contains(halts, c.PC) {
 				t.Fatalf("done=%d IE=%x PC=%x", got, c.Direct(0xa8), c.PC)
 			}
 		})

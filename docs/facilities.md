@@ -6,6 +6,9 @@ for measured costs of 24-, 32- and 48-bit arithmetic.
 
 ## 8051 intrinsics
 
+The built-in [`__halt()`](simulator.md#program-completion) needs no header.
+It marks a non-returning self-jump as the end of a simulation.
+
 Include `<djnz51.h>` to use these operations. Call them directly in C.
 They have no function addresses.
 

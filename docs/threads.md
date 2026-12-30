@@ -16,8 +16,8 @@ djnz51 -target efm8sb10f8g -max-threads 2 \
   -html -o threads.hex benchmarks/threads/sb1.c
 ```
 
-Open `threads.hex.html`, select **Simulator** and run to a breakpoint
-on the final loop after `done = result;`. Inspect `done` and `exchanges`
+Open `threads.hex.html`, select **Simulator** and click **Run**.
+When the simulator pauses at `__halt()`, inspect `done` and `exchanges`
 under **Go to symbol**. Expect hex `2A` (the returned value 42) and
 `20` (32 exchanges). With two slots the example switches every tick.
 Try `-max-threads 3` for a spare slot and a five-tick slice.
@@ -153,8 +153,8 @@ Each thread stops after twelve decimal places. To choose a shorter run,
 add `-DPLACES=6` before the source filename. Valid counts are 1 through 12.
 The last writer prints `Done.` after both final results. Main calls
 `thrd_exit(0)` after computing e, and the π worker returns. The last
-thread to exit loops forever with interrupts masked. Reset the simulator
-to run both calculations again.
+thread to exit calls `__halt()` with interrupts masked. The simulator
+shows **Program finished**. Select **Reset** to run both calculations again.
 
 ### How it works
 

@@ -49,6 +49,9 @@ func (p *lowerer) testValue(header int, at token, x int) int {
 	return p.emit(Inst{Op: OpJz, X: x, Line: at.Line})
 }
 
+// HaltTrap distinguishes intentional completion from failed runtime checks.
+const HaltTrap = "Program finished"
+
 func (p *lowerer) trap(line int, reason string) {
 	p.emit(Inst{Op: OpJmp, Target: p.pc(), Line: line, Trap: reason})
 }

@@ -14,7 +14,7 @@ In a new directory, save this as `hello.c`.
 
 void main(void) {
     puts("Hello, 8051");
-    for (;;) {}
+    __halt();
 }
 ```
 
@@ -24,9 +24,9 @@ djnz51 sim -console hello.hex
 ```
 
 Expect `Hello, 8051` on standard output. The instruction profile goes to
-standard error. The final loop keeps the CPU busy until the simulator
-reaches its step limit. To see more than an idle loop in the profile,
-try the [prime sieve](simulator.md#try-the-debugger) with a breakpoint.
+standard error. The simulator stops at `__halt()` and reports **Program
+finished**. Try the [prime sieve](simulator.md#try-the-debugger) to explore
+a longer instruction profile.
 
 * `-target` selects a chip's memory limits, instruction timings, register
   names and interrupt vectors. Run `djnz51 -list-targets` for the choices.
@@ -34,8 +34,8 @@ try the [prime sieve](simulator.md#try-the-debugger) with a breakpoint.
   Keep `hello.hex.map` beside `hello.hex` so the simulator can find
   the output buffer and identify the target.
 * `-html` creates `hello.hex.html`. Open it from disk and select
-  **Simulator**, then **Run**. You'll see the same message. Click
-  **Pause** and inspect the instruction at the program counter. The
+  **Simulator**, then **Run**. You'll see the same message. Inspect
+  the instruction at the program counter when the simulator pauses. The
   page embeds your source, including comments and paths.
 
 ## Choose a target

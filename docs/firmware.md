@@ -46,7 +46,7 @@ the output mode and latch for P1.2 on SFR page zero.
 void main(void) {
     P1MDOUT |= P1MDOUT_B2__PUSH_PULL;
     P1_2 = true;
-    for (;;) {}
+    __halt();
 }
 ```
 
@@ -318,7 +318,7 @@ void main(void) {
     printf("Ready\n");
     printf("Count %d", 42);
     fflush(stdout);
-    for (;;) {}
+    __halt();
 }
 ```
 

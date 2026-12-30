@@ -10,5 +10,5 @@ unsigned sum(unsigned n) {
 
 void main(void) {
     result = sum(input);
-    for (;;) {}
+    __halt();
 }

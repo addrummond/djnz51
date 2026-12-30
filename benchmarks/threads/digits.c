@@ -189,7 +189,7 @@ int pi_thread(void *arg) {
 
 _Noreturn void startup_error(const char *message) {
     puts(message);
-    for (;;) {}
+    __halt();
 }
 
 void main(void) {
@@ -205,6 +205,6 @@ void main(void) {
     start_tick_timer();
 
     calculate_e();
-    // The last thread to exit loops forever with interrupts masked.
+    // The runtime calls __halt() once both threads have exited.
     thrd_exit(0);
 }

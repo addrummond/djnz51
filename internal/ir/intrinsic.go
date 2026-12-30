@@ -11,10 +11,13 @@ func (p *frontend) checkIntrinsic(id token, args []*parse.Expr, depth int) *chec
 	name := strings.TrimPrefix(id.Text, "__")
 	x := &checkedExpr{at: id, typ: Byte, boolean: true}
 	switch name {
-	case "djnz51_nop", "djnz51_irq_save":
+	case "halt", "djnz51_nop", "djnz51_irq_save":
 		if len(args) != 0 {
 			p.fail(id, "expected no arguments to %s", name)
 			return nil
+		}
+		if name == "halt" {
+			return &checkedExpr{kind: exHalt, at: id, typ: Void}
 		}
 		if name == "djnz51_nop" {
 			return &checkedExpr{kind: exNop, at: id, typ: Void}

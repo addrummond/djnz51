@@ -43,8 +43,7 @@ void main(void) {
     thrd_t id;
     int result;
     if (thrd_create(&id, worker, 0) != thrd_success)
-        for (;;) {
-        }
+        __halt();
     TMR2CN0_TR2 = 1;
     IE = IE_EA__ENABLED | IE_ET2__ENABLED;
     for (unsigned char i = 0; i < 32; ++i) {
@@ -56,6 +55,5 @@ void main(void) {
     IE = 0;
     TMR2CN0 = 0;
     done = result;
-    for (;;) {
-    }
+    __halt();
 }

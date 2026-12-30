@@ -68,8 +68,7 @@ void main(void) {
     // Upper IDATA sentinel. Check the linked map before running this probe.
     __asm__("MOV R0, #0xfe\nMOV @R0, #0x5a" ::: "r0");
     if (thrd_create(&a, worker, 0) || thrd_create(&b, worker, 0))
-        for (;;) {
-        }
+        __halt();
     TMOD = 2;
     TH0 = TL0 = 13;
     IP = 2;
@@ -92,6 +91,5 @@ void main(void) {
     TCON_TR0 = 0;
     TMR2CN0 = 0;
     done = (x == 1 && y == 2 && guard == 0xa5) ? 42 : 99;
-    for (;;) {
-    }
+    __halt();
 }

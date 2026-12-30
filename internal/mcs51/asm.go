@@ -580,7 +580,9 @@ func writeRow(listing *strings.Builder, n node, addr int, data []byte) {
 	if n.origin != "" {
 		fmt.Fprintf(listing, "  ; inlined from %q", n.origin)
 	}
-	if n.trap != "" {
+	if n.trap == ir.HaltTrap {
+		listing.WriteString("  ; " + n.trap)
+	} else if n.trap != "" {
 		listing.WriteString("  ; Trap: " + n.trap)
 	}
 	if n.carryLoad {

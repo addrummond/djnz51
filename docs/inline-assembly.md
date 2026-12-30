@@ -31,7 +31,7 @@ the input and result even when the compiler inlines the call.
 volatile uint8_t input = 0x3c, result;
 void main(void) {
     result = swap_nibbles(input);
-    for (;;) {}
+    __halt();
 }
 ```
 
@@ -39,8 +39,8 @@ void main(void) {
 djnz51 -target efm8sb10f8g -html -o swap.hex swap.c
 ```
 
-Open `swap.hex.html` and [run to a breakpoint](simulator.md#try-the-debugger)
-on the final loop. `result` should hold `0xc3`. Select the assembly statement
+Open `swap.hex.html`, select **Simulator** and click **Run**. When the
+simulator pauses at `__halt()`, `result` should hold `0xc3`. Select the assembly statement
 to see where the compiler loads and stores the operand.
 
 ## Operands
