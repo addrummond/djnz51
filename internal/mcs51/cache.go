@@ -158,13 +158,42 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 	if memo.stats != nil {
 		done = memo.stats.parse.measure()
 	}
-	p, err := ir.ParseUnitsWithModel(units, opts.Interrupts, ir.MemoryModel{Skipped: opts.skipped, Threads: opts.Threads, RecursionStack: opts.RecursionStack, FarPointers: opts.Target.FarPointers(), XDATABytes: opts.Target.AllocatableXDATA()})
+	p, pooled, err := ir.ParseUnitVariants(units, opts.Interrupts, ir.MemoryModel{Skipped: opts.skipped, Threads: opts.Threads, RecursionStack: opts.RecursionStack, FarPointers: opts.Target.FarPointers(), XDATABytes: opts.Target.AllocatableXDATA()})
 	if done != nil {
 		done()
 	}
 	if err != nil {
 		return Output{}, err
 	}
+	if pooled == nil {
+		return c.measureLinked(units, opts, memo, p, project, image)
+	}
+	// Each layout owns its table spans, source references and cached image.
+	build := func(q *ir.Program, m *searchMemo, tag byte) (Output, error) {
+		key := sha256.Sum256(append(image[:], tag))
+		return c.measureLinked(units, opts, m, q, project, key)
+	}
+	listing := opts.Listing
+	base, err := build(p, memo, 0)
+	if listing != nil {
+		opts.Listing = &SourceListing{Sources: listing.Sources}
+	}
+	other := &searchMemo{stats: memo.stats, target: memo.target, listing: memo.listing, profile: memo.profile}
+	opt, fail := build(pooled, other, 1)
+	if fail == nil && (err != nil || compareImages(opt, base) < 0) {
+		if listing != nil {
+			*listing = *opts.Listing
+		}
+		base, err = opt, nil
+	}
+	if err == nil && c.dir != "" {
+		c.write(image, base)
+	}
+	return base, err
+}
+
+func (c buildCache) measureLinked(units []ir.Unit, opts Options, memo *searchMemo, p *ir.Program, project, image digest) (Output, error) {
+	var done func()
 	if opts.Semihosting != 0 {
 		pruneSemihost(p)
 	}

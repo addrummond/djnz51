@@ -7,11 +7,13 @@ import "strings"
 // The plan grows monotonically. Only a program discovering such calls
 // needs a second lowering pass, after all units have been seen.
 type addressPlan struct {
-	cycles   map[string]bool
-	current  map[string]bool // Frozen across declarations in one pass.
-	full     map[string]bool
-	forwards map[string][]string
-	changed  bool
+	literalGroups map[string][]string // Distinct literals reaching each formal.
+	literalPools  map[string]string   // Shared CODE table for each selected literal.
+	cycles        map[string]bool
+	current       map[string]bool // Frozen across declarations in one pass.
+	full          map[string]bool
+	forwards      map[string][]string
+	changed       bool
 }
 
 func (a *addressPlan) require(name string) {

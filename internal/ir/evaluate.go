@@ -73,6 +73,7 @@ type evalFailure struct {
 // Track automatic storage and immutable CODE bytes. Mutable globals
 // stay unknown even when their initializer values are available.
 type evaluator struct {
+	returns     map[string]knownBits
 	pending     []MetadataFact
 	caller      MetadataSource
 	pointerType Type

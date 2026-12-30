@@ -163,18 +163,26 @@ func CheckUnitWithPointers(u Unit, far bool) error {
 }
 
 func parseUnits(units []Unit, interrupts map[int]string, checkOnly bool, model MemoryModel) (*Program, error) {
+	return compileTrees(readTrees(units), interrupts, checkOnly, model)
+}
+
+func readTrees(units []Unit) []syntaxUnit {
 	trees := make([]syntaxUnit, len(units))
 	for i, u := range units {
 		trees[i] = readUnit(u, false)
 	}
-	return compileTrees(trees, interrupts, checkOnly, model)
+	return trees
 }
 
 func compileTrees(trees []syntaxUnit, interrupts map[int]string, checkOnly bool, model MemoryModel) (*Program, error) {
+	return compileWithPlan(trees, interrupts, checkOnly, model, &addressPlan{})
+}
+
+func compileWithPlan(trees []syntaxUnit, interrupts map[int]string, checkOnly bool, model MemoryModel, plan *addressPlan) (*Program, error) {
 	if model.RecursionStack < 0 || model.RecursionStack > model.XDATABytes {
 		return nil, fmt.Errorf("-recursion-stack=%d outside XDATA capacity 0..%d", model.RecursionStack, model.XDATABytes)
 	}
-	plan := &addressPlan{full: map[string]bool{}}
+	plan.full = map[string]bool{}
 	for {
 		plan.changed = false
 		plan.current = maps.Clone(plan.full)
@@ -323,7 +331,12 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 	if err := prog.prepareTLS(m.tls); err != nil {
 		return nil, err
 	}
-	if err := prog.resolvePointers(); err != nil {
+	if len(plan.literalPools) > 0 {
+		if err := prog.poolLiteralArguments(plan.literalPools); err != nil {
+			return nil, err
+		}
+	}
+	if err := prog.resolvePointers(plan.literalGroups); err != nil {
 		return nil, err
 	}
 	if prog.hasCycles {

@@ -107,6 +107,12 @@ offsets share code, while distinct known bases can produce specialized
 copies. Direct struct pointer parameters can specialize on static objects.
 Static objects retain their identities across copies.
 
+When several string literals reach the same parameter, the compiler also
+tries grouping them in CODE tables of at most 255 bytes. Callers pass a
+one-byte offset into the table, so one loop can read several strings.
+The compiler compares complete linked images and keeps separate copies
+on a tie.
+
 If any caller supplies a runtime address, all calls to that function use
 a full address for that parameter. Forwarding the address through
 other functions propagates this requirement. Other parameters remain

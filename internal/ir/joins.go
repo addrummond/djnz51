@@ -35,10 +35,16 @@ func (p *Program) PropagateBits() (*Program, error) {
 	q.Funcs = slices.Clone(p.Funcs)
 	q.Unused = slices.Clone(p.Unused)
 	order := p.callerOrder()
+	e.summarizeReturns(p, order)
 	args := map[string][]knownBits{}
 	changed := q.foldFullWidthOffsets()
 	for _, j := range order {
 		f := &q.Funcs[j]
+		// Thread-specific input constants can split otherwise identical
+		// helper bodies and prevent sharing their saved frames.
+		if len(p.ThreadRoots) > 0 {
+			args[f.Name] = make([]knownBits, len(f.Params))
+		}
 		edges := map[int]int{}
 		values, live := e.flowEdges(f, args[f.Name], globals, edges)
 		if values != nil && len(edges) > 0 {
@@ -50,7 +56,9 @@ func (p *Program) PropagateBits() (*Program, error) {
 			values, live = e.flow(f, args[f.Name], globals)
 			changed = true
 		}
-		joinCallArgs(args, f, values, live, false)
+		if len(p.ThreadRoots) == 0 {
+			joinCallArgs(args, f, values, live, false)
+		}
 		if values != nil && e.simplifyBits(f, values, live, &q) {
 			changed = true
 		}
@@ -66,6 +74,35 @@ func (p *Program) PropagateBits() (*Program, error) {
 		return nil, fmt.Errorf("known-bit IR: %w", err)
 	}
 	return &q, nil
+}
+
+// Analyze callees first with unconstrained inputs. Only facts common to
+// every reachable return can be used at arbitrary call sites. Keep this
+// traversal independent of the budget for propagating caller facts.
+func (e *evaluator) summarizeReturns(p *Program, order []int) {
+	steps := e.steps
+	e.returns = map[string]knownBits{}
+	for _, j := range slices.Backward(order) {
+		f := &p.Funcs[j]
+		if f.Ret == Void || f.Ret.real() || f.Recursion != nil {
+			continue
+		}
+		values, live := e.flow(f, make([]knownBits, len(f.Params)), nil)
+		if live == nil {
+			continue
+		}
+		for pc, i := range f.Code {
+			if i.Op != OpRet || !live[pc] || i.X < 0 {
+				continue
+			}
+			result := values[i.X]
+			if other, ok := e.returns[f.Name]; ok {
+				result = other.meet(result)
+			}
+			e.returns[f.Name] = result
+		}
+	}
+	e.steps = steps
 }
 
 // Temporaries are block-local. Only unaliased, nonvolatile scalars
@@ -220,7 +257,7 @@ func (e *evaluator) flowEdges(f *Func, args []knownBits, globals map[string]bool
 					}
 				}
 				if i.Dst >= 0 {
-					values[i.Dst] = knownBits{}
+					values[i.Dst] = e.returns[i.Name]
 				}
 			default:
 				if i.definesTemp() {
@@ -262,7 +299,8 @@ func (e *evaluator) simplifyBits(f *Func, values []knownBits, live []bool, q *Pr
 		default:
 			i.operands(func(id *int) { derived[i.Dst] = derived[i.Dst] || derived[*id] })
 		}
-		if i.Op == OpParam || !derived[i.Dst] || !values[i.Dst].exact(f.Temps[i.Dst]) {
+		// A known result does not make the call free of side effects.
+		if i.Op == OpCall || i.Op == OpParam || !derived[i.Dst] || !values[i.Dst].exact(f.Temps[i.Dst]) {
 			continue
 		}
 		code[pc] = Inst{Op: OpConst, Dst: i.Dst, Value: values[i.Dst].one, Line: i.Line, Origin: i.Origin, Optimization: i.Optimization}

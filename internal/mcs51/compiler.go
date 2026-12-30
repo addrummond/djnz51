@@ -65,11 +65,14 @@ func width(t ir.Type) int {
 }
 
 func Compile(src []byte, trial bool) (Output, error) {
-	p, err := ir.Parse(src)
+	out, err := (buildCache{}).measure([]ir.Unit{{Source: src}}, Options{Trial: trial})
+	if err == nil {
+		err = out.CheckFlash()
+	}
 	if err != nil {
 		return Output{}, err
 	}
-	return compileProgram(p, trial)
+	return out, nil
 }
 func compileProgram(p *ir.Program, trial bool) (Output, error) {
 	out, err := new(searchMemo).measureHot(p, trial)
@@ -1035,7 +1038,7 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				move(addr, slot(arg), n)
 			}
 			a.jump(opLCALL, i.Name)
-			if i.Dst >= 0 {
+			if i.Dst >= 0 && (!p.folded[i.Dst] || p.direct[i.Dst] != "") {
 				move(d, resultReg(f.Temps[i.Dst]), demand.need[i.Dst])
 			}
 		case ir.OpRet:

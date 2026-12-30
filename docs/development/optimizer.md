@@ -420,7 +420,16 @@ upper bound can constrain a later read of the same scalar, including
 a read in a switch case. Calls invalidate these facts for globals.
 A condition is true if any bit is known to be set. A comparison for equality is false
 if even one bit must differ. Callees inherit only argument bits shared
-by all reachable calls. The pass skips recursive bodies and tracks local
+by all reachable calls. Threaded builds leave inputs unconstrained so
+different entry points can still share identical helper bodies.
+
+A reverse traversal starts with unknown inputs and intersects the known
+bits at every reachable integer return. Callers can use the result to
+remove impossible branches. For example, a UART hook that returns an
+unsigned byte promoted to `int` cannot return `EOF`. The call still runs
+even if its result becomes constant or unused.
+
+The pass skips recursive bodies and tracks local
 storage only for private, nonvolatile scalars whose addresses cannot escape.
 Folding an expression containing a volatile read preserves the read.
 
@@ -659,6 +668,19 @@ startup and the CODE payload in flash measurements.
 
 ## Whole-program size search
 
+[Literal pooling](../../internal/ir/literal_pool.go) collects the distinct
+string bases reaching each pointer parameter during pointer resolution.
+It tries the largest groups first and assigns each literal to at most one
+table. The 255-byte limit leaves room in a byte for a one-past offset.
+The alternative reuses the syntax trees and adjusts direct literal
+arguments before resolving pointers. Forwarding passes the offset through
+wrappers. A relocation, non-call reference or nontrivial initial offset
+excludes this alternative.
+
+Both layouts go through the full image search, including table expansion
+and thread sharing. Each has its own cached image and source references.
+The ordinary layout wins a tie.
+
 [Definition sharing](../../internal/ir/share.go) competes with the ordinary
 linked image after evaluation and before register allocation. It groups
 equal CODE tables used only for indexed reads, excluding fixed addresses,
@@ -814,6 +836,8 @@ definitions at forward control-flow joins. A back edge resets the facts
 at its target. Calls invalidate the names written by the callee or any
 descendant. Indirect stores and inline assembly invalidate memory facts.
 Volatile operations can constrain lifetimes but cannot be eliminated.
+A repeated nonvolatile CODE lookup can reuse the first read across
+a branch when the table, index value, width and result type agree.
 The compiler prices a separate candidate that reuses indexed values and
 expensive arithmetic, repairing temporary lifetimes before placement.
 This comparison includes any extra register pressure or frame storage.
@@ -882,6 +906,12 @@ Each candidate uses the callee's actual argument locations to determine
 which bytes must survive until a call. By default, byte arguments in
 the first three positions use R5, R4 and R3 respectively. Other arguments
 use callee frame slots.
+
+[Byte arguments](../../internal/ir/byte_arguments.go) are also a candidate
+for wider integer parameters copied once into a private scalar. Every read
+must immediately convert to a byte. Callers evaluate the complete expression
+and truncate the result before passing it. A discarded call result needs
+neither a temporary slot nor a copy from the return registers.
 
 | Result width | Default registers |
 | --- | --- |

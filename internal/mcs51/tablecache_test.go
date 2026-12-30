@@ -213,3 +213,27 @@ func TestTableExpansionBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestPooledLiteralCache(t *testing.T) {
+	const src = `volatile char output;
+ void emit(const char *p) { while (*p) output=*p++; }
+ void main(void) { emit("alpha message"); emit("bravo message"); emit("delta message"); }`
+	c := buildCache{dir: t.TempDir()}
+	for _, s := range []string{src, strings.Replace(src, "bravo", "tango", 1)} {
+		units := []ir.Unit{{Name: "app.c", Source: []byte(s)}}
+		want, err := (buildCache{}).measure(units, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want.Map.FunctionBytes["emit"] == 0 || want.Map.FunctionBytes["emit.base1"] != 0 {
+			t.Fatal("expected a shared reader")
+		}
+		for _, opts := range []Options{{Listing: new(SourceListing)}, {}, {Listing: new(SourceListing)}} {
+			got, err := c.measure(units, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compareArtifacts(t, got, want)
+		}
+	}
+}

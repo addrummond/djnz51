@@ -538,6 +538,23 @@ func TestThreadStressImages(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// All four literals fit in one CODE table. Count thread
+				// copies as well as specializations for distinct bases.
+				count := 0
+				for name := range listed.Map.FunctionBytes {
+					if name == "puts" || strings.HasPrefix(name, "puts.") {
+						count++
+					}
+				}
+				args := listed.Conventions["puts"].Pointers
+				if count != 1 || len(args) != 1 || args[0].OffsetBytes != 1 {
+					t.Fatalf("want one puts with a byte offset, got %d bodies and %+v", count, args)
+				}
+				// The UART hook accepts the low byte and always succeeds.
+				// Leave room for different register and page layouts.
+				if n := listed.Map.FunctionBytes["puts"]; n > 32 {
+					t.Fatalf("expected a compact single-read puts loop, got %d bytes", n)
+				}
 				if !equalImage(listed.Image, out.Image) {
 					t.Fatal("listing changed the shared image")
 				}

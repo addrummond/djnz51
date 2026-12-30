@@ -9,6 +9,29 @@ import (
 	"github.com/addrummond/djnz51/internal/ir"
 )
 
+// Removing a branch can expose an unused argument or an available
+// table read. Compare the combined rewrite with the original layout,
+// including any spills and the cost of sharing frames across threads.
+func (memo *searchMemo) measureThreadProgram(p *ir.Program, trial bool) (Output, error) {
+	build := func(t *ir.Program) (Output, error) { return memo.measureThreads(t, trial) }
+	base, err := sizeRecursion(p, build)
+	bits, fail := p.PropagateBits()
+	if fail != nil {
+		return Output{}, fail
+	}
+	compact := bits.ByteArguments()
+	reused, pcs := compact.ReuseValues()
+	if reused != p {
+		opt, fail := sizeRecursion(reused, build)
+		if fail == nil && (err != nil || compareImages(opt, base) < 0) {
+			remapMain(opt, pcs)
+			remapMain(opt, compact.MainMapping)
+			return opt, nil
+		}
+	}
+	return base, err
+}
+
 // Threaded programs use a separate search from measureStorage. Compare
 // folded arithmetic here too, before deciding which frames to share.
 func (memo *searchMemo) measureThreads(p *ir.Program, trial bool) (Output, error) {
