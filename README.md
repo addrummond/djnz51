@@ -2,9 +2,13 @@
 
 Djnz51 is an optimizing C compiler targeting
 [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) microcontrollers. It also
-provides an 8051 simulator, and support for flash programming and
-hardware debugging over Silicon Labs' [C2
+provides an 8051 simulator and support for flash programming and hardware
+debugging over Silicon Labs' [C2
 protocol](https://www.silabs.com/documents/public/application-notes/AN127.pdf).
+For C2 programming and debugging, djnz51 allows the use of a $5 [Raspberry Pi
+Pico 2](https://www.raspberrypi.com/products/raspberry-pi-pico-2/), a regular
+Raspberry Pi, or the [official
+programmer](https://www.silabs.com/development-tools/wireless/simplicity-link-debugger).
 
 Djnz51 runs on Linux, Windows and Mac and is able to squeeze idiomatic C11
 code onto an 8051 microcontroller in most scenarios where it's at all
