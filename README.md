@@ -10,6 +10,10 @@ Pico 2](https://www.raspberrypi.com/products/raspberry-pi-pico-2/), a regular
 Raspberry Pi, or the [official
 programmer](https://www.silabs.com/development-tools/wireless/simplicity-link-debugger).
 
+[Try the simulator in your browser](https://addrummond.github.io/djnz51/).
+Click **Simulator**, then **Run** to watch two C11 threads calculate the
+digits of π and e on a simulated EFM8SB1.
+
 Djnz51 runs on Linux, Windows and Mac and is able to squeeze idiomatic C11
 code onto an 8051 microcontroller in most scenarios where it's at all
 reasonable to do so. You no longer have to worry about memory space
