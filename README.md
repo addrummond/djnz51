@@ -254,9 +254,6 @@ The [simulator console](docs/simulator.md#firmware-console) reads
 `printf` output directly from the firmware's semihosting buffer, so
 you don't need to configure a UART.
 
-The [debugger](docs/simulator.md) works offline. The HTML file includes
-source code, comments and file paths, so treat it like source when sharing it.
-
 Alongside the HTML listing you'll find the firmware (`primes.hex`), a JSON
 memory map (`primes.hex.map`) and a text listing (`primes.hex.lst`).
 
