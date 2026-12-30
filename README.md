@@ -12,7 +12,8 @@ programmer](https://www.silabs.com/development-tools/wireless/simplicity-link-de
 
 [Try the simulator in your browser](https://addrummond.github.io/djnz51/).
 Click **Simulator**, then **Run** to watch two C11 threads calculate the
-digits of π and e on a simulated EFM8SB1.
+digits of π and e on a simulated EFM8SB1. The console shows `Done.` when
+both reach twelve decimal places.
 
 Djnz51 runs on Linux, Windows and Mac and is able to squeeze idiomatic C11
 code onto an 8051 microcontroller in most scenarios where it's at all
@@ -262,10 +263,11 @@ Alongside the HTML listing you'll find the firmware (`primes.hex`), a JSON
 memory map (`primes.hex.map`) and a text listing (`primes.hex.lst`).
 
 For a more complex demo, try [digits.c](benchmarks/threads/digits.c). Two
-threads calculate *e* and π to twelve decimal places. Each prints its result
-as soon as it can get the output lock. Output goes over UART0 or, with
+threads calculate *e* and π. Each prints one more decimal place per line
+and stops after twelve places. A condition variable keeps the two threads
+within two places of each other. Output goes over UART0 or, with
 `-semihosting`, over C2. Timer 2 can switch threads even in the middle of a
-floating-point division. The whole program fits easily in the 8 KB of flash of
+floating-point division. The whole program fits in the 8 KB of flash of
 an EFM8SB10F8G. See the [build instructions and sample
 output](docs/threads.md#computing-e-and-π-on-two-threads).
 

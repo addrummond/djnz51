@@ -1,6 +1,8 @@
 // EFM8SB1 or SLSTK2022A. UART0 TX on P0.4 at 115200 baud, or pin-free C2 semihosting.
-// Main computes e and the worker computes pi. Timer 2 preempts either
-// thread, and a writer can block on the console mutex.
+// Main computes e and the worker computes pi under Timer 2 preemption.
+// Each prints one more decimal place per line and waits if its next line
+// would put it more than two places ahead. The last writer prints Done.
+// Both threads exit after PLACES decimal places (default 12, range 1 to 12).
 //
 // From the repository root, choose the command for your board.
 // EFM8SB1
@@ -25,8 +27,18 @@
 const unsigned djnz51_tick_hz = 5000;
 const unsigned djnz51_quantum = 1;
 
+#ifndef PLACES
+#define PLACES 12
+#endif
+#if PLACES < 1 || PLACES > 12
+#error PLACES must be between 1 and 12
+#endif
+
 mtx_t console;
-_Thread_local char digits[16];
+cnd_t progress;
+unsigned char printed[2];
+_Thread_local unsigned char term[17];
+_Thread_local char sum[17];
 
 inline void start_peripherals(void) {
     start_clock();
@@ -94,64 +106,85 @@ inline void clear_tick_flag(void) {
 }
 #endif
 
-// Use all four float24_t operations in both threads so a timer interrupt
-// can preempt any of the arithmetic routines, even with a whole-number carry.
-// Each quotient is below 10. With divisors up to 113 a nonintegral
-// quotient is at least 1/113 from the next integer, well over one ulp.
+// Both threads use all four float24_t operations under preemption.
+// The largest divisor is 99. All integer intermediates are exact and
+// nonintegral quotients are at least 1/99 away from an integer.
 void divide(unsigned char divisor, float24_t carry) {
-    for (unsigned char j = 0; j < sizeof digits; ++j) {
-        float24_t n = carry * 10 + digits[j];
+    for (unsigned char j = 0; j < sizeof term; ++j) {
+        float24_t n = carry * 10 + term[j];
         unsigned char q = n / divisor;
-        digits[j] = q;
+        term[j] = q;
         carry = n - (float24_t)q * divisor;
     }
 }
 
-// e = 1 + (1 + (1 + (1 + ...)/3)/2)/1.
-void calculate_e(void) {
-    for (unsigned char j = 0; j < sizeof digits; ++j)
-        digits[j] = 0;
-    for (unsigned char i = 18; i; --i) {
-        divide(i, 0);
-        digits[0] += 1;
+void start_series(unsigned char first) {
+    for (unsigned char j = 0; j < sizeof term; ++j) {
+        term[j] = 0;
+        sum[j] = '0';
+    }
+    term[0] = first;
+    sum[0] += first;
+}
+
+void add_term(void) {
+    unsigned char carry = 0;
+    for (unsigned char j = sizeof term; j; ) {
+        --j;
+        unsigned char n = sum[j] + term[j] + carry;
+        carry = n > '9';
+        if (carry) n -= 10;
+        sum[j] = n;
     }
 }
 
-// pi = 2 + (1/3)(2 + (2/5)(2 + ...)).
+void print_result(const char *name, unsigned char places) {
+    char saved = sum[places + 1];
+    sum[places + 1] = 0;
+    mtx_lock(&console);
+    // Slots 0 and 1 share the console mutex and both progress counters.
+    unsigned char self = thrd_current();
+    while (places > printed[1 - self] + 2)
+        cnd_wait(&progress, &console);
+    printf("%s %c.%s\r\n", name, sum[0], &sum[1]);
+    printed[self] = places;
+    if (places == PLACES && printed[1 - self] == PLACES)
+        puts("Done.\r");
+    cnd_signal(&progress);
+    mtx_unlock(&console);
+    sum[places + 1] = saved;
+}
+
+// e = 1 + 1/1! + 1/2! + ... . At p places include through 1/(p+6)!.
+void calculate_e(void) {
+    start_series(1);
+    for (unsigned char i = 1; i <= PLACES + 6; ++i) {
+        divide(i, 0);
+        add_term();
+        if (i > 6) print_result("e ", i - 6);
+    }
+}
+
+// Start at 2 and multiply each term by i/(2i+1). Each term is less
+// than half its predecessor. Include 1 + 4p steps for p places.
 void calculate_pi(void) {
-    for (unsigned char j = 0; j < sizeof digits; ++j)
-        digits[j] = 0;
-    for (unsigned char i = 56; i; --i) {
-        // Multiply by i, passing any leading carry into the division.
+    start_series(2);
+    for (unsigned char i = 1; i <= 4 * PLACES + 1; ++i) {
         float24_t carry = 0;
-        for (unsigned char j = sizeof digits; j; ) {
-            float24_t n = (float24_t)digits[--j] * i + carry;
+        for (unsigned char j = sizeof term; j; ) {
+            float24_t n = (float24_t)term[--j] * i + carry;
             carry = (unsigned char)(n / 10);
-            digits[j] = n - carry * 10;
+            term[j] = n - carry * 10;
         }
         divide(2 * i + 1, carry);
-        digits[0] += 2;
+        add_term();
+        if (i > 1 && i % 4 == 1) print_result("pi", i / 4);
     }
-}
-
-void print_result(const char *name) {
-    static _Thread_local unsigned char seq;
-    // Convert the integer digit and twelve fractional places to ASCII.
-    for (unsigned char j = 0; j <= 12; ++j)
-        digits[j] += '0';
-    digits[13] = 0;
-
-    mtx_lock(&console);
-    printf("%s%d %c.%s\r\n", name, seq, digits[0], &digits[1]);
-    mtx_unlock(&console);
-    if (++seq == 10) seq = 0;
 }
 
 int pi_thread(void *arg) {
-    for (;;) {
-        calculate_pi();
-        print_result("pi");
-    }
+    calculate_pi();
+    return 0;
 }
 
 _Noreturn void startup_error(const char *message) {
@@ -164,13 +197,14 @@ void main(void) {
     if (mtx_init(&console, mtx_plain) != thrd_success)
         startup_error("mtx_init failed");
 
+    if (cnd_init(&progress) != thrd_success)
+        startup_error("cnd_init failed");
     thrd_t t;
     if (thrd_create(&t, pi_thread, 0) != thrd_success)
         startup_error("thrd_create failed");
     start_tick_timer();
 
-    for (;;) {
-        calculate_e();
-        print_result("e");
-    }
+    calculate_e();
+    // The last thread to exit loops forever with interrupts masked.
+    thrd_exit(0);
 }

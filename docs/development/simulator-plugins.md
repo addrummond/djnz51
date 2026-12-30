@@ -123,7 +123,7 @@ and the JSON profile on stderr, including successor counts and interrupts.
 
 ```sh
 djnz51 -target efm8sb10f8g -max-threads 2 -o digits.hex benchmarks/threads/digits.c
-djnz51 sim -console -json -steps 60000000 digits.hex >digits.out 2>digits.json
+djnz51 sim -console -json -steps 10000000 digits.hex >digits.out 2>digits.json
 python3 benchmarks/threads/check_digits.py <digits.out
 ```
 

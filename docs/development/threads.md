@@ -122,9 +122,9 @@ with `-fast-switch`. Both reserve 67 bytes of direct RAM and 41 bytes
 of stack. The last three columns apply to both modes.
 
 `TestThreadFrameLatency` starts at `@dispatch` after the interrupt
-wrapper has saved registers. For the BB3 digits example with a 51-byte
-frame and two 16-byte stacks, switching from main takes 987 simulated
-clocks by default or 859 with `-fast-switch`. The test also checks
+wrapper has saved registers. For the BB3 digits example with a 37-byte
+frame and two 16-byte stacks, switching from main takes 805 simulated
+clocks by default or 710 with `-fast-switch`. The test also checks
 both directions with unequal stack lengths.
 
 For end-to-end costs use the period-zero rows of `TestThreadSwitches`
@@ -221,17 +221,17 @@ All successful probes stop their timers and set `done` to 42.
 ## Floating-point preemption and serial output
 
 Build the [two-thread digits example](../threads.md#computing-e-and-π-on-two-threads)
-and capture raw UART bytes from reset through at least two results per
-thread. End on a complete CRLF. Run the checker from the repository root.
+and capture raw UART bytes from reset through the final `Done.` line,
+including its CRLF. Run the checker from the repository root.
 
 ```sh
 python3 benchmarks/threads/check_digits.py < capture.bin
 ```
 
-The checker compares each line against the truncated host constants,
-checks each thread’s sequence modulo ten and requires at least two
-complete lines from each thread. A missing initial line or a partial final
-line can indicate that the capture started late or stopped mid-write.
+The checker compares each line against the truncated host constants.
+It checks alignment, the two-place lead limit and the final `Done.` line.
+It rejects missing or extra output. For a build with `-DPLACES=6`, pass `--places 6`
+to the checker.
 `TestThreadStressImages` checks that the firmware links on the SB1.
 
 ## Busy Bee hardware probes
@@ -285,8 +285,8 @@ board during the timed interval.
 ### Floating-point preemption
 
 The BB3 build uses `float24_t` for both series and sends output over
-the kit's virtual serial port. Capture from reset until both
-threads have printed at least twice. End on a complete line.
+the kit's virtual serial port. Capture from reset through the
+final `Done.` line, including its CRLF.
 
 ```sh
 djnz51 -target efm8bb31f64g -max-threads 2 -o digits.hex benchmarks/threads/digits.c

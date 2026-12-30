@@ -88,12 +88,12 @@ djnz51 -target efm8sb10f8g -max-threads 2 \
 To try it without hardware, open `digits.hex.html`, select **Simulator**
 and click **Run**. The [console](simulator.md#firmware-console) opens on
 the first output byte. Both calculations run under Timer 2 preemption
-and can take tens of millions of instructions before printing. Adding
+and print one more decimal place per line. Adding
 `-semihosting` to the build above selects the other output path. For
 either build, try the following from the command line.
 
 ```sh
-djnz51 sim -console -steps 60000000 digits.hex
+djnz51 sim -console -steps 10000000 digits.hex
 ```
 
 **Check the wiring before flashing.** UART0 drives P0.4 as a push-pull
@@ -119,33 +119,58 @@ The default buffer fits a complete line. The newline stops the CPU
 while the debugger copies the line. Timer 2 can still preempt a writer
 while it fills the shared buffer, so both builds hold the same lock.
 
-The SB1 simulator printed these first eight lines.
+The SB1 UART simulator prints the following.
 
 ```text
-e0 2.718281828459
-e1 2.718281828459
-e2 2.718281828459
-e3 2.718281828459
-e4 2.718281828459
-e5 2.718281828459
-pi0 3.141592653589
-e6 2.718281828459
+e  2.7
+e  2.71
+pi 3.1
+e  2.718
+pi 3.14
+e  2.7182
+pi 3.141
+e  2.71828
+pi 3.1415
+e  2.718281
+pi 3.14159
+e  2.7182818
+pi 3.141592
+e  2.71828182
+pi 3.1415926
+e  2.718281828
+pi 3.14159265
+e  2.7182818284
+pi 3.141592653
+e  2.71828182845
+pi 3.1415926535
+e  2.718281828459
+pi 3.14159265358
+pi 3.141592653589
+Done.
 ```
 
-The digit after each name counts results modulo ten. The e series takes
-fewer steps, so several e lines usually appear between π lines.
+Each thread stops after twelve decimal places. To choose a shorter run,
+add `-DPLACES=6` before the source filename. Valid counts are 1 through 12.
+The last writer prints `Done.` after both final results. Main calls
+`thrd_exit(0)` after computing e, and the π worker returns. The last
+thread to exit loops forever with interrupts masked. Reset the simulator
+to run both calculations again.
 
 ### How it works
 
-* **Twelve decimal places with 24-bit floats.** Each thread recomputes
-  its series from scratch in a `_Thread_local` array of 16 decimal digits.
-  The array holds the integer digit, twelve printed places and three
-  guard digits. Both threads use [`float24_t`](floating-point.md) to
-  bring down a digit, divide, and compute the remainder. This gives
-  the timer a chance to interrupt all four arithmetic operations in
-  either thread. The π series also uses floating point to multiply
-  each digit and propagate the carry. All whole-number intermediates
-  fit exactly in 24-bit floats.
+* **Incremental decimal arithmetic.** Each thread keeps its current term
+  and running sum in two `_Thread_local` arrays. Each holds an integer
+  digit, twelve fractional places and four guard digits. Starting at 1,
+  the e thread divides its term by successive integers starting at 1.
+  Starting at 2, the π thread multiplies its term by `i / (2i + 1)`
+  for i = 1, 2, … . Both add each new term to the sum. For p decimal
+  places, e runs through step p + 6 and π through step 4p + 1.
+  The formatter truncates the sum for display, preserving the remaining
+  digits for the next step.
+* **Preemption during arithmetic.** Both threads use
+  [`float24_t`](floating-point.md) to bring down a digit, divide and
+  compute the remainder. Timer 2 can interrupt all four arithmetic
+  operations in either thread. All whole-number intermediates fit exactly.
 * **Serial output with `<stdio.h>`.** The example binds `uart_tx` with
   `[[djnz51::putchar]]`. It writes a byte to UART0 and waits for the transmit
   flag. Each thread calls `printf` once per line. The compiler can follow
@@ -155,6 +180,11 @@ fewer steps, so several e lines usually appear between π lines.
   `printf` and `mtx_unlock` after the newline. If the other thread is
   printing, the caller blocks until it can take the mutex. This keeps
   each line intact even if Timer 2 interrupts a writer.
+* **Coordinating progress.** The console mutex also protects the number
+  of places each thread has printed. If the next line would put a thread
+  more than two places ahead, `cnd_wait` releases the mutex while it waits.
+  Each writer calls `cnd_signal` after updating its count. The waiting
+  thread reacquires the mutex and checks the counts again.
 * **One saved stack in XDATA.** Open `digits.hex.html` and inspect the scheduler
   slots. The running thread uses the hardware stack in internal RAM.
   The suspended thread keeps its stack and arithmetic temporaries in
