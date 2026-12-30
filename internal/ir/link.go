@@ -175,14 +175,33 @@ func readTrees(units []Unit) []syntaxUnit {
 }
 
 func compileTrees(trees []syntaxUnit, interrupts map[int]string, checkOnly bool, model MemoryModel) (*Program, error) {
-	return compileWithPlan(trees, interrupts, checkOnly, model, &addressPlan{})
+	if checkOnly {
+		return compileWithPlan(trees, interrupts, true, model, &addressPlan{})
+	}
+	plan := &addressPlan{readers: map[string]*readerGroup{}}
+	p, err := compileWithPlan(trees, interrupts, false, model, plan)
+	if err != nil {
+		return nil, err
+	}
+	layout := p.readerLayout(plan.readers)
+	if len(layout.literalPools) == 0 && len(layout.full) == 0 {
+		return p, nil
+	}
+	// An unsupported literal use or forwarding path can prevent rebasing.
+	// Keep the verified program in that case, before starting size search.
+	if q, err := compileWithPlan(trees, interrupts, false, model, layout); err == nil {
+		return q, nil
+	}
+	return p, nil
 }
 
 func compileWithPlan(trees []syntaxUnit, interrupts map[int]string, checkOnly bool, model MemoryModel, plan *addressPlan) (*Program, error) {
 	if model.RecursionStack < 0 || model.RecursionStack > model.XDATABytes {
 		return nil, fmt.Errorf("-recursion-stack=%d outside XDATA capacity 0..%d", model.RecursionStack, model.XDATABytes)
 	}
-	plan.full = map[string]bool{}
+	if plan.full == nil {
+		plan.full = map[string]bool{}
+	}
 	for {
 		plan.changed = false
 		plan.current = maps.Clone(plan.full)
@@ -336,7 +355,7 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 			return nil, err
 		}
 	}
-	if err := prog.resolvePointers(plan.literalGroups); err != nil {
+	if err := prog.resolvePointers(plan.readers); err != nil {
 		return nil, err
 	}
 	if prog.hasCycles {

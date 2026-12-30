@@ -1,6 +1,8 @@
 package mcs51
 
 import (
+	"strconv"
+
 	"github.com/addrummond/djnz51/internal/ir"
 	"github.com/addrummond/djnz51/internal/place"
 )
@@ -34,6 +36,35 @@ func pointerSpaces(p *ir.Program, m Map) map[string]map[int]spaceMask {
 	for name := range p.Initial {
 		blocked[name] = true
 	}
+	// Static relocations also supply a possible value before any store.
+	// Aggregate members can have a different name from the destination.
+	for _, a := range p.Addresses {
+		blocked[a.Destination] = true
+	}
+	// Give full pointer parameters distinct nodes in the same copy graph
+	// as pointer variables. Every incoming call contributes to the union.
+	params := map[string]map[int]string{}
+	for _, f := range p.Funcs {
+		for _, arg := range f.Arguments {
+			j := arg.Slot
+			if arg.FullPointer && j >= 0 && j < len(f.Params) && f.Params[j] == pointerType(p) {
+				if params[f.Name] == nil {
+					params[f.Name] = map[int]string{}
+				}
+				params[f.Name][j] = "\x00" + f.Name + "." + strconv.Itoa(j)
+			}
+		}
+	}
+	assign := func(dst string, x pointerSource) {
+		switch {
+		case x.name != "":
+			copies[x.name] = append(copies[x.name], dst)
+		case x.space != 0:
+			spaces[dst] |= x.space
+		default:
+			blocked[dst] = true
+		}
+	}
 	for _, f := range p.Funcs {
 		src := make([]pointerSource, len(f.Temps))
 		for pc, i := range f.Code {
@@ -53,17 +84,15 @@ func pointerSpaces(p *ir.Program, m Map) map[string]map[int]spaceMask {
 				if f.Temps[i.Dst] == pointerType(p) {
 					src[i.Dst] = src[i.X]
 				}
+			case ir.OpParam:
+				src[i.Dst] = pointerSource{name: params[f.Name][int(i.Value)]}
+			case ir.OpCall:
+				for j, dst := range params[i.Name] {
+					assign(dst, src[i.Args[j]])
+				}
 			case ir.OpStore:
 				if f.Temps[i.X] == pointerType(p) {
-					x := src[i.X]
-					switch {
-					case x.name != "":
-						copies[x.name] = append(copies[x.name], i.Name)
-					case x.space != 0:
-						spaces[i.Name] |= x.space
-					default:
-						blocked[i.Name] = true
-					}
+					assign(i.Name, src[i.X])
 				}
 			case ir.OpIndLoad, ir.OpIndStore:
 				id := i.X

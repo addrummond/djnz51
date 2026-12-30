@@ -107,11 +107,17 @@ offsets share code, while distinct known bases can produce specialized
 copies. Direct struct pointer parameters can specialize on static objects.
 Static objects retain their identities across copies.
 
-When several string literals reach the same parameter, the compiler also
-tries grouping them in CODE tables of at most 255 bytes. Callers pass a
-one-byte offset into the table, so one loop can read several strings.
-The compiler compares complete linked images and keeps separate copies
-on a tie.
+When a loop reads bytes through a parameter and the address does not
+escape, the compiler can group several string literals in one CODE table.
+Callers pass a one-byte offset if the complete group, including terminators,
+fits in 255 bytes. Larger groups can share a reader by passing a full
+address. The compiler chooses the representation before optimizing the
+linked image.
+
+For full pointer arguments, the compiler tracks which memory spaces
+can reach the reader through calls and copies. If every source is in
+CODE, the reader can use a 16-bit address and `MOVC` directly. Mixed
+or unknown sources retain the necessary memory-space checks.
 
 If any caller supplies a runtime address, all calls to that function use
 a full address for that parameter. Forwarding the address through

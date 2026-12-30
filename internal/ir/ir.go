@@ -155,11 +155,12 @@ func (p *Program) pointerType() Type {
 // Argument preserves C order independently of the physical parameter
 // slots. Specializing a pointer or binding a constant can remove a slot.
 type Argument struct {
-	Name, Base string
-	Slot       int
-	Constant   bool
-	Restricted bool `json:",omitempty"` // Outermost pointer qualifier on the definition.
-	Value      uint64
+	Name, Base  string
+	Slot        int
+	Constant    bool
+	FullPointer bool `json:",omitempty"` // Incoming address, including its memory space.
+	Restricted  bool `json:",omitempty"` // Outermost pointer qualifier on the definition.
+	Value       uint64
 }
 
 type Func struct {

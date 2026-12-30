@@ -4,67 +4,81 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
-// ParseUnitVariants reuses the syntax trees when several literals reach
-// the same formal, including through different forwarding functions.
-func ParseUnitVariants(units []Unit, interrupts map[int]string, model MemoryModel) (*Program, *Program, error) {
-	trees := readTrees(units)
-	plan := &addressPlan{literalGroups: map[string][]string{}}
-	p, err := compileWithPlan(trees, interrupts, false, model, plan)
-	if err != nil {
-		return nil, nil, err
-	}
-	pools := p.literalPools(plan.literalGroups)
-	if len(pools) == 0 {
-		return p, nil, nil
-	}
-	q, err := compileWithPlan(trees, interrupts, false, model, &addressPlan{literalPools: pools})
-	if err != nil {
-		return p, nil, nil
-	}
-	return p, q, nil
+type readerGroup struct {
+	bases         []string
+	loop, escapes bool
 }
 
-// Use disjoint groups so an unrelated format string can still drive
-// table specialization. A byte displacement must also cover one-past.
-func (p *Program) literalPools(groups map[string][]string) map[string]string {
-	order := slices.Sorted(maps.Keys(groups))
-	if len(order) == 0 {
-		return nil
+// Inspect the formal before specialization replaces it with a concrete
+// base. A backwards branch must enclose a byte read through that formal.
+func inspectReader(f Func, key string) *readerGroup {
+	g := new(readerGroup)
+	last := -1
+	for pc, i := range f.Code {
+		switch i.Op {
+		case OpALoad:
+			if i.Name == key && f.Temps[i.Dst].IsByte() {
+				last = pc
+			}
+		case OpJz, OpJmp:
+			if i.Target <= last {
+				g.loop = true
+			}
+		case OpAddr, OpAStore:
+			if i.Name == key {
+				g.escapes = true
+			}
+		}
 	}
+	return g
+}
+
+// Choose one representation for the whole group. A full address shares
+// the reader even when the one-past offset cannot fit in one byte.
+func (p *Program) readerLayout(groups map[string]*readerGroup) *addressPlan {
+	plan := &addressPlan{full: map[string]bool{}, literalPools: map[string]string{}}
 	sizes := map[string]int{}
 	for _, t := range p.Tables {
 		sizes[t.Name] = len(t.Data)
 	}
-	slices.SortStableFunc(order, func(a, b string) int { return len(groups[b]) - len(groups[a]) })
-	pools := map[string]string{}
-	for _, k := range order {
-		var batch []string
-		size := 0
-		flush := func() {
-			if len(batch) > 1 {
-				name := "strings." + batch[0][len("literal."):]
-				for _, b := range batch {
-					pools[b] = name
-				}
+	blocked := map[string]bool{}
+	for _, g := range groups {
+		if g.escapes {
+			for _, b := range g.bases {
+				blocked[b] = true
 			}
-			batch = nil
-			size = 0
 		}
-		for _, b := range groups[k] {
-			if pools[b] != "" || sizes[b] == 0 || sizes[b] >= 256 {
-				continue
-			}
-			if size+sizes[b] >= 256 {
-				flush()
-			}
-			batch = append(batch, b)
-			size += sizes[b]
-		}
-		flush()
 	}
-	return pools
+	order := slices.Sorted(maps.Keys(groups))
+	slices.SortStableFunc(order, func(a, b string) int { return len(groups[b].bases) - len(groups[a].bases) })
+	for _, k := range order {
+		g := groups[k]
+		if !g.loop || g.escapes || len(g.bases) < 2 {
+			continue
+		}
+		total := 0
+		literals, code := true, true
+		for _, b := range g.bases {
+			code = code && sizes[b] > 0
+			literals = literals && strings.HasPrefix(b, "literal.") && !blocked[b] && plan.literalPools[b] == ""
+			total += sizes[b]
+		}
+		if !code {
+			continue
+		}
+		if !literals || total > 255 {
+			plan.full[k] = true
+			continue
+		}
+		name := "strings." + strings.TrimPrefix(g.bases[0], "literal.")
+		for _, b := range g.bases {
+			plan.literalPools[b] = name
+		}
+	}
+	return plan
 }
 
 // Rebase only direct literal arguments. Formal-to-formal calls inherit

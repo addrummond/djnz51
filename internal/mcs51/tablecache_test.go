@@ -221,9 +221,13 @@ func TestPooledLiteralCache(t *testing.T) {
 	c := buildCache{dir: t.TempDir()}
 	for _, s := range []string{src, strings.Replace(src, "bravo", "tango", 1)} {
 		units := []ir.Unit{{Name: "app.c", Source: []byte(s)}}
-		want, err := (buildCache{}).measure(units, Options{})
+		stats := NewBuildStats()
+		want, err := (buildCache{}).measure(units, Options{Stats: stats})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if n := stats.search.calls.Load(); n != 1 {
+			t.Fatalf("got %d whole-program searches for a pooled reader", n)
 		}
 		if want.Map.FunctionBytes["emit"] == 0 || want.Map.FunctionBytes["emit.base1"] != 0 {
 			t.Fatal("expected a shared reader")

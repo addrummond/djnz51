@@ -668,18 +668,24 @@ startup and the CODE payload in flash measurements.
 
 ## Whole-program size search
 
-[Literal pooling](../../internal/ir/literal_pool.go) collects the distinct
-string bases reaching each pointer parameter during pointer resolution.
-It tries the largest groups first and assigns each literal to at most one
-table. The 255-byte limit leaves room in a byte for a one-past offset.
-The alternative reuses the syntax trees and adjusts direct literal
-arguments before resolving pointers. Forwarding passes the offset through
-wrappers. A relocation, non-call reference or nontrivial initial offset
-excludes this alternative.
+[Literal pooling](../../internal/ir/literal_pool.go) collects the bases
+reaching each formal during pointer resolution, including calls through
+wrappers. A candidate needs a byte load inside a loop and at least two
+distinct CODE bases. Materializing the pointer as an address or writing
+through it excludes that formal. The compiler considers larger groups
+first and assigns each literal to at most one table. The complete group
+must fit in 255 bytes so a one-past offset still fits in a byte.
 
-Both layouts go through the full image search, including table expansion
-and thread sharing. Each has its own cached image and source references.
-The ordinary layout wins a tie.
+The frontend reuses the syntax trees to lower the selected representation.
+Eligible readers of larger groups or named CODE tables can take a full
+address. If rebasing fails, the verified specialized program remains
+available. Only one representation enters the size search.
+
+[Pointer analysis](../../internal/mcs51/provenance.go) treats full pointer
+parameters as nodes in the assignment graph. It joins the spaces of all
+incoming arguments after placement and propagates them through copies
+and pointer arithmetic. Unknown values require all spaces. A CODE-only
+load consumes the two address bytes even on a target with a separate tag.
 
 [Definition sharing](../../internal/ir/share.go) competes with the ordinary
 linked image after evaluation and before register allocation. It groups

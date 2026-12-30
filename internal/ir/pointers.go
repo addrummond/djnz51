@@ -93,6 +93,7 @@ func (p *lowerer) copyParameters(d declaration, names []string) {
 		}
 		param := d.formalType(k)
 		a.Slot = len(p.fn.Params)
+		a.FullPointer = param.stored != 0 && typ == p.pointerType()
 		if t := param.ctype; param.stored != 0 && t != nil {
 			a.Restricted = t.qualifiers&restrictPointer != 0
 		}
