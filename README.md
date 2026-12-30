@@ -196,8 +196,7 @@ or newer:
 go build -trimpath -o djnz51 ./cmd/djnz51
 ```
 
-On Windows, use `-o djnz51.exe`. Copy the executable to a directory on
-your PATH so you can run `djnz51` as shown below.
+On Windows, use `-o djnz51.exe`.
 
 ## Quick start
 
