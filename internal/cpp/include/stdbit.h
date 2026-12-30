@@ -39,7 +39,7 @@ __DJNZ51_BITS(unsigned short,us,16)
 __DJNZ51_BITS(unsigned int,ui,16)
 __DJNZ51_BITS(unsigned long,ul,32)
 __DJNZ51_BITS(unsigned long long,ull,64)
-#if defined(__DJNZ51__) && !defined(__clang__)
+#if defined(__DJNZ51__)
 __DJNZ51_BITS(unsigned __int24,u24,24)
 #define __DJNZ51_BITS24(f) unsigned __int24: f##_u24,
 #else

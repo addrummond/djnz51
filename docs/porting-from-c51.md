@@ -22,8 +22,8 @@ djnz51 -target efm8sb10f4g -I include -D BOARD_REV=2 -html -o app.hex main.c dis
 Start with [register declarations](#bind-peripherals) and [memory
 qualifiers](#let-djnz51-choose-ram-placement) if parsing fails. For a
 link failure, check that every definition is in the source list and
-that target guards select the right code. Use [Clang](clang.md) to
-find implicit conversions and [`-measure-only`](firmware.md#measuring-flash-usage)
+that target guards select the right code. Use
+[`-measure-only`](firmware.md#measuring-flash-usage)
 to size an oversized image.
 
 ## Check integer assumptions

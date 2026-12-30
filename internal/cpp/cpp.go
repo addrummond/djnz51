@@ -669,6 +669,3 @@ func stripComments(line string, inBlock *bool) string {
 	}
 	return out.String()
 }
-
-// Headers exposes the compiler's embedded include tree to companion tools.
-func Headers() embed.FS { return targetHeaders }

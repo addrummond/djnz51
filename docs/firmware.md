@@ -34,8 +34,6 @@ doesn't expand wildcards. There is no separate assembly or link step.
   `pixels.hex.map` records the target, addresses and memory use.
   `pixels.hex.lst` gives a plain text listing. Keep matching files
   together, especially for [semihosting](#semihosting).
-* Use [Clang](clang.md) for additional warnings and editor integration.
-  Run the firmware build to check whole-program constraints and fit.
 
 ## Peripheral registers
 

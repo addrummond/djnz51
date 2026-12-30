@@ -122,7 +122,7 @@ cycles, vectors 0–4 and the same memory limits as the 8 KB profile.
 
 | Task | Guides |
 | --- | --- |
-| Start a project | [Writing firmware](docs/firmware.md) · [Porting from C51](docs/porting-from-c51.md) · [Clang and editor setup](docs/clang.md) |
+| Start a project | [Writing firmware](docs/firmware.md) · [Porting from C51](docs/porting-from-c51.md) |
 | Check language support | [C dialect and headers](docs/compatibility.md) · [Data layout, pointers and calls](docs/compiler.md) · [Integer costs and variadic functions](docs/facilities.md) · [Floating point](docs/floating-point.md) |
 | Configure hardware | [Peripheral registers](docs/peripherals.md) · [Compile-time configuration](docs/configuration.md) · [GPIO](docs/gpio.md) · [Timer 1 and UART0](docs/serial.md) |
 | Work close to the CPU | [Interrupts, atomics and stack bounds](docs/interrupts.md) · [Inline assembly](docs/inline-assembly.md) |

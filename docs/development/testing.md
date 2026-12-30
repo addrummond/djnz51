@@ -149,16 +149,6 @@ A mismatch reports the seed and both byte sequences. When updating
 a source, review the selected line ranges and the host assumptions
 before changing its digest.
 
-## Clang integration
-
-CI enables the optional Clang integration test. To run it locally, put
-`clang` on PATH and run the following command. If `clangd` is also on
-PATH, the test checks that it can load the generated compilation database.
-
-```sh
-DJNZ51_TEST_CLANG=1 go test -count=1 -run Clang ./cmd/djnz51
-```
-
 ## Randomized correctness checks
 
 For compiler development, the [frontend guide](frontend.md) follows

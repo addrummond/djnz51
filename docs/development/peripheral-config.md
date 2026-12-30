@@ -69,8 +69,7 @@ root. Keep these tests runnable without vendor tooling.
 go test -count=1 -run 'Board|Serial|GPIO|Metadata' ./internal/mcs51 ./internal/ir ./internal/listing
 ```
 
-Then run the [standard suite](testing.md) and the optional [Clang
-integration check](testing.md#clang-integration).
+Then run the [standard suite](testing.md).
 
 * [Board tests](../../internal/mcs51/board_test.go) compare routes against
   a physical-pad model and direct C. Check invalid assignments, shared

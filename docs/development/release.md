@@ -135,7 +135,7 @@ extracts to `plugins/` with `sb1.wasm`, `bb3.wasm`, `mailbox.wasm`, a short
 README, version information and license files.
 
 ```sh
-go list -f '{{.ImportPath}} {{.EmbedFiles}}' ./internal/cpp ./internal/clang \
+go list -f '{{.ImportPath}} {{.EmbedFiles}}' ./internal/cpp \
   ./internal/listing ./internal/listing/assets ./internal/peripheral
 git archive --format=tar.gz --prefix=djnz51/ -o djnz51-source.tar.gz HEAD
 tar -tzf djnz51-source.tar.gz

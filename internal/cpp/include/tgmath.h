@@ -4,16 +4,11 @@
 
 // Use binary32 inside library routines. The controlling operand is
 // unevaluated, so each argument is evaluated only by the selected call.
-#ifdef __clang__
-#define __tg(t,x) (x)
-#define __tg_int(t,x) (x)
-#else
 // Deliberately leave double and long double without an association.
 // A call to a single-precision routine must request narrowing explicitly.
 #define __tg_type(t) _Generic((t), double: 0, long double: 0, __float24: (__float24)0.0f, default: 0.0f)
 #define __tg(t,x) _Generic(__tg_type(t), __float24: (__float24)(x), float: (x))
 #define __tg_int(t,x) _Generic(__tg_type(t), __float24: (x), float: (x))
-#endif
 #define acos(x) __tg((x), acosf(x))
 #define asin(x) __tg((x), asinf(x))
 #define atan(x) __tg((x), atanf(x))
@@ -36,11 +31,7 @@
 #define logb(x) __tg((x), logbf(x))
 #define cbrt(x) __tg((x), cbrtf(x))
 #define fabs(x) __tg((x), fabsf(x))
-#ifdef __clang__
-#define sqrt(x) (sqrt)(x)
-#else
 #define sqrt(x) _Generic((x), __float24: (__float24)sqrtf(x), float: sqrtf(x), long double: (long double)(sqrt)(x), default: (sqrt)(x))
-#endif
 #define ceil(x) __tg((x), ceilf(x))
 #define floor(x) __tg((x), floorf(x))
 #define nearbyint(x) __tg((x), nearbyintf(x))
@@ -71,7 +62,6 @@
 #define erfc(x) __tg((x), erfcf(x))
 #define tgamma(x) __tg((x), tgammaf(x))
 #define lgamma(x) __tg((x), lgammaf(x))
-#ifndef __clang__
 static inline __float24 __next24(__float24 x,__float24 y) {
     if (isunordered(x,y)) return NAN;
     if (x == y) return y;
@@ -82,7 +72,4 @@ static inline __float24 __next24(__float24 x,__float24 y) {
     return __fp_value(u);
 }
 #define nextafter(x,y) _Generic(__tg_type((x)+(y)), __float24: __next24, float: nextafterf)(x,y)
-#else
-#define nextafter(x,y) nextafterf(x,y)
-#endif
 #endif

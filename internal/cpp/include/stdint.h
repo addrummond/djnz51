@@ -143,12 +143,7 @@ typedef uint64_t uintmax_t;
 typedef __int24 int24_t;
 typedef unsigned __int24 uint24_t;
 #define INT24_MIN (-INT24_MAX - 1)
-#ifdef __DJNZ51_CLANG_H
-/* The analysis prelude models __int24 as long. */
-#define __DJNZ51_LIMIT_CAST(type)
-#else
 #define __DJNZ51_LIMIT_CAST(type) (type)
-#endif
 #define INT24_MAX (__DJNZ51_LIMIT_CAST(__int24)8388607L)
 #define UINT24_MAX (__DJNZ51_LIMIT_CAST(unsigned __int24)16777215UL)
 #define INT24_WIDTH 24

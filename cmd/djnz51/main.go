@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/addrummond/djnz51/internal/clang"
 	"github.com/addrummond/djnz51/internal/listing"
 	"github.com/addrummond/djnz51/internal/mcs51"
 	"github.com/addrummond/djnz51/internal/peripheral"
@@ -38,18 +37,12 @@ func compile(args []string) error {
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Usage: djnz51 -target name [options] -o output.hex input.c ...")
 		fmt.Fprintln(fs.Output(), "       djnz51 -target name -measure-only [options] [-o prefix] input.c ...")
-		fmt.Fprintln(fs.Output(), "       djnz51 -target name [-clang | -clang-analyze] [-clang-db dir] [-I dir] [-D name=value] input.c ...")
 		fmt.Fprintln(fs.Output(), "       djnz51 sim -target name [options] firmware.hex")
 		fmt.Fprintln(fs.Output(), "       djnz51 bench <command> [options]")
 		fmt.Fprintln(fs.Output(), "       djnz51 c2 <probe|debug|flash|verify|console> [options]")
 		fmt.Fprintln(fs.Output(), "\nUse djnz51 c2 -h, djnz51 sim -h or djnz51 bench -h for command help.\n\nCompiler options:")
 		fs.PrintDefaults()
 	}
-	check := fs.Bool("clang", false, "check each source with Clang instead of building firmware")
-	analyze := fs.Bool("clang-analyze", false, "run the Clang Static Analyzer instead of building firmware")
-	db := fs.String("clang-db", "", "write compile_commands.json and analysis headers in this directory")
-	var extra []string
-	fs.Func("clang-arg", "append a Clang argument (repeatable)", func(v string) error { extra = append(extra, v); return nil })
 	path := fs.String("o", "", "output .hex path or -measure-only report prefix")
 	measure := fs.Bool("measure-only", false, "report flash usage even for oversized programs, without writing HEX")
 	pluginPath := fs.String("sim-plugin", "", "embed a peripheral WASM module with -html")
@@ -102,7 +95,7 @@ func compile(args []string) error {
 			v = v[:2] + "=" + v[2:]
 		}
 		flags = append(flags, v)
-		if (v == "-D" || v == "-I" || v == "-o" || v == "-irq" || v == "-speed" || v == "-profile" || v == "-target" || v == "-sim-plugin" || v == "-clang-db" || v == "-clang-arg") && j+1 < len(args) {
+		if (v == "-D" || v == "-I" || v == "-o" || v == "-irq" || v == "-speed" || v == "-profile" || v == "-target" || v == "-sim-plugin") && j+1 < len(args) {
 			j++
 			flags = append(flags, args[j])
 		}
@@ -160,32 +153,8 @@ func compile(args []string) error {
 		}
 		*capacity = 0
 	}
-	if *measure && (*pretty || *check || *analyze || *db != "") {
-		return fmt.Errorf("-measure-only cannot be combined with -html or Clang analysis")
-	}
-	if *check && *analyze {
-		return fmt.Errorf("choose either -clang or -clang-analyze")
-	}
-	if *check || *analyze || *db != "" {
-		if fs.NArg() == 0 || *path != "" || *pretty || *trial || *profilePath != "" {
-			return fmt.Errorf("Clang analysis requires input files and cannot be combined with -o, -html, -trial or -profile")
-		}
-		if *semihost {
-			defines = append(defines, "__DJNZ51_SEMIHOSTING=1")
-		}
-		if c2d != mcs51.C2DOff {
-			defines = append(defines, "__DJNZ51_C2D=1")
-		}
-		if *threads > 0 {
-			defines = append(defines, fmt.Sprintf("__DJNZ51_THREADS=%d", *threads))
-		}
-		return clang.Run(fs.Args(), clang.Options{
-			Target: dev, Includes: includes, Defines: defines, Extra: extra,
-			Database: *db, Check: *check, Analyze: *analyze,
-		})
-	}
-	if len(extra) != 0 {
-		return fmt.Errorf("-clang-arg requires -clang, -clang-analyze or -clang-db")
+	if *measure && *pretty {
+		return fmt.Errorf("-measure-only cannot be combined with -html")
 	}
 	hex := strings.EqualFold(filepath.Ext(*path), ".hex")
 	if *measure {

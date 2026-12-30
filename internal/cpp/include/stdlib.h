@@ -6,7 +6,7 @@
 #define RAND_MAX 32767
 // One stream across translation units. Store the seed offset from one
 // so the default stream needs only zero initialization.
-#if defined(__DJNZ51__) && !defined(__clang__)
+#if defined(__DJNZ51__)
 inline unsigned long __djnz_rand_state;
 #else
 extern unsigned long __djnz_rand_state;

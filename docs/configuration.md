@@ -65,8 +65,7 @@ The message stays out of the firmware.
 
 The macro forwards to the compiler statement `__djnz51_consteval_assert`.
 On a host without `__DJNZ51__`, it expands to `((void)0)` and ignores both
-arguments. Use separate host tests for the planner. The bundled Clang
-analysis mode checks the condition's type without enforcing its value.
+arguments. Use separate host tests for the planner.
 
 A helper can check its parameters after specialization, even when they
 would be invalid in a C `static_assert`. Each reachable use

@@ -74,7 +74,6 @@ To try it without hardware, see [Installation](#installation) and the
   don't need a vendor SDK, external assembler or linker.
 - Build cache speeds up rebuilds.
 - Interactive HTML [source and assembly listings](docs/listing.md) with a memory map.
-- [Clang and clangd integration](docs/clang.md) for linting and editor support.
 
 #### Simulation and hardware debugging
 
@@ -348,7 +347,7 @@ human-friendly.*
 
 | Task | Guides |
 | --- | --- |
-| Start or port a project | [Getting started](docs/README.md) · [Writing firmware](docs/firmware.md) · [Porting from C51](docs/porting-from-c51.md) · [Clang and editor setup](docs/clang.md) |
+| Start or port a project | [Getting started](docs/README.md) · [Writing firmware](docs/firmware.md) · [Porting from C51](docs/porting-from-c51.md) |
 | Check language and library support | [C dialect and headers](docs/compatibility.md) · [Pointers and calls](docs/compiler.md) · [Integer arithmetic and variadic functions](docs/facilities.md) · [Floating point](docs/floating-point.md) · [Assertions](docs/firmware.md#runtime-assertions) |
 | Configure peripherals | [Registers](docs/peripherals.md) · [Board pinout](docs/board.md) · [Compile-time configuration](docs/configuration.md) · [GPIO](docs/gpio.md) · [Timer 1 and UART0](docs/serial.md) |
 | Manage concurrent code | [Threads](docs/threads.md) · [Interrupts and stack bounds](docs/interrupts.md) · [Atomics](docs/interrupts.md#atomics) |

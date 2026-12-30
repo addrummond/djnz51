@@ -33,7 +33,7 @@ func TestMeasureOnly(t *testing.T) {
 	if err := compile([]string{"-target", "efm8sb1", "-measure-only", src}); err != nil {
 		t.Fatal(err)
 	}
-	for _, flags := range [][]string{{"-html"}, {"-o", prefix + ".hex"}, {"-clang"}} {
+	for _, flags := range [][]string{{"-html"}, {"-o", prefix + ".hex"}} {
 		if err := compile(append([]string{"-target", "efm8sb1", "-measure-only"}, append(flags, src)...)); err == nil {
 			t.Errorf("accepted %v", flags)
 		}
