@@ -63,6 +63,9 @@ func (p *Program) PropagateBits() (*Program, error) {
 			changed = true
 		}
 	}
+	if q.discardResults(e, order) {
+		changed = true
+	}
 	if !changed {
 		return p, nil
 	}

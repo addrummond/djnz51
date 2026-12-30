@@ -151,3 +151,78 @@ func TestBranchFacts(t *testing.T) {
 		})
 	}
 }
+
+func TestUnsignedLoopBounds(t *testing.T) {
+	p := mustParseIR(t, `volatile unsigned n, output;
+	void main(void) {
+		unsigned width=0, limit=n;
+		while(width>limit){output=99; --width;}
+		unsigned i=0;
+		while(i<limit){output=i; ++i;}
+	}`)
+	q, err := p.PropagateBits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range q.Funcs[0].Code {
+		if i.Op == OpGt {
+			t.Fatal("retained impossible unsigned comparison")
+		}
+	}
+	m := newMachine(q)
+	m.mem["n"] = 2
+	if _, err := m.run("main"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.trace, []access{{"n", false, 2}, {"output", true, 0}, {"output", true, 1}}) {
+		t.Fatal(m.trace)
+	}
+}
+
+func TestDiscardForwardedResult(t *testing.T) {
+	const src = `volatile unsigned char input, output;
+	unsigned consume(void){
+		unsigned count=0;
+		unsigned char n=input;
+		while(n){output=n;--n;++count;}
+		return count+input;
+	}
+	unsigned forward(void){unsigned x=consume();return x;}
+	void main(void){forward();`
+	for _, use := range []bool{false, true} {
+		end := "}"
+		if use {
+			end = "output=consume();}"
+		}
+		p := mustParseIR(t, src+end)
+		q, err := p.PropagateBits()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range q.Funcs {
+			if (f.Name == "forward" && f.Ret != Void) || (f.Name == "consume" && (f.Ret != Void) != use) {
+				t.Fatal(f.Name, f.Ret)
+			}
+			if f.Name == "consume" && !use {
+				for _, l := range f.Locals {
+					if l.Type == Uint {
+						t.Fatal("dead counter", l)
+					}
+				}
+			}
+		}
+		m := newMachine(q)
+		m.mem["input"] = 2
+		if _, err := m.run("main"); err != nil {
+			t.Fatal(err)
+		}
+		want := []access{{"input", false, 2}, {"output", true, 2}, {"output", true, 1}, {"input", false, 2}}
+		if use {
+			want = append(want, want...)
+			want = append(want, access{"output", true, 4})
+		}
+		if !slices.Equal(m.trace, want) {
+			t.Fatal(m.trace)
+		}
+	}
+}

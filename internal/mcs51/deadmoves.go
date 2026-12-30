@@ -70,6 +70,12 @@ func registerInputs(p *ir.Program, m Map, facts []*functionFacts, slots map[stri
 	for j := m.Placement.DirectEnd; j < 128; j++ {
 		safe.include(j)
 	}
+	// Timer interrupts read scheduler state asynchronously, including
+	// before the first foreground call. These bytes are outside C frames.
+	if s := m.Scheduler; s != nil {
+		safe.exclude(s.Remaining)
+		safe.exclude(s.Busy)
+	}
 
 	for j, f := range p.Funcs {
 		var regs registerFacts
@@ -258,6 +264,7 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 		shortenCarryLoads(a, live, drop)
 		shortenTests(a, labels, live, drop)
 		maskBitChoices(a, labels, live, drop)
+		shortenRegisterUpdates(a, live, drop)
 	}
 	out = a.nodes[:0]
 	deadA := drop[:0] // Reuse the drop bitmap as instructions are compacted.
@@ -391,4 +398,36 @@ func beforeMove(n node, v, safe byteSet, m Map) (byteSet, bool) {
 		v = byteSet{all, all, all, all}
 	}
 	return v, false
+}
+
+// Promotion can put both ends of an accumulator update in the same
+// register. If A is live, reload it from the updated register.
+func shortenRegisterUpdates(a *Asm, live []byteSet, drop []bool) {
+	before, prev := -1, -1
+	for j, n := range a.nodes {
+		if n.marker || drop[j] {
+			continue
+		}
+		if n.op == opMOVRA && before >= 0 {
+			x, op := a.nodes[before], a.nodes[prev]
+			if x.op == opMOVAR && x.args[0] == n.args[0] && (op.op == opINCA || op.op == opDECA) {
+				a.nodes[j].op = opINCR
+				if op.op == opDECA {
+					a.nodes[j].op = opDECR
+				}
+				if a.multi {
+					a.nodes[j].mergeSources(x)
+					a.nodes[j].mergeSources(op)
+				}
+				drop[before] = true
+				if live[j+1].has(acc) {
+					a.nodes[prev] = a.nodes[j]
+					a.nodes[j] = x
+				} else {
+					drop[prev] = true
+				}
+			}
+		}
+		before, prev = prev, j
+	}
 }

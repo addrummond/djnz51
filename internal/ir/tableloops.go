@@ -87,6 +87,7 @@ func (p *Program) SpecializeTables(selected map[string]bool) (*Program, []string
 		return p, nil
 	}
 	q.pruneTables()
+	q.discardResults(e, q.callerOrder())
 	if q.Verify() != nil {
 		return p, nil
 	}

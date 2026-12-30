@@ -30,7 +30,8 @@ func pointerSpaces(p *ir.Program, m Map) map[string]map[int]spaceMask {
 	copies := map[string][]string{}
 	sites := map[string]map[int]pointerSource{}
 	blocked := unionMembers(p)
-	for name := range addressedObjects(p) {
+	addressed := addressedObjects(p)
+	for name := range addressed {
 		blocked[name] = true
 	}
 	for name := range p.Initial {
@@ -118,6 +119,7 @@ func pointerSpaces(p *ir.Program, m Map) map[string]map[int]spaceMask {
 			}
 		}
 	}
+	variadicSpaces(p, m, addressed, sites)
 	for name := range blocked {
 		spaces[name] = anySpace
 	}

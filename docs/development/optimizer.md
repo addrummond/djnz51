@@ -412,6 +412,10 @@ For example, if a branch assigns either `0x1234` or `0x12ab` to an unsigned
 16-bit local, a subsequent write of its high byte can use the immediate
 `0x12`. The low byte still depends on the branch. Loop back edges can
 invalidate a proof, so rewriting waits until the facts stabilize.
+For unsigned comparisons, setting all unknown bits to zero or one gives
+lower and upper bounds. For example, an unsigned width initialized to
+zero cannot enter a loop guarded by `width > n` for unsigned `n`, even
+if the loop body changes the width.
 
 [Integer operations](../../internal/ir/bits.go) propagate known zeros and ones
 through conversions, masks, shifts, addition and subtraction. The operand
@@ -428,6 +432,15 @@ bits at every reachable integer return. Callers can use the result to
 remove impossible branches. For example, a UART hook that returns an
 unsigned byte promoted to `int` cannot return `EOF`. The call still runs
 even if its result becomes constant or unused.
+
+[Unused results](../../internal/ir/results.go) are checked in caller-first
+order. When every call discards a result, a forwarding wrapper can drop
+its own return expression and expose the same opportunity in its callee.
+The compiler follows observable operations back through temporary
+definitions and [reaching stores](../../internal/ir/reaching.go). This
+keeps calls and volatile reads while removing private counters used only
+to compute a discarded result. Recursive and speed-profiled functions
+retain their return conventions.
 
 The pass skips recursive bodies and tracks local
 storage only for private, nonvolatile scalars whose addresses cannot escape.
@@ -695,6 +708,19 @@ parameters as nodes in the assignment graph. It joins the spaces of all
 incoming arguments after placement and propagates them through copies
 and pointer arithmetic. Unknown values require all spaces. A CODE-only
 load consumes the two address bytes even on a target with a separate tag.
+
+[Variadic loads](../../internal/mcs51/variadic.go) use the union of the
+address spaces holding argument packs. For a pointer fetched by `va_arg`,
+the backend traces constant cursor advances through private scalar copies
+and calls to identify the corresponding pack field. Each incoming pack
+contributes its own possible pointee space. Unknown stores, unsupported
+expressions or an exhausted search budget leave the generic access in place.
+
+A repeated cursor update can keep its own high byte live. After placement,
+[byte demand](../../internal/mcs51/demand.go) tries low-byte stores for
+private cursors dereferenced in internal RAM or single-page XDATA. It keeps
+the narrower arithmetic only when every read needs just the low byte.
+The frame reservation and parameter representation retain their C widths.
 
 [Definition sharing](../../internal/ir/share.go) competes with the ordinary
 linked image after evaluation and before register allocation. It groups
@@ -1112,7 +1138,10 @@ locals, address-taken locals and aggregate storage. Each placement
 resolves these names to current frame addresses. A load below the
 callee's frame can keep borrowed caller storage live. A volatile or
 indirect use in any overlapping frame prevents register promotion
-of that byte.
+of that byte. Threaded builds use the same promotion pass. The scheduler
+reserves its time slice counter and busy flag directly in DATA. Both use
+the volatile exclusion mask because an interrupt can observe them between
+foreground instructions.
 
 [Register and frame liveness](../../internal/mcs51/forward.go) start
 with a backward sweep. Each branch passes through all bits live at

@@ -75,6 +75,7 @@ type Table struct {
 // occupy consecutive bytes in declaration order. Union members all begin
 // at offset zero. An array uses one name and occupies Size bytes.
 type Object struct {
+	Variadic    bool   `json:",omitempty"` // Compiler-owned argument pack.
 	RecordTypes []Type // Allowed access widths and signedness for an array of structs.
 	Name        string
 	Members     []string
@@ -211,6 +212,7 @@ type Inst struct {
 	Optimization     *Optimization `json:"-"`
 	Region           *SpeedRegion  `json:",omitempty"`
 	Op               Operation
+	VAArg            bool           `json:",omitempty"` // Load through a variadic cursor.
 	realVAArg        bool           // Fetch of a promoted floating-point variadic argument.
 	Volatile         bool           `json:",omitempty"` // Qualification of an access through a pointer.
 	IntToPtr         bool           `json:",omitempty"` // Conversion from integer to pointer breaks address provenance.

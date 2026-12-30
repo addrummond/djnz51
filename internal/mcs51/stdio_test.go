@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/addrummond/djnz51/internal/cpp"
@@ -357,6 +358,47 @@ void main(void) { count=printf("%.0f/%.2f/%f", x,y,z); }`)
 		}
 		if got := string(m.slot("output")[:m.read("used")]); got != want[:limit] || int(int16(m.read("count"))) != count {
 			t.Fatalf("limit %d got %q count %d", limit, got, int16(m.read("count")))
+		}
+	}
+}
+
+func TestStringFieldOutput(t *testing.T) {
+	m := deviceMachine(t, "efm8lb11f16e", `
+#include <stdio.h>
+char format[16], output[16], buffer[4];
+volatile unsigned char reject;
+unsigned used;
+int written, total;
+[[djnz51::putchar]] int emit(int c) {
+    if (c == reject) return EOF;
+    output[used++] = c;
+    return c;
+}
+void main(void) {
+    written = printf(format, "abcd");
+    total = snprintf(buffer, sizeof buffer, format, "abcd");
+}`)
+	for _, tc := range []struct{ format, want string }{
+		{"%s", "abcd"}, {"%.0s", ""}, {"%.2s", "ab"}, {"%2s", "abcd"}, {"%6s", "  abcd"},
+		{"%-6s", "abcd  "}, {"%5.2s", "   ab"}, {"%-5.2s", "ab   "}, {"%3.0s", "   "},
+	} {
+		for _, reject := range []byte{0, 'b', ' '} {
+			m.start()
+			copy(m.slot("format"), tc.format+"\x00")
+			m.write("reject", uint64(reject))
+			m.until("@halt")
+			want, n := tc.want, uint64(len(tc.want))
+			if k := strings.IndexByte(want, reject); k >= 0 {
+				want, n = want[:k], 65535
+			}
+			got := string(m.slot("output")[:m.read("used")])
+			if got != want || m.read("written") != n {
+				t.Fatalf("%s reject %q: got %q count %d", tc.format, reject, got, m.read("written"))
+			}
+			buf := tc.want[:min(3, len(tc.want))] + "\x00"
+			if string(m.slot("buffer")[:len(buf)]) != buf || m.read("total") != uint64(len(tc.want)) {
+				t.Fatalf("%s buffer %q count %d", tc.format, m.slot("buffer"), m.read("total"))
+			}
 		}
 	}
 }

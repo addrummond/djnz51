@@ -867,7 +867,11 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				}
 			}
 			if i.Op == ir.OpIndLoad {
-				indirect(a, here, x, d, width(f.Temps[i.Dst]), false, mask, page, literals)
+				n := width(f.Temps[i.Dst])
+				if i.VAArg && !i.Volatile && i.Atomic == nil {
+					n = demand.need[i.Dst]
+				}
+				indirect(a, here, x, d, n, false, mask, page, literals)
 			} else {
 				indirect(a, here, y, x, width(f.Temps[i.X]), true, mask, page, literals)
 			}

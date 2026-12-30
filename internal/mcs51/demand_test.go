@@ -3,6 +3,8 @@ package mcs51
 import (
 	"strings"
 	"testing"
+
+	"github.com/addrummond/djnz51/internal/ir"
 )
 
 func TestPromotedOctets(t *testing.T) {
@@ -147,5 +149,49 @@ void main(void) {
 				}
 			}
 		}
+	}
+}
+
+func TestCursorDemand(t *testing.T) {
+	// The first load feeds both a dereference and the next cursor value.
+	// Returning the advanced address makes its tag observable too.
+	for _, tc := range []struct {
+		name             string
+		space            spaceMask
+		escape, volatile bool
+		want             int
+	}{
+		{"internal", internalSpace, false, false, 1},
+		{"external", externalSpace, false, false, 1},
+		{"wide", externalSpace | wideExternal, false, false, 2},
+		{"code", codeSpace, false, false, 2},
+		{"mixed", anySpace, false, false, 2},
+		{"escape", internalSpace, true, false, 2},
+		{"volatile", internalSpace, false, true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := ir.Func{Params: []ir.Type{ir.Uint}, Locals: []ir.Global{{Name: "cursor", Type: ir.Uint, Volatile: tc.volatile}},
+				Temps: []ir.Type{ir.Uint, ir.Uint, ir.Uint, ir.Uint, ir.Byte, ir.Uint, ir.Byte},
+				Code: []ir.Inst{
+					{Op: ir.OpParam, Dst: 0},
+					{Op: ir.OpStore, Name: "cursor", X: 0},
+					{Op: ir.OpLoad, Name: "cursor", Dst: 1},
+					{Op: ir.OpConst, Dst: 2, Value: 2},
+					{Op: ir.OpAdd, Dst: 3, X: 1, Y: 2},
+					{Op: ir.OpStore, Name: "cursor", X: 3},
+					{Op: ir.OpIndLoad, Dst: 4, X: 1},
+					{Op: ir.OpLoad, Name: "cursor", Dst: 5},
+					{Op: ir.OpIndLoad, Dst: 6, X: 5},
+					{Op: ir.OpRet, X: 6},
+				}, Ret: ir.Byte}
+			if tc.escape {
+				f.Code[9].X = 5
+				f.Ret = ir.Uint
+			}
+			d := placedDemand(f, nil, map[int]spaceMask{6: tc.space, 8: tc.space})
+			if d.need[3] != tc.want {
+				t.Fatalf("cursor update needs %d bytes, want %d", d.need[3], tc.want)
+			}
+		})
 	}
 }
