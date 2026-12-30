@@ -161,6 +161,7 @@ func (p *Program) placeConstants() {
 			}
 			parts[g.Name] = codePart{g.Name, 0}
 		}
+		delete(p.ImplicitVolatile, g.Name)
 		delete(p.Bools, g.Name)
 		return true
 	})
@@ -314,10 +315,15 @@ func (p *frontend) bindFixedCode(d declaration, address int) bool {
 // promoteTables runs after whole-program pointer specialization. Only
 // indexed reads are admissible. An address stored in another initializer
 // can escape even if no function explicitly takes that address.
-func (p *Program) promoteTables(tls map[string]bool, keepRAM map[string]string) {
+func (p *Program) promoteTables(tls map[string]bool, keepRAM, threadOwners map[string]string) {
 	candidates := map[string]Type{}
 	for _, g := range p.Globals {
-		if !g.Volatile && keepRAM[g.Name] == "" && !tls[g.Name] && !p.ImplicitVolatile[g.Name] &&
+		// Sharing between threads alone does not require writable storage.
+		// Explicit volatile and atomic declarations always stay in RAM.
+		if g.Volatile && !p.ImplicitVolatile[g.Name] {
+			continue
+		}
+		if keepRAM[g.Name] == "" && !tls[g.Name] &&
 			p.RAMRegions[g.Name] == "" && p.Initial[g.Name] != nil {
 			candidates[g.Name] = g.Type
 		}
@@ -330,8 +336,11 @@ func (p *Program) promoteTables(tls map[string]bool, keepRAM map[string]string) 
 	}
 	read := map[string]bool{}
 	for _, f := range p.Funcs {
+		// Preserve implicit volatility for anything shared with an ISR.
+		root := threadOwners[f.Name]
+		thread := root == "main" || slices.Contains(p.ThreadRoots, root)
 		for _, i := range f.Code {
-			if i.Op == OpALoad && !i.Volatile && i.Atomic == nil {
+			if i.Op == OpALoad && !i.Volatile && i.Atomic == nil && (thread || !p.ImplicitVolatile[i.Name]) {
 				read[i.Name] = true
 			} else {
 				delete(candidates, i.Name)

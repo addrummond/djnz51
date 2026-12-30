@@ -241,6 +241,9 @@ when all worker slots are occupied.
   Protect ordinary shared state with synchronization or use
   [C11 atomics](interrupts.md#atomics). Volatile alone cannot make a
   multi-byte update indivisible.
+* Threads can share a single [lookup table in CODE](compiler.md#placement).
+  Even without `const`, an initialized array can qualify if all threads
+  only read it by index and its address never escapes.
 * Use `_Thread_local` or `thread_local` consistently on all declarations
   of the same object. At block scope also specify `static` or `extern`.
   Scalars, pointers, arrays, structs and unions use separate RAM per

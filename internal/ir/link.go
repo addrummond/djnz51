@@ -332,6 +332,7 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 		}
 		prog.hasCycles = false
 	}
+	var threadOwners map[string]string
 	if prog.FirmwareIRQs {
 		// Specialization resolves formal bases before escape analysis.
 		owners, err := prog.entryOwners(files, false)
@@ -339,6 +340,7 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 			return nil, err
 		}
 		if len(prog.ThreadRoots) > 0 {
+			threadOwners = owners
 			if err := prog.checkThreads(owners); err != nil {
 				return nil, err
 			}
@@ -369,9 +371,7 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 	}
 	prog.Warnings = m.warnings
 	prog.pinTables()
-	if len(prog.ThreadRoots) == 0 {
-		prog.promoteTables(m.tls, model.KeepRAM)
-	}
+	prog.promoteTables(m.tls, model.KeepRAM, threadOwners)
 	prog.placeConstants()
 	prog.constants = nil
 	borrowed := prog.borrowedArrays()

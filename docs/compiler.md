@@ -209,11 +209,14 @@ static const unsigned *const channels[] = {&calibration[3], &calibration[0]};
 ```
 
 Both arrays can live in CODE. Removing the second `const` from
-`channels` permits assignment to its pointer slots. In single-threaded
-programs the linker can still place an initialized array in CODE if
-all reachable accesses are indexed reads and its address never escapes.
-This includes tables of pointers. A write to a slot requires RAM.
-The qualification of the pointed-to values stays the same.
+`channels` permits assignment to its pointer slots. The linker can still
+place an initialized array in CODE if its address never escapes and
+every reachable access is an indexed read. Several threads can read
+the same table. A write to a slot in any thread requires RAM. The
+qualification of the pointed-to values stays the same.
+
+This optimization excludes thread-local arrays and arrays shared with
+interrupt handlers.
 
 Volatile and atomic objects, records with volatile or atomic members,
 and objects with a [RAM constraint](porting-from-c51.md#require-a-ram-region-only-when-necessary)
