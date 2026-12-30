@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // Address-taken scalars behave like one-element arrays. Use the same
@@ -113,7 +114,7 @@ func cloneFrame(f *Func) {
 // Propagate concrete bases through the acyclic call graph. Calls with the
 // same bases share code even when the offsets differ. Specialize before
 // placement so each copy sees the actual caller frame and memory spaces.
-func (p *Program) resolvePointers() error {
+func (p *Program) resolvePointers(groups map[string][]string) error {
 	p.addressScalars()
 	// A foreground call and a preempting interrupt must never share
 	// parameter slots, automatic objects or recursive save areas. Include
@@ -188,7 +189,11 @@ func (p *Program) resolvePointers() error {
 		targets := map[string]string{}
 		for j, name := range c.bases {
 			if name != "" {
-				targets[formal(c.name, j)] = name
+				key := formal(c.name, j)
+				targets[key] = name
+				if groups != nil && strings.HasPrefix(name, "literal.") && !slices.Contains(groups[key], name) {
+					groups[key] = append(groups[key], name)
+				}
 				if j < len(f.Arguments) {
 					f.Arguments[j].Base = name
 				}

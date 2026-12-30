@@ -80,3 +80,30 @@ func TestAvailableArithmetic(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestAvailableCodeLookup(t *testing.T) {
+	for _, tc := range []struct {
+		between string
+		want    int
+	}{
+		{"", 1}, {"i++;", 2},
+	} {
+		p := mustParseIR(t, `const unsigned char table[]={4,5,6};
+   volatile unsigned char input,out;
+   void main(void){unsigned char i=input;if(table[i]){`+tc.between+`out=table[i];}}`)
+		q, _ := p.ReuseValues()
+		m := newMachine(q)
+		n := 0
+		for _, i := range m.funcs["main"].Code {
+			if i.Op == OpLookup {
+				n++
+			}
+		}
+		if n != tc.want {
+			t.Fatalf("%q: %d lookups, want %d", tc.between, n, tc.want)
+		}
+		if _, err := m.run("main"); err != nil || m.mem["out"] != uint64(3+tc.want) {
+			t.Fatal(err, m.mem)
+		}
+	}
+}

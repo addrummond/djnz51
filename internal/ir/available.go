@@ -167,6 +167,10 @@ func (m *MemoryValues) analyze(f Func, matches map[int]int, replace map[int]int)
 			}
 		case OpStore:
 			forget(map[string]bool{i.Name: true})
+		case OpLookup:
+			if !i.Volatile && i.Atomic == nil {
+				key = expressionKey{op: OpLookup, name: i.Name, x: numbers[i.X], wide: i.WideIndex}
+			}
 		case OpAStore, OpALoad:
 			idx, id := i.X, i.Dst
 			if i.Op == OpAStore {
@@ -191,7 +195,7 @@ func (m *MemoryValues) analyze(f Func, matches map[int]int, replace map[int]int)
 		key.typ = f.Temps[i.Dst]
 		if t, ok := a[key]; ok {
 			numbers[i.Dst] = t.id
-			if replace != nil && (i.Op == OpALoad || i.Op == OpMul || i.Op == OpDiv || i.Op == OpMod || i.Op == OpShl || i.Op == OpShr) {
+			if replace != nil && (i.Op == OpLookup || i.Op == OpALoad || i.Op == OpMul || i.Op == OpDiv || i.Op == OpMod || i.Op == OpShl || i.Op == OpShr) {
 				replace[i.Dst] = t.id
 			}
 		} else {

@@ -236,6 +236,38 @@ void main(void) {
 	}
 }
 
+// The transport can resume after a rejected byte. Each puts must stop
+// immediately on EOF, even when the next byte would succeed.
+func TestPutsEarlyError(t *testing.T) {
+	m := deviceMachine(t, "efm8sb10f8g", `
+#include <stdio.h>
+volatile unsigned char reject;
+unsigned char used, output[16], failed;
+[[djnz51::putchar]] int send(int c) {
+    if ((unsigned char)c == reject) return EOF;
+    output[used++] = c;
+    return (unsigned char)c;
+}
+void main(void) {
+    failed = puts("abc") == EOF;
+    failed += puts("xyz") == EOF;
+}`)
+	for _, tc := range []struct {
+		reject byte
+		output string
+		failed uint64
+	}{
+		{'b', "axyz\n", 1}, {'z', "abc\nxy", 1}, {'\n', "abcxyz", 2}, {0, "abc\nxyz\n", 0},
+	} {
+		m.start()
+		m.write("reject", uint64(tc.reject))
+		m.until("@halt")
+		if got := string(m.slot("output")[:m.read("used")]); got != tc.output || m.read("failed") != tc.failed {
+			t.Fatalf("reject %q: got %q, %d failures", tc.reject, got, m.read("failed"))
+		}
+	}
+}
+
 func TestStdioInputOutput(t *testing.T) {
 	m := deviceMachine(t, "efm8sb10f8g", `
 #include <stdio.h>

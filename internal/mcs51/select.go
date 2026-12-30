@@ -127,6 +127,10 @@ func selectCode(f ir.Func, locations map[string]place.Location, volatile map[str
 		case ir.OpAsm, ir.OpStore, ir.OpAStore, ir.OpIndStore:
 			barrier = pc
 		case ir.OpCall:
+			// A discarded result needs no slot or copy from the return registers.
+			if i.Dst >= 0 && uses[i.Dst] == 0 {
+				p.folded[i.Dst] = true
+			}
 			// Argument setup reads from fixed locals and globals before
 			// entering the callee. Its frame cannot overlap those objects.
 			barrier = pc + 1

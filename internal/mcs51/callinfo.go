@@ -16,6 +16,7 @@ type accumulatorABI struct{ input, lane, output int }
 type PointerArgument struct {
 	Index                      int
 	Name, Base, OffsetLocation string
+	OffsetBytes                int `json:",omitempty"`
 }
 
 type Convention struct {
@@ -92,6 +93,9 @@ func describeCalls(p *ir.Program, slots map[string]frame, borrowed borrowedParam
 				binding := PointerArgument{Index: len(info.Arguments), Name: a.Name, Base: raw}
 				if j >= 0 {
 					binding.OffsetLocation = loc
+					if !a.Constant {
+						binding.OffsetBytes = f.Params[j].Width()
+					}
 				}
 				info.Pointers = append(info.Pointers, binding)
 				base := params[raw]

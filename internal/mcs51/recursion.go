@@ -24,10 +24,9 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 		defer memo.stats.search.measure()()
 	}
 	if len(p.ThreadRoots) > 0 {
-		build := func(t *ir.Program) (Output, error) { return memo.measureThreads(t, trial) }
-		out, err := sizeRecursion(q, build)
+		out, err := memo.measureThreadProgram(q, trial)
 		for _, t := range memo.tableVariants(q, trial) {
-			opt, fail := sizeRecursion(t, build)
+			opt, fail := memo.measureThreadProgram(t, trial)
 			if fail == nil && (err != nil || compareImages(opt, out) < 0) {
 				out, err = opt, nil
 			}
@@ -121,6 +120,9 @@ func (memo *searchMemo) comparePrograms(p, q *ir.Program, trial bool) (Output, e
 		variants = append(variants, shared)
 	}
 	variants = append(variants, memo.tableVariants(q, trial)...)
+	if compact := bits.ByteArguments(); compact != bits {
+		variants = append(variants, compact)
+	}
 	if bits != q {
 		variants = append(variants, bits)
 	}
