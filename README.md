@@ -11,7 +11,7 @@ Raspberry Pi, or the [official
 programmer](https://www.silabs.com/development-tools/wireless/simplicity-link-debugger).
 
 [Try the simulator in your browser](https://addrummond.github.io/djnz51/).
-Click **Simulator**, then **Run** to watch two C11 threads calculate the
+Click 'Simulator', then 'Run' to watch two C11 threads calculate the
 digits of π and e on a simulated EFM8SB1. The console shows `Done.` when
 both reach twelve decimal places.
 
@@ -21,7 +21,7 @@ reasonable to do so. You no longer have to worry about memory space
 annotations, choosing between memory models, or other idiosyncrasies of
 toolchains stuck in the 1980s. While the inherent limitations of small 8051
 microcontrollers remain, the overall C programming experience is quite
-"normal", and rather close to that provided by AVR or ARM microcontrollers.
+'normal', and rather close to that provided by AVR or ARM microcontrollers.
 
 The compiler currently supports the Silicon Labs
 [EFM8BB31F64G](https://www.silabs.com/documents/public/data-sheets/efm8bb3-datasheet.pdf),
