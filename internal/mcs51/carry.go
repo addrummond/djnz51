@@ -26,7 +26,7 @@ func carryLive(nodes []node, lookup func(*node) (int, bool)) []bool {
 	solveLive(live, func(e branchEdge) bool { return live[e.to] && !live[e.from] }, func(j int) (bool, int) {
 		n := &nodes[j]
 		v := live[j+1]
-		if n.kind == labelNode {
+		if n.kind == labelNode || n.preservesRegisters {
 			return v, -1
 		}
 		switch carryBehavior(n.op) {

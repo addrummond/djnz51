@@ -15,6 +15,15 @@ import (
 func (memo *searchMemo) measureThreadProgram(p *ir.Program, trial bool) (Output, error) {
 	build := func(t *ir.Program) (Output, error) { return memo.measureThreads(t, trial) }
 	base, err := sizeRecursion(p, build)
+	try := func(q *ir.Program, mappings ...[]int) {
+		opt, fail := sizeRecursion(q, build)
+		if fail == nil && (err != nil || compareImages(opt, base) < 0) {
+			for _, mapping := range mappings {
+				remapMain(opt, mapping)
+			}
+			base, err = opt, nil
+		}
+	}
 	bits, fail := p.PropagateBits()
 	if fail != nil {
 		return Output{}, fail
@@ -22,12 +31,32 @@ func (memo *searchMemo) measureThreadProgram(p *ir.Program, trial bool) (Output,
 	compact := bits.ByteArguments()
 	reused, pcs := compact.ReuseValues()
 	if reused != p {
-		opt, fail := sizeRecursion(reused, build)
-		if fail == nil && (err != nil || compareImages(opt, base) < 0) {
-			remapMain(opt, pcs)
-			remapMain(opt, compact.MainMapping)
-			return opt, nil
+		try(reused, pcs, compact.MainMapping)
+	}
+
+	specialized, fail := p.ThreadFacts()
+	if fail != nil {
+		return Output{}, fail
+	}
+	optimize := func(specialized *ir.Program) {
+		compact := specialized.OptimizeLoopValues().ByteArguments()
+		reused, pcs := compact.ReuseValues()
+		if reused != p {
+			try(reused, pcs, compact.MainMapping)
 		}
+		forwarded, mapping := reused.ForwardPrivateValues()
+		if forwarded != reused {
+			try(forwarded, mapping, pcs, compact.MainMapping)
+		}
+		if arrays := forwarded.ThreadArrayArguments(); arrays != forwarded {
+			try(arrays, arrays.MainMapping, mapping, pcs, compact.MainMapping)
+		}
+	}
+	optimize(specialized)
+	if fields, fail := specialized.FoldFields(); fail != nil {
+		return Output{}, fail
+	} else if fields != specialized {
+		optimize(fields)
 	}
 	return base, err
 }
@@ -134,6 +163,13 @@ func shareThreadCode(p *ir.Program, allowBarriers bool) *ir.Program {
 	}
 	q := *p
 	q.Funcs = slices.Clone(p.Funcs)
+	stable := map[string]bool{}
+	for _, g := range p.Globals {
+		stable[g.Name] = true
+	}
+	for _, t := range p.Tables {
+		stable[t.Name] = true
+	}
 	owners := map[string]string{}
 	replace := map[string]string{}
 	groups := map[string][]int{}
@@ -165,7 +201,7 @@ func shareThreadCode(p *ir.Program, allowBarriers bool) *ir.Program {
 		key, _, _ := strings.Cut(name, ".irq")
 		for _, k := range groups[key] {
 			other := &q.Funcs[k]
-			if owners[other.Name] != root && sameThreadBody(*other, *f, allowBarriers) {
+			if owners[other.Name] != root && sameThreadBody(*other, *f, allowBarriers, stable) {
 				replace[name] = other.Name
 				other.SharedFrame = true
 				return
@@ -187,7 +223,7 @@ func shareThreadCode(p *ir.Program, allowBarriers bool) *ir.Program {
 // Only private names may differ. In particular, a reference to TLS or a
 // different specialized base must keep its own code. Addresses into the
 // swapped window must never be observable by another thread.
-func sameThreadBody(a, b ir.Func, allowBarriers bool) bool {
+func sameThreadBody(a, b ir.Func, allowBarriers bool, stable map[string]bool) bool {
 	if a.Ret != b.Ret || !slices.Equal(a.Params, b.Params) || !slices.Equal(a.Temps, b.Temps) ||
 		len(a.Code) != len(b.Code) || len(a.Locals) != len(b.Locals) || len(a.Objects) != len(b.Objects) {
 		return false
@@ -221,7 +257,9 @@ func sameThreadBody(a, b ir.Func, allowBarriers bool) bool {
 				return false
 			}
 		}
-		if i.Op == ir.OpAddr || i.Region != nil {
+		// Identical static addresses survive a frame exchange. Check
+		// before renaming so an automatic address can never match.
+		if i.Op == ir.OpAddr && !stable[i.Name] || i.Region != nil {
 			return false
 		}
 		for _, base := range i.Bases {

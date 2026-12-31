@@ -78,7 +78,7 @@ func checkThreadLatency(t *testing.T, fast bool) {
 		c.SetDirect(0xa8, 0x8a)
 		c.SetDirect(0x88, 32)
 		c.PC = 0x7777
-		at := s.Slots[0].XDATA
+		at := s.Slots[0].XDATA + s.SharedBytes
 		c.XRAM[at] = byte(n)
 		c.XRAM[at+n-15] = 0x77
 		c.XRAM[at+n-14] = 0x77
@@ -350,9 +350,22 @@ func TestThreadReservations(t *testing.T) {
 	if c.Direct(0xa8) != 0xa0 || c.Direct(0x8e) != 0x10 || c.Direct(0xc8) != 4 || (65536-reload)*s.TickHz != 2500000 {
 		t.Fatalf("wrong internal Timer 2 configuration, reload %x", reload)
 	}
-	opts.Target.XDATABytes = m.Placement.ExternalEnd - 1
-	if _, err = CompileFilesWithOptions(files, nil, nil, opts); err == nil || !strings.Contains(err.Error(), "XDATA") {
-		t.Fatalf("image overflow: %v", err)
+	// Another layout may fit when the cheapest flash image does not.
+	// Check each successful reservation, then try one byte less.
+	for limit := m.Placement.ExternalEnd - 1; ; {
+		opts.Target.XDATABytes = limit
+		smaller, fail := CompileFilesWithOptions(files, nil, nil, opts)
+		if fail != nil {
+			if !strings.Contains(fail.Error(), "XDATA") {
+				t.Fatal(fail)
+			}
+			break
+		}
+		end := smaller.Map.Placement.ExternalEnd
+		if end > limit || end <= s.SwitchBytes {
+			t.Fatalf("invalid reservation %d for %d bytes", end, limit)
+		}
+		limit = end - 1
 	}
 	for _, bad := range []Options{{}, {Threads: 1}, {Threads: 17}} {
 		if _, err := bad.threadRuntime(); err == nil {
@@ -531,11 +544,19 @@ func TestThreadStressImages(t *testing.T) {
 			if tc.file == "digits.c" {
 				// The format interpreter should specialize without expanding
 				// every diagnostic string into separate putchar calls.
-				if len(out.Image) > 4050 {
+				if len(out.Image) > 3350 {
 					t.Fatalf("digits image grew to %d bytes", len(out.Image))
 				}
 				if out.Map.Scheduler.SharedBytes == 0 || out.Map.FunctionBytes["vprintf.irq1"] != 0 {
 					t.Fatal("expected one shared formatter")
+				}
+				if out.Map.FunctionBytes["divide"] == 0 || out.Map.FunctionBytes["divide.irq1"] != 0 || out.Map.FunctionBytes["cnd_wait.irq1"] != 0 {
+					t.Fatal("expected shared division and condition wait bodies")
+				}
+				// The only mutex is plain. Leave room for layout changes
+				// while guarding against a return of the recursive path.
+				if n := out.Map.FunctionBytes["mtx_trylock"]; n > 50 {
+					t.Fatalf("plain mutex trylock grew to %d bytes", n)
 				}
 				if n := out.Map.FunctionBytes["vprintf"]; n > 150 {
 					t.Fatalf("specialized formatter grew to %d bytes", n)

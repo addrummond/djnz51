@@ -68,3 +68,31 @@ func TestOrderedLiteralBoundaries(t *testing.T) {
 	}
 	runStorage(t, src, out, in[:], want[:])
 }
+
+func TestPromotedSumBranch(t *testing.T) {
+	const src = `
+    volatile unsigned char command,sample,response;
+    unsigned char above(unsigned char x, unsigned char y) {
+        if (x > y + 2) return 11;
+        return 22;
+    }
+    void main(void) {
+        for (;;) {
+            if (command == 3) for (;;) {}
+            response=above(255,sample);
+        }
+    }`
+	out, err := Compile([]byte(src), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in, want [256]byte
+	for j := range in {
+		in[j] = byte(j)
+		want[j] = 22
+		if j+2 < 255 {
+			want[j] = 11
+		}
+	}
+	runStorage(t, src, out, in[:], want[:])
+}

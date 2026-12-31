@@ -638,14 +638,6 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	var lst string
 	if m.Scheduler != nil {
 		emitScheduler(&a, m, p)
-		// Share identical machine tails only after all asynchronous
-		// entry labels are bound. Never outline the copy loops.
-		foldTails(&a, hot)
-		for j := range a.nodes {
-			if a.nodes[j].op == opLCALL {
-				a.nodes[j].op = opCALL
-			}
-		}
 	} else if trimInterruptSaves(&a, m.Interrupts) {
 		if memo != nil && memo.survey && memo.scores.previous != nil && !registers && extra == 0 && len(hot) == 0 {
 			if key, ok := a.probeKey(eligible, m); ok {
@@ -669,7 +661,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	normal := func() {
 		if err == nil {
 			if m.Scheduler != nil {
-				img, labels, lst, err = a.Build()
+				img, labels, lst, err = a.buildThreaded(eligible, hot, m, memo)
 				return
 			}
 			img, labels, lst, err = a.buildOutlined(eligible, hot, m, memo, limit)
@@ -910,7 +902,9 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 			access(a, fr.literals, m.Locations[i.Name], d, -1, w, false, false)
 		case ir.OpStore:
 			if m.Scheduler != nil && (i.Name == "__switch_request" || i.Name == "__exit_request") {
+				// A resumed thread gets its original register image back.
 				a.jump(opLCALL, "@"+i.Name)
+				a.nodes[len(a.nodes)-1].preservesRegisters = true
 				break
 			}
 			// An incoming wide argument may already occupy its local.
@@ -1113,6 +1107,22 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				}
 			}
 		case ir.OpAdd, ir.OpSub:
+			if p.sumTests[pc] && demand.bytePair(i) {
+				// If the sum overflows it cannot be less than a byte.
+				// Otherwise carry is already clear for the subtraction.
+				other := slot(f.Code[pc+1].X)
+				end := label(f.Code[pc+3].Target)
+				for range 3 {
+					pc++
+					a.sourceLabel(label(pc))
+				}
+				a.emit(opMOVAD, x)
+				a.emit(opADD, y)
+				a.jump(opJC, end)
+				a.emit(opSUBB, other)
+				a.jump(opJNC, end)
+				continue
+			}
 			lo, hi := opADD, opADDC
 			n := demand.need[i.Dst]
 			if i.Op == ir.OpSub {

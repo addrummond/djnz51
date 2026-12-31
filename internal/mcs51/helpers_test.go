@@ -54,3 +54,33 @@ func TestHelperDepth(t *testing.T) {
 		t.Fatal(m.StackPath, frames)
 	}
 }
+
+func TestSharedHelperRoom(t *testing.T) {
+	// The shared leaf is on the deepest path in one root and a side
+	// path in the other. Neither traversal order permits an extra call.
+	for _, deep := range []string{"main", "worker", "both"} {
+		function := func(name string, calls ...string) ir.Func {
+			f := ir.Func{Name: name}
+			for _, call := range calls {
+				f.Code = append(f.Code, ir.Inst{Op: ir.OpCall, Name: call, Dst: -1})
+			}
+			f.Code = append(f.Code, ir.Inst{Op: ir.OpRet, X: -1})
+			return f
+		}
+		leaf := function("leaf")
+		leaf.SharedFrame = true
+		p := &ir.Program{ThreadRoots: []string{"worker"}, Funcs: []ir.Func{leaf}}
+		for _, root := range []string{"main", "worker"} {
+			calls := []string{"leaf"}
+			if deep == root || deep == "both" {
+				calls = append(calls, root+".via")
+				p.Funcs = append(p.Funcs, function(root+".via", root+".bottom"), function(root+".bottom"))
+			}
+			p.Funcs = append(p.Funcs, function(root, calls...))
+		}
+		_, frames := allocate(p, nil, 8, false, nil)
+		if frames["leaf"].helperRoom != (deep == "both") {
+			t.Fatalf("deep path in %s: %+v", deep, frames["leaf"])
+		}
+	}
+}

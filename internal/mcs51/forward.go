@@ -11,6 +11,9 @@ func liveBefore(n node, live byte) byte {
 	case opINLINE:
 		return live | byte(n.inline.reads[0])&0xfc
 	case opLCALL, opCALL:
+		if n.preservesRegisters {
+			return live
+		}
 		return 0x38 | n.callLive
 	case opRET:
 		return 0xf0 | n.callLive

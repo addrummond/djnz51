@@ -286,7 +286,7 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 	type vertex struct {
 		start, end          int
 		base, depth, parent int
-		seen                bool
+		seen, noHelperRoom  bool
 	}
 	vertices := make([]vertex, len(p.Funcs))
 	ids := make(map[string]int, len(vertices))
@@ -400,6 +400,7 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 			name := p.Funcs[id].Name
 			fr := frames[name]
 			fr.helperRoom = v.depth < vertices[deepest].depth || p.FirmwareIRQs && root != "main" && len(p.ThreadRoots) == 0
+			v.noHelperRoom = v.noHelperRoom || !fr.helperRoom
 			frames[name] = fr
 		}
 		path := make([]string, vertices[deepest].depth)
@@ -465,7 +466,8 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 			start := m.RAM - h
 			m.FrameBase[f.Name] = start
 			fr, _ := layoutFrame(f, plans[f.Name], start, vertices[id].start == vertices[id].end)
-			fr.helperRoom = false
+			// A shared callee must fit the smallest slack of all its callers.
+			fr.helperRoom = !vertices[id].noHelperRoom
 			frames[f.Name] = fr
 			if reuse {
 				m.CallFloor[f.Name] = fr.keep

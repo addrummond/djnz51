@@ -123,6 +123,14 @@ func (memo *searchMemo) comparePrograms(p, q *ir.Program, trial bool) (Output, e
 	if compact := bits.ByteArguments(); compact != bits {
 		variants = append(variants, compact)
 	}
+	if fields, err := bits.FoldFields(); err != nil {
+		return Output{}, err
+	} else if fields != bits {
+		variants = append(variants, fields)
+	}
+	if loops := bits.OptimizeLoopValues(); loops != bits {
+		variants = append(variants, loops)
+	}
 	if bits != q {
 		variants = append(variants, bits)
 	}

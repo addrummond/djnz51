@@ -489,3 +489,31 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 	}
 	return img, labels, lst, err
 }
+
+// Bind asynchronous entry points before sharing machine code. Only C
+// bodies with room for one return address on every incoming path may
+// supply runs. The dispatcher and its stack copies have no such entry.
+func (a *Asm) buildThreaded(eligible map[string]bool, hot hotSet, m Map, memo *searchMemo) (ihex.Image, map[string]int, string, error) {
+	link := func(b *Asm) (ihex.Image, map[string]int, string, error) {
+		foldTails(b, hot)
+		for j := range b.nodes {
+			if b.nodes[j].op == opLCALL {
+				b.nodes[j].op = opCALL
+			}
+		}
+		return b.Build()
+	}
+	delete(eligible, m.Scheduler.TickHandler)
+	if len(eligible) == 0 {
+		return link(a)
+	}
+	other := Asm{nodes: append(borrowNodes(len(a.nodes)), a.nodes...), multi: a.multi}
+	defer other.releaseNodes()
+	memo.outlineCalls(&other, eligible, 2, false)
+	img, labels, lst, err := link(a)
+	small, syms, listing, fail := link(&other)
+	if fail == nil && (err != nil || compareImages(Output{Map: m, Image: small}, Output{Map: m, Image: img}) < 0) {
+		return small, syms, listing, nil
+	}
+	return img, labels, lst, err
+}

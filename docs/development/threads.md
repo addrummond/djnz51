@@ -39,8 +39,10 @@ slot only after saving its callback and argument. First dispatch starts
 at its dedicated root with an empty hardware stack. All subsequent
 dispatches restore a saved PC. The compiler specializes each root before
 recursion lowering. [Placement](../../internal/mcs51/frames.go) bounds
-call depth after inlining. Shared arithmetic helpers may use slack below
-the deepest call. [The independent graph walk](../../internal/mcs51/interrupt.go)
+call depth after inlining. Arithmetic and outlined helpers can use
+one return address within the reserved depth. For a shared function
+every incoming slot must have room. The outliner excludes the tick
+handler and the dispatcher and never nests new calls. [The independent graph walk](../../internal/mcs51/interrupt.go)
 checks the frame ranges, image sizes and nested stack reservation.
 
 [The switch](../../internal/mcs51/threads.go) saves PSW, ACC, B, DPTR,
@@ -55,6 +57,13 @@ range. A tick while busy still advances sleepers and the incoming slice.
 If the slice expires another switch can occur on the next tick after
 restore. The dispatcher clears the guard with EA masked and returns
 through RET. Keeping the same slot skips both copies.
+
+Lowering marks voluntary switch and blocking calls as preserving
+registers. Both register liveness passes and the carry analysis pass
+live values through to the resumed instruction. A normal C wrapper
+still follows the usual calling convention. The linker omits private
+join results and waiter records when no join is reachable, and omits
+detach flags when no detach is reachable.
 
 With two slots the scheduler reserves one XDATA buffer sized for the
 larger image. On a switch, each byte passes through `MOVX A,@DPTR`,
@@ -74,6 +83,13 @@ renaming private locals and redirecting calls. Different TLS references,
 user assembly, recursion and functions that expose addresses into
 their frame prevent merging. Compiler atomics, scheduler locks and the
 semihosting trap may merge when their instructions and bindings match.
+
+Identical addresses of static objects can be used by shared bodies.
+For a helper indexing one thread-local byte array, the compiler also
+[tries an extra pointer argument](../../internal/ir/thread_arrays.go).
+The caller supplies its own array and the backend checks all incoming
+memory spaces. This leaves the array in its slot and allows the code
+to share a frame. The comparison includes the calls and pointer setup.
 
 Shared functions use a common region of direct RAM below the scheduler
 state. Each saved image includes a copy of this region in XDATA

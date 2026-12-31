@@ -365,6 +365,7 @@ func (memo *searchMemo) forwardSlots(p *ir.Program, best Output, trial bool, hot
 			try(source.ForwardScalars(func(n string) bool { return loc[n].Space == place.XDATA || loc[n].Space == place.IDATA }))
 		}
 		try(source.ForwardScalars(nil))
+		try(source.ForwardPrivateValues())
 	}
 	try(source.ReuseValues())
 	return best

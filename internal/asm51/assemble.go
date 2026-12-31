@@ -218,3 +218,14 @@ func assemble(lines []string, scratch int) ([]Row, error) {
 	}
 	return rows, nil
 }
+
+// UsesIndirectMemory reports whether a block may access storage outside
+// its declared operands. Direct addresses are limited to SFRs and scratch.
+func (b *Block) UsesIndirectMemory() bool {
+	for _, row := range b.Rows {
+		if len(row.Bytes) > 0 && strings.Contains(Form(row.Bytes[0]), "@") {
+			return true
+		}
+	}
+	return false
+}

@@ -239,6 +239,9 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 		case opRET:
 			v = byteSet{uint64(returns[j])}
 		case opCALL, opLCALL:
+			if n.preservesRegisters {
+				return v, -1
+			}
 			if info.slots != nil {
 				v[0] &^= 255
 				v.exclude(acc)

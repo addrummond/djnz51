@@ -424,8 +424,30 @@ upper bound can constrain a later read of the same scalar, including
 a read in a switch case. Calls invalidate these facts for globals.
 A condition is true if any bit is known to be set. A comparison for equality is false
 if even one bit must differ. Callees inherit only argument bits shared
-by all reachable calls. Threaded builds leave inputs unconstrained so
-different entry points can still share identical helper bodies.
+by all reachable calls. Threaded builds compare unconstrained inputs with a
+candidate that propagates arguments into functions without thread copies.
+It also folds calls to the scheduler's `thrd_current()` inside a known
+slot. Interrupt handlers can run in any slot.
+
+[Struct field propagation](../../internal/ir/fields.go) follows addresses
+of global structs through constant offsets, private scalar slots and calls.
+When all paths agree on a member and the access type matches, the compiler
+can use a direct load or store. It can also replace a read with the startup
+value if every store preserves that value across all threads and interrupt
+handlers. An unresolved indirect store blocks constant folding for all
+members. Explicitly volatile reads remain observable. Both searches compare
+the resulting linked image with the original candidate.
+
+[Loop rewrites](../../internal/ir/loop_values.go) move generated floating-point
+conversions of immutable parameters ahead of counted loops. Matching
+conversions share one private value. A comparison stored into a private
+byte and immediately tested can branch directly, setting the byte to zero
+before the test and to one on the true path. The ordinary code remains a
+candidate because longer live ranges can increase frame pressure.
+
+For `x + y < z` with three unsigned bytes promoted to integers, a carry
+from the low-byte sum proves the comparison false. On the other path
+carry is clear, so the 8051 can use `SUBB` on the low bytes directly.
 
 A reverse traversal starts with unknown inputs and intersects the known
 bits at every reachable integer return. Callers can use the result to
@@ -942,6 +964,12 @@ selection and linking. Since different helpers can move entire groups of
 functions between pages, this final trial explores estimated page shifts
 of up to 64 bytes in either direction. The original image wins ties.
 Builds with a speed report skip the scheduling trial.
+
+[Scalar forwarding](../../internal/ir/forward_scalar.go) can retain a
+temporary across a call when every read of a private local has a matching
+store in the same block. The allocator must preserve that temporary
+through argument setup and the call. Volatile, atomic, address-taken and
+aggregate storage are excluded.
 
 Each candidate uses the callee's actual argument locations to determine
 which bytes must survive until a call. By default, byte arguments in

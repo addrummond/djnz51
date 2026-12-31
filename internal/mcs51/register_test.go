@@ -200,3 +200,35 @@ func TestRegisterUpdates(t *testing.T) {
 		}
 	}
 }
+
+func TestPreservingCallLiveness(t *testing.T) {
+	for _, preserve := range []bool{false, true} {
+		var a Asm
+		a.Emit("MOVRI", 2, 77)
+		a.Emit("MOVAI", 19)
+		a.Jump("LCALL", "opaque")
+		a.nodes[2].preservesRegisters = preserve
+		a.Emit("MOVDR", 10, 2)
+		a.Emit("MOVDA", 11)
+		a.Emit("RLC")
+		a.Emit("MOVDA", 12)
+		a.Emit("RET")
+		if got := liveBefore(a.nodes[2], 1<<2); (got&(1<<2) != 0) != preserve {
+			t.Fatalf("register mask %x for preserve=%v", got, preserve)
+		}
+		carry := carryLive(a.nodes, func(*node) (int, bool) { return 0, false })
+		if carry[2] != preserve {
+			t.Fatalf("carry live=%v for preserve=%v", carry[2], preserve)
+		}
+		reduceMoves(&a, &ir.Program{}, Map{RAM: 32, FrameBase: map[string]int{"opaque": 32}, Placement: place.Result{DirectEnd: 32}})
+		for _, op := range []opcode{opMOVRI, opMOVAI} {
+			found := false
+			for _, n := range a.nodes {
+				found = found || n.op == op
+			}
+			if found != preserve {
+				t.Fatalf("%s for preserve=%v: %v", op, preserve, a.nodes)
+			}
+		}
+	}
+}

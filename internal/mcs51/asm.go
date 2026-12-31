@@ -61,6 +61,8 @@ type node struct {
 	longBranch bool
 	pageBranch bool
 	org        int
+
+	preservesRegisters bool // Call restores bank registers, ACC and carry on return.
 }
 
 // Asm is a small, zero-value-ready 8051 assembler.

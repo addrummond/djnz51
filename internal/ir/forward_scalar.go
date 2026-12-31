@@ -21,7 +21,7 @@ func (p *Program) PrivateScalars() map[string]string {
 	}
 	for _, f := range p.Funcs {
 		for _, i := range f.Code {
-			if i.Name != "" && (i.Op != OpLoad && i.Op != OpStore || owner[i.Name] != f.Name) {
+			if i.Name != "" && (i.Volatile || i.Atomic != nil || i.Op != OpLoad && i.Op != OpStore || owner[i.Name] != f.Name) {
 				delete(owner, i.Name)
 			}
 			for _, base := range i.Bases {
@@ -36,6 +36,16 @@ func (p *Program) PrivateScalars() map[string]string {
 // temporary from the same basic block. Keep the original producer, including
 // any side effects. A jump into the block invalidates the available values.
 func (p *Program) ForwardScalars(eligible func(string) bool) (*Program, []int) {
+	return p.forwardScalars(eligible, false)
+}
+
+// ForwardPrivateValues also allows a private temporary to span a call.
+// The callee cannot access the slot and the allocator preserves live inputs.
+func (p *Program) ForwardPrivateValues() (*Program, []int) {
+	return p.forwardScalars(nil, true)
+}
+
+func (p *Program) forwardScalars(eligible func(string) bool, across bool) (*Program, []int) {
 	owner := p.PrivateScalars()
 	var q *Program
 	var pcs []int
@@ -56,7 +66,11 @@ func (p *Program) ForwardScalars(eligible func(string) bool) (*Program, []int) {
 				clear(values)
 			}
 			switch i.Op {
-			case OpJmp, OpJz, OpRet, OpAsm, OpCall:
+			case OpCall:
+				if !across {
+					clear(values)
+				}
+			case OpJmp, OpJz, OpRet, OpAsm:
 				clear(values)
 			case OpStore:
 				values[i.Name] = i.X

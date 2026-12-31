@@ -19,6 +19,7 @@ type plan struct {
 	at              map[int]selection
 	folded          []bool
 	direct          map[int]string
+	sumTests        map[int]bool
 }
 
 func selectCode(f ir.Func, locations map[string]place.Location, volatile map[string]bool) plan {
@@ -104,6 +105,24 @@ func selectCode(f ir.Func, locations map[string]place.Location, volatile map[str
 			if i.Dst < 0 || uses[i.Dst] != 1 {
 				break
 			}
+		}
+	}
+	// A sum compared with a promoted byte may only need the low
+	// lane and carry. Lowering checks the final operand bounds.
+	for pc, i := range f.Code {
+		if i.Op != ir.OpAdd || pc+3 >= len(f.Code) || uses[i.Dst] != 1 || p.folded[i.Dst] {
+			continue
+		}
+		conv, cmp, jump := f.Code[pc+1], f.Code[pc+2], f.Code[pc+3]
+		if conv.Op != ir.OpConv || f.Temps[conv.X] != ir.Byte || uses[conv.Dst] != 1 || p.folded[conv.Dst] ||
+			jump.Op != ir.OpJz || jump.X != cmp.Dst {
+			continue
+		}
+		if cmp.Op == ir.OpLt && cmp.X == i.Dst && cmp.Y == conv.Dst || cmp.Op == ir.OpGt && cmp.Y == i.Dst && cmp.X == conv.Dst {
+			if p.sumTests == nil {
+				p.sumTests = map[int]bool{}
+			}
+			p.sumTests[pc] = true
 		}
 	}
 	fuseUpdates(f, p, leaders, volatile)

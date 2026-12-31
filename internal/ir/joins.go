@@ -11,6 +11,14 @@ import (
 // callers. The linked call graph is acyclic, so visit every caller before
 // using any argument facts in its callees.
 func (p *Program) PropagateBits() (*Program, error) {
+	return p.propagateBits(false)
+}
+
+// ThreadFacts uses the disjoint call graphs before frame sharing. Price
+// this separately because different constants can prevent a later merge.
+func (p *Program) ThreadFacts() (*Program, error) { return p.propagateBits(true) }
+
+func (p *Program) propagateBits(threadFacts bool) (*Program, error) {
 	e := newEvaluator(p)
 	// Only the table specialization candidate keys the linked cache on
 	// values loaded from CODE. Keep ordinary table payloads patchable.
@@ -38,11 +46,21 @@ func (p *Program) PropagateBits() (*Program, error) {
 	e.summarizeReturns(p, order)
 	args := map[string][]knownBits{}
 	changed := q.foldFullWidthOffsets()
+	var clones map[string]bool
+	if threadFacts {
+		var folded bool
+		var err error
+		clones, folded, err = q.specializeSlots()
+		if err != nil {
+			return nil, err
+		}
+		changed = changed || folded
+	}
 	for _, j := range order {
 		f := &q.Funcs[j]
 		// Thread-specific input constants can split otherwise identical
 		// helper bodies and prevent sharing their saved frames.
-		if len(p.ThreadRoots) > 0 {
+		if len(p.ThreadRoots) > 0 && (!threadFacts || clones[f.Name]) {
 			args[f.Name] = make([]knownBits, len(f.Params))
 		}
 		edges := map[int]int{}
@@ -56,7 +74,7 @@ func (p *Program) PropagateBits() (*Program, error) {
 			values, live = e.flow(f, args[f.Name], globals)
 			changed = true
 		}
-		if len(p.ThreadRoots) == 0 {
+		if len(p.ThreadRoots) == 0 || threadFacts {
 			joinCallArgs(args, f, values, live, false)
 		}
 		if values != nil && e.simplifyBits(f, values, live, &q) {

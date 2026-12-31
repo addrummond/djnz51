@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -204,6 +205,33 @@ func (p *Program) trimThreadRuntime(live map[string]bool) {
 // library generator state are eligible. The assembly dispatcher owns
 // the external state and current slot even without a worker.
 func (p *Program) trimRuntimeStorage(prefix string) {
+	if len(p.ThreadRoots) != 0 {
+		// Only join reads the saved result or registers a waiter. Only
+		// detach can set the detached flag. The arrays are private to the
+		// generated unit and initialized to zero on startup.
+		unused := map[string]bool{prefix + "result": true, prefix + "joiner": true, prefix + "detached": true}
+		for _, f := range p.Funcs {
+			switch f.Name {
+			case "thrd_join":
+				delete(unused, prefix+"result")
+				delete(unused, prefix+"joiner")
+			case "thrd_detach":
+				delete(unused, prefix+"detached")
+			}
+		}
+		for j := range p.Funcs {
+			f := &p.Funcs[j]
+			if f.Name != "thrd_exit" && f.Name != "thrd_create" && f.Name != "thrd_join" && f.Name != "thrd_detach" {
+				continue
+			}
+			for pc, i := range f.Code {
+				if i.Op == OpALoad && unused[i.Name] {
+					f.Code[pc] = Inst{Op: OpConst, Dst: i.Dst, Line: i.Line, Origin: i.Origin}
+				}
+			}
+			f.filterCode(f.Code, func(_ int, i Inst) bool { return i.Op != OpAStore || !unused[i.Name] })
+		}
+	}
 	used := map[string]bool{}
 	for _, a := range p.Addresses {
 		used[a.Base] = true
@@ -287,4 +315,50 @@ func (p *Program) checkThreadMasks() error {
 		}
 	}
 	return nil
+}
+
+// Each thread root has a fixed slot before frame sharing. Interrupts
+// can run in any slot and must still read the current slot at runtime.
+func (p *Program) specializeSlots() (map[string]bool, bool, error) {
+	owners, err := p.entryOwners(nil, false)
+	if err != nil {
+		return nil, false, err
+	}
+	slots := map[string]int{"main": 0}
+	for k, root := range p.ThreadRoots {
+		slots[root] = k + 1
+	}
+	clones := map[string]bool{}
+	current := map[string]bool{}
+	for _, f := range p.Funcs {
+		base, _, clone := strings.Cut(f.Name, ".irq")
+		if clone {
+			clones[base] = true
+			clones[f.Name] = true
+		}
+		if base == "thrd_current" && filepath.Base(f.File) == "<scheduler>" {
+			current[f.Name] = true
+		}
+	}
+	changed := false
+	for j := range p.Funcs {
+		f := &p.Funcs[j]
+		slot, ok := slots[owners[f.Name]]
+		if !ok {
+			continue
+		}
+		copied := false
+		for pc, i := range f.Code {
+			if i.Op != OpCall || !current[i.Name] || i.Dst < 0 {
+				continue
+			}
+			if !copied {
+				f.Code = slices.Clone(f.Code)
+				copied = true
+			}
+			f.Code[pc] = Inst{Op: OpConst, Dst: i.Dst, Value: uint64(slot), Line: i.Line, Origin: i.Origin}
+			changed = true
+		}
+	}
+	return clones, changed, nil
 }
