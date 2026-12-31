@@ -533,6 +533,18 @@ with warm, empty and disabled persistent caches on identical source files.
 This sets `DJNZ51_CACHE=off` for the disabled runs. Within-process reuse
 remains active. Leave `FRESH_GOMAXPROCS` unset for timing comparisons or
 set it to vary the worker count on fresh and disabled verification runs.
+
+For a longer cache-history check, run the same compiler twice or compare
+two builds. The first compiler links each input with an empty cache and
+four workers. The second keeps one cache, cycling through the requested
+worker counts. The script checks all four artifacts byte for byte across
+128 combinations of seven edits, then revisits eight earlier inputs.
+Change `--seed` to vary their order.
+
+```sh
+python3 -B benchmarks/rebuild/history.py /tmp/before /tmp/djnz51 --channels 96 --workers 1 4 8
+```
+
 Set `DJNZ51_STATS=1` on a normal compile to print the compiler counters
 to stderr. Stage durations in milliseconds are cumulative across workers
 and include nested stages. Allocated bytes and objects count all allocations, including
