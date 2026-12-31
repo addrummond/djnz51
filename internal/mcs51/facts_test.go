@@ -237,3 +237,47 @@ func TestSelectionInstructionFields(t *testing.T) {
 		t.Error("argument lost in fallback")
 	}
 }
+
+func longKeyInput(n int) ir.Func {
+	f := ir.Func{Name: "caller", Temps: make([]ir.Type, n), Code: make([]ir.Inst, n)}
+	for j := range n {
+		f.Temps[j] = ir.Byte
+		f.Code[j] = ir.Inst{Op: ir.OpLoad, Name: "sample", Origin: "inlined", Line: j + 1, Dst: j}
+	}
+	return f
+}
+
+func TestFunctionFingerprintBlocks(t *testing.T) {
+	f := longKeyInput(4096)
+	var initial, next functionFacts
+	initial.fingerprint(f)
+	for _, i := range []int{0, len(f.Code) / 2, len(f.Code) - 1} {
+		ins := &f.Code[i]
+		old := *ins
+		ins.Line++
+		next.fingerprint(f)
+		if initial.key != next.key || initial.boundsKey != next.boundsKey || initial.sources == next.sources {
+			t.Fatalf("source ID at %d", i)
+		}
+		*ins = old
+		ins.Name = "output"
+		next.fingerprint(f)
+		if initial.key == next.key || initial.boundsKey == next.boundsKey || initial.sources != next.sources {
+			t.Fatalf("load at %d", i)
+		}
+		*ins = old
+	}
+}
+
+func BenchmarkFunctionFingerprints(b *testing.B) {
+	for _, n := range []int{32, 2048, 16384} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			f := longKeyInput(n)
+			var x functionFacts
+			b.ReportAllocs()
+			for b.Loop() {
+				x.fingerprint(f)
+			}
+		})
+	}
+}

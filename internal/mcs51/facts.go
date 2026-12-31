@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
-	"slices"
 	"sync"
 
 	"github.com/addrummond/djnz51/internal/ir"
@@ -103,28 +102,68 @@ type selectionScratch struct {
 
 var selectionBuffers = sync.Pool{New: func() any { return new(selectionScratch) }}
 
-func (x *functionFacts) selectionKeys(f ir.Func) {
+func (x *functionFacts) fingerprint(f ir.Func) {
+	const blockSize = 16 << 10
 	b := selectionBuffers.Get().(*selectionScratch)
-	b.code = slices.Grow(b.code[:0], len(f.Code)*16)
-	b.refs = slices.Grow(b.refs[:0], len(f.Code)*2)
-	for j := range f.Code {
-		i := &f.Code[j]
-		b.refs = binary.AppendVarint(b.refs, int64(i.Line))
-		b.code = appendSelectionInst(b.code, i)
-	}
-	x.sources = sha256.Sum256(b.refs)
-	// The header still uses the complete typed JSON representation. Its
-	// terminating newline separates it from the instruction sequence.
+	defer func() {
+		if cap(b.code)+cap(b.refs) <= 4<<20 {
+			selectionBuffers.Put(b)
+		}
+	}()
+	// Hash the header before filling the instruction buffer so long
+	// inlining trials can feed the same hash a block at a time.
+	code := f.Code
 	f.Code = nil
 	h := sha256.New()
 	if err := json.NewEncoder(h).Encode(f); err != nil {
 		panic(err)
 	}
+	b.code = b.code[:0]
+	b.refs = b.refs[:0]
+	for j := range code {
+		i := &code[j]
+		b.refs = binary.AppendVarint(b.refs, int64(i.Line))
+		b.code = appendSelectionInst(b.code, i)
+		if len(b.code) >= blockSize {
+			h.Write(b.code)
+			b.code = b.code[:0]
+		}
+	}
+	x.sources = sha256.Sum256(b.refs)
 	h.Write(b.code)
 	h.Sum(x.key[:0])
-	if cap(b.code)+cap(b.refs) <= 4<<20 {
-		selectionBuffers.Put(b)
+	// The imported bounds key has its own encoding and ignores source
+	// references. Reuse the hash and the instruction buffer after the
+	// selection key has been finalized.
+	h.Reset()
+	buf := append(b.code[:0], "bounds-v2"...)
+	put := func(n int) { buf = binary.AppendVarint(buf, int64(n)) }
+	name := func(s string) { put(len(s)); buf = append(buf, s...) }
+	name(f.Name)
+	put(len(f.Temps))
+	for _, t := range f.Temps {
+		buf = append(buf, byte(t))
 	}
+	for j := range code {
+		i := &code[j]
+		buf = append(buf, byte(i.Op))
+		name(i.Name)
+		put(i.Dst)
+		put(i.X)
+		put(i.Y)
+		buf = binary.AppendUvarint(buf, i.Value)
+		put(len(i.Args))
+		for _, v := range i.Args {
+			put(v)
+		}
+		if len(buf) >= blockSize {
+			h.Write(buf)
+			buf = buf[:0]
+		}
+	}
+	h.Write(buf)
+	h.Sum(x.boundsKey[:0])
+	b.code = buf[:0]
 }
 
 // Encode the common instruction fields without reflection or a copy of
@@ -165,8 +204,7 @@ func appendSelectionInst(buf []byte, i *ir.Inst) []byte {
 
 func summarize(f ir.Func) *functionFacts {
 	x := &functionFacts{fn: f, registers: summarizeRegisters(f)}
-	x.selectionKeys(f)
-	x.boundsKey = boundProgramKey(f)
+	x.fingerprint(f)
 	for _, i := range f.Code {
 		if name := boundInput(f.Name, i); name != "" {
 			x.inputs = append(x.inputs, name)
@@ -275,31 +313,4 @@ func (c *boundCache) save() []savedFact {
 type savedFact struct {
 	Key  digest
 	Data []byte
-}
-
-// Include the instructions observed by UnsignedBounds and the import/export
-// wiring. Source IDs can all move when a preceding function grows.
-func boundProgramKey(f ir.Func) digest {
-	var scratch [1024]byte
-	buf := append(scratch[:0], "bounds-v2"...)
-	put := func(n int) { buf = binary.AppendVarint(buf, int64(n)) }
-	name := func(s string) { put(len(s)); buf = append(buf, s...) }
-	name(f.Name)
-	put(len(f.Temps))
-	for _, t := range f.Temps {
-		buf = append(buf, byte(t))
-	}
-	for _, i := range f.Code {
-		buf = append(buf, byte(i.Op))
-		name(i.Name)
-		put(i.Dst)
-		put(i.X)
-		put(i.Y)
-		buf = binary.AppendUvarint(buf, i.Value)
-		put(len(i.Args))
-		for _, a := range i.Args {
-			put(a)
-		}
-	}
-	return sha256.Sum256(buf)
 }
