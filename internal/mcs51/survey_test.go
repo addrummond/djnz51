@@ -97,7 +97,7 @@ func TestIncrementalSurvey(t *testing.T) {
 		if got.probe != nil || !reflect.DeepEqual(warm, fresh) || !reflect.DeepEqual(got.Conventions, want.Conventions) {
 			t.Fatalf("step %d: incomplete survey output", step)
 		}
-		if step == 1 && stats.probes.Load() == 0 {
+		if step == 1 && (stats.probes.Load() == 0 || stats.registerReuse.previous.Load() == 0) {
 			t.Fatal("no survey reuse")
 		}
 	}

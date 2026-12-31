@@ -650,6 +650,16 @@ On a miss, djnz51 parses and links all units before considering reuse.
   assignments. It sums the foreground and the largest path per interrupt
   priority. Only a proven overflow with required DATA and register banks
   can reject a placement. A stale path simply misses this shortcut.
+* Ordinary single-bank survey links can reuse a size and flash-fit
+  decision [before register optimization](../../internal/mcs51/registerkey.go).
+  This requires matching frame and liveness inputs, return registers,
+  interrupt policy, helper eligibility and lowered code. It excludes
+  promotion, scheduling, bank changes and relocations. At this point
+  only immediate additions and direct stores outside bank zero allow
+  renaming. Preserve equality across destinations, special constants
+  and values that forwarding can expose. A loss against a size limit
+  applies only to that limit or a tighter one. The finalist is linked
+  again with the current literals and source references.
 * A previous round winner can move to the front of the work queue.
   Source order still breaks ties. Before outlining, a matching
   [assembly cost bound](../../internal/mcs51/score.go) can rule out a

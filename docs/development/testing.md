@@ -538,8 +538,9 @@ to stderr. Stage durations in milliseconds are cumulative across workers
 and include nested stages. Allocated bytes and objects count all allocations, including
 reclaimed storage. Use a Go heap profile for live allocations.
 
-The `layout_keys` and `score_keys` stages measure fingerprint
-construction. The corresponding `*_reuse` counters distinguish results
+The `register_keys`, `score_keys` and `layout_keys` stages measure
+fingerprint construction before register optimization, before outlining
+and during layout respectively. The corresponding `*_reuse` counters distinguish results
 read from the project record (`previous`) from results already available
 in this process (`local`). A promoted record counts as local on later hits.
 Layout reuse includes size cutoffs. Score reuse counts matching probe scores

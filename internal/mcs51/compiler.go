@@ -624,6 +624,27 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	a.fixTablePointers(p.Addresses, m)
 	if stats != nil {
 		stop()
+	}
+	survey := memo != nil && memo.survey && !registers && extra == 0 && len(hot) == 0
+	measureOnly := survey && trap == "" && len(m.FixedCode) == 0 && len(p.Addresses) == 0 && m.Scheduler == nil
+	cacheProbe := survey && memo.scores.previous != nil
+	rebuild := func() (Output, error) { return memo.emitArguments(original, trial, fixed, hot, upper, borrowed) }
+	if measureOnly && cacheProbe && banks.count() == 1 && memo.collectBanks == nil && memo.bankUse == nil && !memo.schedule && !memo.skipOutline {
+		if stats != nil {
+			stop = stats.registerKeys.measure()
+		}
+		key, ok := a.registerKey(p, m, slots, facts)
+		if stats != nil {
+			stop()
+		}
+		if ok {
+			if hit, e := memo.reuseProbe(key, limit, true, rebuild); hit != nil || e != nil {
+				return Output{Map: m, probe: hit}, e
+			}
+			defer func() { memo.recordProbe(key, limit, result, failure) }()
+		}
+	}
+	if stats != nil {
 		stop = stats.registers.measure()
 	}
 	a.refs = bindRegisterLabels(a.nodes)
@@ -724,33 +745,19 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	if m.Scheduler != nil {
 		emitScheduler(&a, m, p)
 	} else if trimInterruptSaves(&a, m.Interrupts) {
-		if memo != nil && memo.survey && !registers && extra == 0 && len(hot) == 0 && trap == "" && len(m.FixedCode) == 0 && len(p.Addresses) == 0 {
+		if measureOnly {
 			cost = new(pageCost)
 		}
-		if memo != nil && memo.survey && memo.scores.previous != nil && !registers && extra == 0 && len(hot) == 0 {
+		if cacheProbe {
 			if key, ok := memo.assemblyKey(&a, eligible, &m); ok {
-				if score := memo.scores.lookupScore(key, memo.stats); score >= 2 {
-					memo.scores.record(key, score)
-					hit := &probe{size: score >> 1, overflow: score&1 != 0, rebuild: func() (Output, error) {
-						return memo.emitArguments(original, trial, fixed, hot, upper, borrowed)
-					}}
-					return Output{Map: m, probe: hit}, nil
+				bound := 0
+				if cost != nil {
+					bound = limit
 				}
-				// A validated loss can answer a tighter stack comparison.
-				// It cannot supply an exact score for an unrestricted probe.
-				floorKey := stackBoundKey(key)
-				if cost != nil && limit > 0 && memo.scores.lookupScore(floorKey, memo.stats) >= limit {
-					return Output{Map: m}, errNoGain
+				if hit, e := memo.reuseProbe(key, bound, false, rebuild); hit != nil || e != nil {
+					return Output{Map: m, probe: hit}, e
 				}
-				defer func() {
-					if cost != nil && limit > 0 && failure == errNoGain {
-						memo.scores.record(floorKey, limit)
-						return
-					}
-					if failure == nil {
-						memo.scores.record(key, result.size()<<1|int(boolValue(!fitsFlash(result))))
-					}
-				}()
+				defer func() { memo.recordProbe(key, bound, result, failure) }()
 			}
 		}
 	} else {
@@ -794,9 +801,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 		return Output{}, err
 	}
 	if cost != nil {
-		hit := &probe{size: cost.size, overflow: cost.end > m.Device().FlashBytes, measured: true, rebuild: func() (Output, error) {
-			return memo.emitArguments(original, trial, fixed, hot, upper, borrowed)
-		}}
+		hit := &probe{size: cost.size, overflow: cost.end > m.Device().FlashBytes, measured: true, rebuild: rebuild}
 		return Output{Map: m, probe: hit}, nil
 	}
 	// The diagnostic linker can measure images beyond device flash.

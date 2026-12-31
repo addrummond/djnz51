@@ -27,6 +27,14 @@ func (b *scoreBook) lookup(k digest) int {
 
 // Count matching scores even when the incumbent is too large to prune.
 func (b *scoreBook) lookupScore(k digest, stats *BuildStats) int {
+	var hits *cacheReuse
+	if stats != nil {
+		hits = &stats.scoreReuse
+	}
+	return b.lookupTracked(k, hits)
+}
+
+func (b *scoreBook) lookupTracked(k digest, hits *cacheReuse) int {
 	v, local := b.current.Load(k)
 	var n int
 	if local {
@@ -34,8 +42,8 @@ func (b *scoreBook) lookupScore(k digest, stats *BuildStats) int {
 	} else {
 		n = b.previous[k]
 	}
-	if stats != nil && n != 0 {
-		stats.scoreReuse.hit(local)
+	if hits != nil && n != 0 {
+		hits.hit(local)
 	}
 	return n
 }
@@ -267,4 +275,33 @@ func disjointLoads(nodes []node, x, y int) bool {
 
 func stackBoundKey(key digest) digest {
 	return sha256.Sum256(append([]byte("stack-bound"), key[:]...))
+}
+
+// A validated loss can answer a tighter stack comparison. It cannot
+// supply an exact score for an unrestricted probe. Either kind of hit
+// leaves the current map in place. A finalist still needs a fresh link.
+func (m *searchMemo) reuseProbe(key digest, limit int, early bool, rebuild func() (Output, error)) (*probe, error) {
+	var hits *cacheReuse
+	if m.stats != nil {
+		hits = &m.stats.scoreReuse
+		if early {
+			hits = &m.stats.registerReuse
+		}
+	}
+	if score := m.scores.lookupTracked(key, hits); score >= 2 {
+		m.scores.record(key, score)
+		return &probe{size: score >> 1, overflow: score&1 != 0, rebuild: rebuild}, nil
+	}
+	if limit > 0 && m.scores.lookupTracked(stackBoundKey(key), hits) >= limit {
+		return nil, errNoGain
+	}
+	return nil, nil
+}
+
+func (m *searchMemo) recordProbe(key digest, limit int, result Output, failure error) {
+	if limit > 0 && failure == errNoGain {
+		m.scores.record(stackBoundKey(key), limit)
+	} else if failure == nil {
+		m.scores.record(key, result.size()<<1|int(boolValue(!fitsFlash(result))))
+	}
 }
