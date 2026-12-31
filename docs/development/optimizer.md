@@ -1347,10 +1347,12 @@ The map identifies arithmetic helpers by `@arith.` labels, outlined code
 by `@outline.` and shared endings by `@tail.`. Function sizes count calls
 and jumps at their sites and count each shared ending at its destination.
 
-The backend searches for repeated runs up to 48 bytes long. It counts
-four- and eight-byte prefixes at instruction boundaries, saturating each
-count at two. A unique prefix rules out every longer match. The remaining
-runs are grouped by hash, with exact comparisons of encoded bytes,
+The backend searches for repeated runs up to 48 bytes long. A unique
+four-byte prefix rules out every longer match. For streams up to 64 KiB
+the compiler also indexes eight-byte prefixes at instruction boundaries.
+It bounds a run by the longest common prefix at disjoint byte offsets.
+Buckets with eight or more starts retain the full search length. The
+remaining runs are grouped by hash, with exact comparisons of encoded bytes,
 instruction count and final call target. Collisions only cost extra
 comparisons. Candidates stay in discovery order before sorting by
 savings, length and first site. Branches and

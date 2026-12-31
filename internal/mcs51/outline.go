@@ -3,7 +3,6 @@ package mcs51
 import (
 	"bytes"
 	"cmp"
-	"encoding/binary"
 	"fmt"
 	"github.com/addrummond/djnz51/internal/ihex"
 	"hash/maphash"
@@ -107,7 +106,7 @@ type outlineScratch struct {
 	left, right, pcs []int
 
 	sources    sourceSet
-	prefixes   [1 << 16]byte
+	prefixes   outlineIndex
 	symbols    map[string]outlineSymbol
 	helpers    []node
 	profitable []*outlineCandidate
@@ -134,7 +133,8 @@ func resizeScratch[T any](buf *[]T, n int) []T {
 func (b *outlineScratch) release() {
 	b.nodes = nil
 	clear(b.groups)
-	clear(b.prefixes[:])
+	clear(b.prefixes.short[:])
+	clear(b.prefixes.long)
 	clear(b.symbols)
 	clear(b.helpers)
 	clear(b.profitable)
@@ -325,34 +325,8 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	scratch.stream = data
 	// Index only complete instructions. Bound the search at each start
 	// to keep the number of candidate strings linear in image size.
-	const limit = 48
-	// Count four- and eight-byte prefixes in a saturating index. A
-	// collision or reading past a barrier only produces extra probes.
-	// Bits 0..1 count four-byte starts and bits 2..3 count eight-byte starts.
-	// Full signatures still decide equality and ordering.
-	hash := func(pos int) uint16 {
-		return uint16((binary.LittleEndian.Uint32(data[pos:pos+4]) * 0x9e3779b1) >> 16)
-	}
-	var offset int
-	for _, size := range lengths {
-		if size < 0 {
-			continue
-		}
-		if offset+4 <= len(data) {
-			k := hash(offset)
-			if scratch.prefixes[k]&3 < 2 {
-				scratch.prefixes[k]++
-			}
-			if offset+8 <= len(data) {
-				k ^= hash(offset + 4)
-				if scratch.prefixes[k] < 8 {
-					scratch.prefixes[k] += 4
-				}
-			}
-		}
-		offset += size
-	}
-	offset = 0
+	scratch.prefixes.build(data, lengths)
+	offset := 0
 	// Allow several candidate lengths per starting instruction. Grow
 	// with the stream so bucket chains stay short even for large images.
 	resizeScratch(&scratch.groups, 1<<bits.Len(uint(len(pos)*4)))
@@ -366,13 +340,9 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		if start+4 > len(data) {
 			continue
 		}
-		k := hash(start)
-		if scratch.prefixes[k]&3 < 2 {
+		maxSize := scratch.prefixes.limit(data, start)
+		if maxSize < 4 {
 			continue
-		}
-		maxSize := limit
-		if start+8 <= len(data) && scratch.prefixes[k^hash(start+4)] < 8 {
-			maxSize = 7
 		}
 		size, required := 0, i
 		for j := i; j < len(lengths); j++ {
