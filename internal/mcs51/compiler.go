@@ -501,12 +501,12 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	}
 	// Emitters bind DATA operands and the current function's synthetic
 	// @arg slots here. Each candidate owns its bindings.
-	var wordBorrow bool
+	var wordArithmetic bool
 	bindings := maps.Clone(m.Data)
 	// Fall through directly to a main with no reachable return.
 	for _, f := range p.Funcs {
 		if f.Name == "main" {
-			wordBorrow = lower(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed) || wordBorrow
+			wordArithmetic = lower(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed) || wordArithmetic
 		}
 	}
 	for _, f := range p.Funcs {
@@ -519,7 +519,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 			a.jump(opLJMP, trap)
 			a.Label("@end." + f.Name)
 		} else if f.Name != "main" {
-			wordBorrow = lower(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed) || wordBorrow
+			wordArithmetic = lower(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed) || wordArithmetic
 		}
 	}
 	a.Line(0)
@@ -612,7 +612,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 		if stats != nil {
 			stop()
 		}
-		if !changed && !memo.repriceBorrow && !memo.rankRegisters {
+		if !changed && !memo.repriceArithmetic && !memo.rankRegisters {
 			return Output{}, errNoGain
 		}
 	}
@@ -751,7 +751,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	}
 	if len(fixed) == 0 && len(hot) == 0 && (memo == nil || !memo.schedule) && (registers || hasBankAggregate(m)) {
 		// Re-run placement from the original owners on each scheduling trial.
-		out.schedule = &schedulePlan{wordBorrow: wordBorrow, program: original, upper: upper, borrowed: borrowed, banks: maps.Clone(banks)}
+		out.schedule = &schedulePlan{wordArithmetic: wordArithmetic, program: original, upper: upper, borrowed: borrowed, banks: maps.Clone(banks)}
 	}
 	if a.multi {
 		out.marks, out.removedTests = a.marks, p.RemovedTests
@@ -1014,6 +1014,21 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				}
 				lowZeros[i.Dst] = uint8(count / 8)
 			}
+			// Keep a multi-byte loop in place if sliding the input would
+			// add moves. A single remaining bit or byte needs no loop.
+			// emitShift already handles byte multiples and one bit less.
+			if !signed && !i.FastShift && count >= 8 && count%8 != 0 && count%8 != 7 &&
+				(x != d || count%8 == 1 || n-count/8 <= 1) {
+				if demand.deferWordArithmetic {
+					demand.deferred = true
+				} else if i.Op == ir.OpShl {
+					shiftLeftConstant(a, here, d, x, n, n, count)
+					continue
+				} else {
+					shiftRightConstant(a, here, d, x, n, demand.need[i.Dst], count)
+					continue
+				}
+			}
 			if count < 0 && demand.max[i.Y] <= 1 {
 				move(d, x, n)
 				a.emit(opMOVAD, y)
@@ -1079,6 +1094,15 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 			n := width(f.Temps[i.X])
 			divisor := fr.immediate[i.Y]
 			w := demand.need[i.Dst]
+			if i.Op == ir.OpMul && w >= 2 {
+				src, count := fr.productShift(f, i)
+				if count > 0 && demand.deferWordArithmetic {
+					demand.deferred = true
+				} else if count >= 8 || count > 0 && !demand.bytePair(i) {
+					shiftLeftConstant(a, here, d, slot(src), demand.need[src], w, count)
+					continue
+				}
+			}
 			if r, ok := demand.reductions[i.Dst]; ok {
 				r.emit(a, i.Op, here, d, x, y, n, w, divisor)
 			} else if demand.bytePair(i) || i.Op == ir.OpMul && w == 1 {
@@ -1178,12 +1202,20 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				}
 				continue
 			}
+			equality := i.Op == ir.OpEq || i.Op == ir.OpNe
+			fromCarry := !branch && !equality
+			if fromCarry && demand.deferWordArithmetic {
+				demand.deferred = true
+				fromCarry = false
+			}
 			if branch {
 				pc++
 				a.sourceLabel(label(pc))
 				end = label(f.Code[pc].Target)
 			} else {
-				a.emit(opMOVDI, d, 0)
+				if !fromCarry {
+					a.emit(opMOVDI, d, 0)
+				}
 				if demand.need[i.Dst] > 1 {
 					a.emit(opMOVDI, d+1, 0)
 				}
@@ -1192,13 +1224,8 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 			if demand.byteComparison(i) {
 				n = 1
 			}
-			if i.Op == ir.OpEq || i.Op == ir.OpNe {
-				equalBytes(a, x, y, n, fr.literals)
-				if i.Op == ir.OpEq {
-					a.jump(opJNZ, end)
-				} else {
-					a.jump(opJZ, end)
-				}
+			if equality {
+				equalityJump(a, x, y, n, fr.literals, i.Op == ir.OpEq, here, end)
 			} else {
 				if i.Op == ir.OpGt || i.Op == ir.OpLe {
 					x, y = y, x
@@ -1206,7 +1233,14 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				// Signed and unsigned order agree when neither sign bit can be set.
 				sign := bound(1) << (8*n - 1)
 				signed := f.Temps[i.X].Signed() && !demand.bytePair(i) && (demand.max[i.X] >= sign || demand.max[i.Y] >= sign)
-				orderedJump(a, x, y, n, signed, fr.literals, i.Op == ir.OpGe || i.Op == ir.OpLe, end)
+				test := orderedTest(a, x, y, n, signed, fr.literals, i.Op == ir.OpGe || i.Op == ir.OpLe)
+				if fromCarry {
+					storeComparison(a, d, test)
+					continue
+				}
+				if test != opNone {
+					a.jump(test, end)
+				}
 			}
 			if !branch {
 				a.emit(opMOVDI, d, 1)

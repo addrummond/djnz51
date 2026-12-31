@@ -2,6 +2,7 @@ package mcs51
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -70,6 +71,140 @@ func TestShiftAndAdd(t *testing.T) {
 			}
 			if m.read("z") != want&0xffffffff || m.read("r") != y>>1 {
 				t.Fatalf("add %s with y=%x: got %x,%x", rhs, y, m.read("z"), m.read("r"))
+			}
+		}
+	}
+}
+
+func TestPowerOfTwoQuotients(t *testing.T) {
+	for _, tc := range []struct {
+		typ, suffix string
+		width       int
+	}{
+		{"unsigned", "u", 16},
+		{"unsigned __int24", "ul", 24},
+		{"unsigned long", "ul", 32},
+		{"unsigned long long", "ull", 64},
+	} {
+		mask := uint64(1)<<tc.width - 1
+		for shift := 1; shift < tc.width; shift++ {
+			divisor := uint64(1) << shift
+			m := buildTestImage(t, fmt.Sprintf(`
+ volatile %[1]s input, output;
+ volatile unsigned char narrow;
+ void main(void) {
+     output = input / (%[1]s)%[2]d%[3]s;
+     narrow = input / (%[1]s)%[2]d%[3]s;
+ }`, tc.typ, divisor, tc.suffix))
+			for _, x := range []uint64{0, 1, divisor - 1, divisor, divisor + 1, mask, mask & 0xa50fc34b5827fe19} {
+				m.start()
+				m.write("input", x)
+				m.until("@halt")
+				if want := x / divisor; m.read("output") != want || m.read("narrow") != want&255 {
+					t.Fatalf("%s %x / %x: got %x and %x, want %x and %x", tc.typ, x, divisor, m.read("output"), m.read("narrow"), want, want&255)
+				}
+			}
+		}
+	}
+}
+
+func TestPNGRowBytes(t *testing.T) {
+	src, err := os.ReadFile("../../benchmarks/png_row.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := buildTestImage(t, string(src))
+	if size := len(m.out.Image); size > 52 {
+		t.Errorf("PNG row size uses %d bytes", size)
+	}
+	for width := range uint64(65536) {
+		m.start()
+		m.write("width", width)
+		m.write("row_bytes", 0xffff)
+		m.until("@halt")
+		want := uint64(0xffff)
+		if width <= 65528 {
+			want = width / 8
+			if width%8 != 0 {
+				want++
+			}
+		}
+		if got := m.read("row_bytes"); got != want {
+			t.Fatalf("width %d: got %d, want %d", width, got, want)
+		}
+	}
+}
+
+func TestSignedPowerOfTwoQuotients(t *testing.T) {
+	checkSignedPower(t, "/", func(x, y int64) int64 { return x / y })
+}
+
+func TestSignedPowerOfTwoRemainders(t *testing.T) {
+	checkSignedPower(t, "%", func(x, y int64) int64 { return x % y })
+}
+
+func checkSignedPower(t *testing.T, op string, expected func(int64, int64) int64) {
+	t.Helper()
+	for _, tc := range []struct {
+		typ   string
+		width int
+	}{
+		{"int", 16}, {"__int24", 24}, {"long", 32}, {"long long", 64},
+	} {
+		mask := uint64(1)<<tc.width - 1
+		minimum := int64(-1) << (tc.width - 1)
+		for shift := 1; shift < tc.width-1; shift++ {
+			divisor := int64(1) << shift
+			m := buildTestImage(t, fmt.Sprintf(`
+ volatile %[1]s input, output;
+ volatile unsigned char narrow;
+ void main(void) {
+     output = input %[3]s (%[1]s)%[2]dll;
+     narrow = input %[3]s (%[1]s)%[2]dll;
+ }`, tc.typ, divisor, op))
+			for _, x := range []int64{minimum, minimum + 1, -divisor - 1, -divisor, -divisor + 1, -256, -1, 0, 1, 256, divisor - 1, divisor, divisor + 1, ^minimum} {
+				m.start()
+				m.write("input", uint64(x))
+				m.until("@halt")
+				want := uint64(expected(x, divisor)) & mask
+				if m.read("output") != want || m.read("narrow") != want&255 {
+					t.Fatalf("%s %d %s %d: got %x and %x, want %x and %x", tc.typ, x, op, divisor, m.read("output"), m.read("narrow"), want, want&255)
+				}
+			}
+		}
+	}
+}
+
+func TestCubicMidpoint(t *testing.T) {
+	src, err := os.ReadFile("../../benchmarks/cubic_midpoint.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := buildTestImage(t, string(src))
+	if size := len(m.out.Image); size > 127 {
+		t.Errorf("cubic midpoint uses %d bytes", size)
+	}
+	points := []int{-128, -127, -64, -1, 0, 1, 63, 126, 127}
+	for _, a := range points {
+		for _, b := range points {
+			for _, c := range points {
+				for _, d := range points {
+					m.start()
+					m.write("a", uint64(a))
+					m.write("b", uint64(b))
+					m.write("c", uint64(c))
+					m.write("d", uint64(d))
+					m.until("@halt")
+					controls := []int{a, b, c, d}
+					for n := len(controls); n > 1; n-- {
+						for i := 0; i < n-1; i++ {
+							controls[i] = (controls[i] + controls[i+1]) / 2
+						}
+					}
+					if got := int(int8(m.read("midpoint"))); got != controls[0] {
+						t.Fatalf("points %v: got %d, want %d", []int{a, b, c, d}, got, controls[0])
+					}
+				}
 			}
 		}
 	}

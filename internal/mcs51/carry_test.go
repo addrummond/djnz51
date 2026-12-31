@@ -448,17 +448,34 @@ func TestFarPointerBorrow(t *testing.T) {
 }
 
 func TestWordBorrowOnWinningGraph(t *testing.T) {
-	p, err := ir.Parse([]byte("volatile unsigned char a,b;volatile int out;void main(void){for(;;){out=(a-b)>>1;}}"))
+	checkWordArithmetic(t, "volatile unsigned char a,b;volatile int out;void main(void){for(;;){out=(a-b)>>1;}}")
+}
+
+func TestWordProductOnWinningGraph(t *testing.T) {
+	checkWordArithmetic(t, "volatile unsigned a,out;void main(void){out=a*256u;}")
+}
+
+func TestWordQuotientOnWinningGraph(t *testing.T) {
+	checkWordArithmetic(t, "volatile unsigned a,out;void main(void){out=a/256u;}")
+}
+
+func TestOrderedComparisonOnWinningGraph(t *testing.T) {
+	checkWordArithmetic(t, "volatile unsigned a,b;volatile unsigned char out;void main(void){out=a<b;}")
+}
+
+func checkWordArithmetic(t *testing.T, src string) {
+	t.Helper()
+	p, err := ir.Parse([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &searchMemo{deferWordBorrow: true}
+	m := &searchMemo{deferWordArithmetic: true}
 	base, err := m.emitCandidate(p, false, nil, nil, false, nil, 0, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if base.schedule == nil || !base.schedule.wordBorrow {
-		t.Fatal("missing word subtraction trial")
+	if base.schedule == nil || !base.schedule.wordArithmetic {
+		t.Fatal("missing word arithmetic trial")
 	}
 	plain := m.scheduleVariant(base, false, base.schedule, true, nil, nil)
 	got := m.scheduleImage(base, false)

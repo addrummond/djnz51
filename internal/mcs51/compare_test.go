@@ -1,9 +1,125 @@
 package mcs51
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestWindowFlags(t *testing.T) {
+	src, err := os.ReadFile("../../benchmarks/window_flags.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := buildTestImage(t, string(src))
+	for _, limits := range [][2]int16{{-32768, 32767}, {-257, 256}, {0, 0}, {1, -1}} {
+		lo, hi := limits[0], limits[1]
+		for bits := range 1 << 16 {
+			x := int16(bits)
+			m.start()
+			m.write("reading", uint64(bits))
+			m.write("low", uint64(lo))
+			m.write("high", uint64(hi))
+			m.until("@halt")
+			below, above := m.read("below"), m.read("above")
+			if below > 1 || above > 1 || (below == 1) != (x < lo) || (above == 1) != (x >= hi) {
+				t.Fatalf("%d with limits %d, %d: below=%d above=%d", x, lo, hi, below, above)
+			}
+		}
+	}
+}
+
+func TestStoredUnsignedOrder(t *testing.T) {
+	m := buildTestImage(t, `
+	volatile unsigned long long sample, limit;
+	volatile int positive, zero, lower, upper, bounded, wrapped;
+	void main(void) {
+		positive = sample > 0;
+		zero = sample < 1;
+		lower = sample <= limit;
+		upper = sample > limit;
+		bounded = sample <= 0xffffffffffffffffULL;
+		wrapped = sample > 0xffffffffffffffffULL;
+	}`)
+	values := []uint64{0, 1, 255, 256, 65535, 65536, 1<<32 - 1, 1 << 32, 1<<63 - 1, 1 << 63, ^uint64(0)}
+	for _, x := range values {
+		for _, y := range values {
+			m.start()
+			m.write("sample", x)
+			m.write("limit", y)
+			m.until("@halt")
+			for name, want := range map[string]bool{
+				"positive": x > 0, "zero": x == 0, "lower": x <= y,
+				"upper": x > y, "bounded": true, "wrapped": false,
+			} {
+				if got := m.read(name); got > 1 || (got == 1) != want {
+					t.Fatalf("%s(%#x, %#x): got %d, want %t", name, x, y, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestFrameTag(t *testing.T) {
+	src, err := os.ReadFile("../../benchmarks/frame_tag.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := buildTestImage(t, string(src))
+	for _, base := range []uint64{0x46524d31, 0xffffffff, 0} {
+		for bit := range 33 {
+			x := base ^ (uint64(1) << bit & 0xffffffff)
+			want := uint64(2)
+			switch x {
+			case 0x46524d31:
+				want = 1
+			case 0xffffffff:
+				want = 0
+			}
+			m.start()
+			m.write("tag", x)
+			m.write("kind", 99)
+			m.until("@halt")
+			if got := m.read("kind"); got != want {
+				t.Fatalf("tag %#x: got %d, want %d", x, got, want)
+			}
+		}
+	}
+}
+
+func TestWideEquality(t *testing.T) {
+	m := buildTestImage(t, `
+	volatile unsigned long long left, right;
+	volatile unsigned int same, different, sparse;
+	void main(void) {
+		same = left == right;
+		different = left != right++;
+		sparse = 0x1200000034000056ULL != left;
+	}`)
+	for _, x := range []uint64{0, 0x1200000034000056, ^uint64(0)} {
+		for bit := range 65 {
+			y := x ^ (uint64(1) << bit)
+			m.start()
+			m.write("left", y)
+			m.write("right", x)
+			m.until("@halt")
+			for name, truth := range map[string]bool{
+				"same": x == y, "different": x != y, "sparse": y != 0x1200000034000056,
+			} {
+				want := uint64(0)
+				if truth {
+					want = 1
+				}
+				if got := m.read(name); got != want {
+					t.Fatalf("%s(%#x, %#x): got %d, want %d", name, y, x, got, want)
+				}
+			}
+			if got := m.read("right"); got != x+1 {
+				t.Fatalf("volatile increment: got %#x, want %#x", got, x+1)
+			}
+		}
+	}
+}
 
 func TestLiteralComparisonLanes(t *testing.T) {
 	const src = `

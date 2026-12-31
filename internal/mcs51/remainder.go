@@ -1,6 +1,10 @@
 package mcs51
 
-import "github.com/addrummond/djnz51/internal/ir"
+import (
+	"math/bits"
+
+	"github.com/addrummond/djnz51/internal/ir"
+)
 
 type reduction struct {
 	kind string
@@ -12,27 +16,43 @@ type reduction struct {
 func (d *demand) reduce(f ir.Func, i ir.Inst, defs []int, values []interval) {
 	t := f.Temps[i.X]
 	x, y := d.max[i.X], d.max[i.Y]
-	if t.Signed() && max(x, y) > fullBound(t)/2 {
+	if t.Signed() && y > fullBound(t)/2 {
 		return
 	}
 	var r reduction
-	if i.Op == ir.OpMod {
-		// A conversion of a nonnegative literal may truncate it. Only
-		// follow conversions that leave its bit pattern unchanged.
-		id := i.Y
-		for f.Code[defs[id]].Op == ir.OpConv {
-			src := f.Code[defs[id]].X
-			if d.max[src] != y || f.Temps[src].Signed() && y > fullBound(f.Temps[src])/2 {
-				break
-			}
-			id = src
+	// A conversion of a nonnegative literal may truncate it. Only
+	// follow conversions that leave its bit pattern unchanged.
+	id := i.Y
+	for f.Code[defs[id]].Op == ir.OpConv {
+		src := f.Code[defs[id]].X
+		if d.max[src] != y || f.Temps[src].Signed() && y > fullBound(f.Temps[src])/2 {
+			break
 		}
-		divisor := f.Code[defs[id]]
+		id = src
+	}
+	literal := f.Code[defs[id]].Op == ir.OpConst
+	negative := t.Signed() && x > fullBound(t)/2
+	power := literal && y > 1 && y&(y-1) == 0
+	if negative && !power {
+		return
+	}
+	if power && (negative || i.Op == ir.OpDiv && !d.bytePair(i)) {
+		if d.deferWordArithmetic {
+			d.deferred = true
+		} else {
+			r = reduction{"shift", uint64(bits.TrailingZeros64(uint64(y)))}
+			if i.Op == ir.OpMod {
+				r.kind = "signedMask"
+			} else if negative {
+				r.kind = "signedShift"
+			}
+		}
+	} else if i.Op == ir.OpMod {
 		var lo bound
 		if v := values[i.Y]; v.lo > 0 && v.lo <= v.hi {
 			lo = bound(v.lo)
 		}
-		if divisor.Op == ir.OpConst {
+		if literal {
 			lo = y
 			if y != 0 && y&(y-1) == 0 {
 				r = reduction{"mask", uint64(y - 1)}
@@ -65,11 +85,85 @@ func (d *demand) reduce(f ir.Func, i ir.Inst, defs []int, values []interval) {
 	}
 }
 
-// The destination is distinct from both inputs. Only the low w result
+// Only shifts can reuse the dividend's registers. Only the low w result
 // bytes are live, but the borrow test must include every input lane.
 func (r reduction) emit(a *Asm, op ir.Operation, here string, dst, x, y, n, w, immediate int) {
 	done := here + ".reduced"
 	switch r.kind {
+	case "signedMask":
+		// Start with the low k bits. Subtract 2^k for a negative
+		// dividend only when the low bits are nonzero. This is just
+		// setting every bit above the mask, including in a partial byte.
+		whole := int(r.k / 8)
+		for j := range min(whole, w) {
+			a.emit(opMOVDD, dst+j, x+j)
+		}
+		if w <= whole {
+			return
+		}
+		mask := 1<<(r.k%8) - 1
+		start := 0
+		if mask != 0 {
+			a.emit(opMOVAD, x+whole)
+			a.emit(opANLI, mask)
+			a.emit(opMOVDA, dst+whole)
+		} else {
+			a.emit(opMOVAD, x)
+			start = 1
+		}
+		for j := start; j < whole; j++ {
+			a.emit(opORL, x+j)
+		}
+		a.jump(opJZ, done)
+		a.emit(opMOVAD, x+n-1)
+		signMask(a)
+		a.Label(done)
+		for j := whole + 1; j < w; j++ {
+			a.emit(opMOVDA, dst+j)
+		}
+		if mask != 0 {
+			a.emit(opANLI, 255-mask)
+			a.emit(opORL, dst+whole)
+		}
+		a.emit(opMOVDA, dst+whole)
+		return
+	case "signedShift":
+		// Arithmetic shifts round down. For negative x, adding 2^k-1
+		// before shifting rounds toward zero, even for signed minima.
+		a.emit(opMOVAD, x+n-1)
+		bias := uint64(1)<<r.k - 1
+		add := opADD
+		if bias == 1 {
+			// For halving, the sign in carry is already the bias.
+			a.emit(opRLC)
+			bias, add = 0, opADDC
+		} else {
+			signMask(a)
+			if r.k > 8 {
+				a.emit(opMOVRA, 1)
+			}
+		}
+		for j := range n {
+			mask := int(byte(bias >> (8 * j)))
+			if mask == 0 {
+				a.emit(opCLR_A)
+			} else {
+				if j != 0 {
+					a.emit(opMOVAR, 1)
+				}
+				if mask != 255 {
+					a.emit(opANLI, mask)
+				}
+			}
+			a.emit(add, x+j)
+			add = opADDC
+			a.emit(opMOVDA, dst+j)
+		}
+		emitShift(a, here, ir.OpShr, dst, dst, -1, n, w, int(r.k), true, false)
+		return
+	case "shift":
+		shiftRightConstant(a, here, dst, x, n, w, int(r.k))
+		return
 	case "mask", "copy":
 		for j := range w {
 			mask := byte(r.k >> (8 * j))

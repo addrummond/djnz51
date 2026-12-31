@@ -1,9 +1,30 @@
 package mcs51
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestFractionalStep(t *testing.T) {
+	src, err := os.ReadFile("../../benchmarks/fractional_step.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := buildTestImage(t, string(src))
+	if size := len(m.out.Image); size > 48 {
+		t.Errorf("splitting a fixed-point step uses %d bytes", size)
+	}
+	for x := -32768; x <= 32767; x++ {
+		m.start()
+		m.write("motion", uint64(x))
+		m.until("@halt")
+		q, r := int(int16(m.read("steps"))), int(int16(m.read("residual")))
+		if q != x/256 || r != x%256 {
+			t.Fatalf("motion %d gave %d steps, residual %d", x, q, r)
+		}
+	}
+}
 
 func TestRemainderReductions(t *testing.T) {
 	for _, tc := range []struct {
@@ -16,7 +37,13 @@ func TestRemainderReductions(t *testing.T) {
 		{"dynamic subtract", "unsigned int a=sample*257u; response=a%(33000u+sample);", "SUBB", func(x int) int { return x * 257 % (33000 + x) }},
 		{"guard remainder", "response=251%(sample+1);", "DIVAB", func(x int) int { return 251 % (x + 1) }},
 		{"guard quotient", "response=251/(sample+1);", "DIVAB", func(x int) int { return 251 / (x + 1) }},
+		{"negative quotient", "response=((int)sample-128)/8;", "", func(x int) int { return (x - 128) / 8 }},
+		{"negative divisor", "response=((int)sample-128)/-8;", "", func(x int) int { return (x - 128) / -8 }},
+		{"variable quotient", "unsigned x=sample;response=4096u/(1u+(x&7));", "", func(x int) int { return 4096 / (1 + (x & 7)) }},
+		{"positive quotient", "response=((int)sample*101)/512;", "", func(x int) int { return x * 101 / 512 }},
 		{"negative", "response=((int)sample-128)%8;", "", func(x int) int { return (x - 128) % 8 }},
+		{"negative modulus", "response=((int)sample-128)%-8;", "", func(x int) int { return (x - 128) % -8 }},
+		{"runtime modulus", "int x=sample;response=(x-128)%(1+(x&7));", "", func(x int) int { return (x - 128) % (1 + (x & 7)) }},
 		{"two subtractions", "response=(sample*257u)%32767u;", "", func(x int) int { return x * 257 % 32767 }},
 		{"truncated dividend", "unsigned char x=sample;++x;x%=10;response=x;", "", func(x int) int { return ((x + 1) & 255) % 10 }},
 		{"promoted both", "response=(sample+1)%(sample+1);", "DIVAB", func(x int) int { return 0 }},

@@ -1,11 +1,31 @@
 package mcs51
 
-// Compare a literal against a scalar already captured in registers or RAM.
-// Starting with a nonzero literal lane lets all zero lanes use ORL directly.
-func equalBytes(a *Asm, x, y, n int, literals []byte) {
+// Compare operands already captured in registers or RAM. A mismatch can
+// skip later lanes without skipping any source-level volatile reads.
+func equalityJump(a *Asm, x, y, n int, literals []byte, equal bool, here, end string) {
 	if x >= literalBase {
 		x, y = y, x
 	}
+	test := opJNZ
+	if !equal {
+		test = opJZ
+	}
+	// All bits must be set in every lane. Keep this reduction straight
+	// line so repeated sentinel checks can share an outlined sequence.
+	if n > 1 && y >= literalBase && allOnes(literals[y-literalBase:][:n]) {
+		a.emit(opMOVAD, x)
+		for k := 1; k < n; k++ {
+			a.emit(opANL, x+k)
+		}
+		a.emit(opCPL_A)
+		a.jump(test, end)
+		return
+	}
+	mismatch := end
+	if !equal {
+		mismatch = here + ".different"
+	}
+	early := false
 	first := 0
 	zero := func(k int) bool { return y >= literalBase && literals[y-literalBase+k] == 0 }
 	for first+1 < n && zero(first) {
@@ -23,16 +43,29 @@ func equalBytes(a *Asm, x, y, n int, literals []byte) {
 			a.emit(opORL, x+k)
 			continue
 		}
-		a.emit(opMOVDA, 0xf0)
+		a.jump(opJNZ, mismatch)
+		early = true
 		a.emit(opMOVAD, x+k)
 		a.emit(opXRL, y+k)
-		a.emit(opORL, 0xf0)
+	}
+	a.jump(test, end)
+	if early && !equal {
+		a.Label(mismatch)
 	}
 }
 
-// Jump if x < y (less) or x >= y. Flipping the high sign bit gives
-// signed operands the same ordering as unsigned ones.
-func orderedJump(a *Asm, x, y, n int, signed bool, literals []byte, less bool, end string) {
+func allOnes(lanes []byte) bool {
+	for _, b := range lanes {
+		if b != 255 {
+			return false
+		}
+	}
+	return true
+}
+
+// Return the jump for x < y (less) or x >= y, the false edge of the
+// source comparison. Flipping the sign bit maps signed to unsigned order.
+func orderedTest(a *Asm, x, y, n int, signed bool, literals []byte, less bool) opcode {
 	if y >= literalBase || x >= literalBase {
 		swap := y < literalBase
 		if swap {
@@ -54,9 +87,9 @@ func orderedJump(a *Asm, x, y, n int, signed bool, literals []byte, less bool, e
 		// comparison can produce the upper sentinel.
 		if limit == 0 || limit == 1<<(8*n) {
 			if less == swap {
-				a.jump(opJMP, end)
+				return opJMP
 			}
-			return
+			return opNone
 		}
 		if signed && limit == 1<<(8*n-1) {
 			a.emit(opMOVAD, x+n-1)
@@ -68,11 +101,9 @@ func orderedJump(a *Asm, x, y, n int, signed bool, literals []byte, less bool, e
 				a.emit(opORL, x+k)
 			}
 			if less {
-				a.jump(opJZ, end)
-			} else {
-				a.jump(opJNZ, end)
+				return opJZ
 			}
-			return
+			return opJNZ
 		} else {
 			// Adding the negated limit sets carry exactly when x >= limit.
 			// Low zero bytes neither consume nor generate carry.
@@ -108,8 +139,25 @@ func orderedJump(a *Asm, x, y, n int, signed bool, literals []byte, less bool, e
 		}
 	}
 	if less {
-		a.jump(opJC, end)
-	} else {
-		a.jump(opJNC, end)
+		return opJC
 	}
+	return opJNC
+}
+
+// Store the inverse of the false edge as a zero-or-one C result.
+func storeComparison(a *Asm, d int, test opcode) {
+	switch test {
+	case opJMP, opNone:
+		a.emit(opMOVDI, d, int(boolValue(test == opNone)))
+		return
+	case opJZ, opJNZ:
+		// Carry is set exactly when some bit was nonzero.
+		a.emit(opADDI, 255)
+	}
+	if test == opJC || test == opJNZ {
+		a.emit(opCPLC)
+	}
+	a.emit(opCLR_A)
+	a.emit(opRLC)
+	a.emit(opMOVDA, d)
 }

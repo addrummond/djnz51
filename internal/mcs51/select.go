@@ -13,13 +13,13 @@ type selection struct {
 }
 
 type plan struct {
-	deferWordBorrow bool
-	frames          *frameCache
-	bounds          map[string]bound
-	at              map[int]selection
-	folded          []bool
-	direct          map[int]string
-	sumTests        map[int]bool
+	deferWordArithmetic bool
+	frames              *frameCache
+	bounds              map[string]bound
+	at                  map[int]selection
+	folded              []bool
+	direct              map[int]string
+	sumTests            map[int]bool
 }
 
 func selectCode(f ir.Func, locations map[string]place.Location, volatile map[string]bool) plan {

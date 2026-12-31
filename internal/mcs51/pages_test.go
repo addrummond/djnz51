@@ -1,11 +1,12 @@
 package mcs51
 
 import (
+	"maps"
 	"strings"
 	"testing"
 )
 
-func TestPlaceHelpersNearCallers(t *testing.T) {
+func distantHelper() *Asm {
 	var a Asm
 	a.Label("main")
 	for range 4 {
@@ -19,12 +20,40 @@ func TestPlaceHelpersNearCallers(t *testing.T) {
 	}
 	a.Label("@outline.1")
 	a.Emit("RET")
-	img, labels, lst, err := a.buildPlaced()
+	return &a
+}
+
+func TestPlaceHelpersNearCallers(t *testing.T) {
+	img, labels, lst, err := distantHelper().buildPlaced()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(lst, "ACALL @outline.1") != 4 || labels["@end.main"] != 9 || labels["@outline.1"] != 9 || labels["table"] != 10 || len(img) != 2058 {
 		t.Fatal(labels, len(img))
+	}
+	// The four calls must address the RET at offset 9 in page zero.
+	for pc := uint32(0); pc < 8; pc += 2 {
+		if img[pc] != 0x11 || img[pc+1] != 9 || img[9] != 0x22 {
+			t.Fatalf("bad call to helper at %#x", pc)
+		}
+	}
+	// Compare the packed parallel search and cache replay with the
+	// uncompressed search, including labels after scratch buffers return.
+	memo := &searchMemo{refineSize: len(img), schedule: true, slots: make(chan struct{}, 3), seeds: map[digest]savedLayout{}}
+	for range 2 {
+		got, syms, listing, err := distantHelper().placeWith(memo, 0)
+		if err != nil || !maps.Equal(img, got) || !maps.Equal(labels, syms) || listing != lst {
+			t.Fatalf("helper placement changed: %v, %v", syms, err)
+		}
+	}
+}
+
+func BenchmarkRefinedHelperPlacement(b *testing.B) {
+	for b.Loop() {
+		memo := &searchMemo{refineSize: 2058, schedule: true}
+		if _, _, _, err := distantHelper().placeWith(memo, 0); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 

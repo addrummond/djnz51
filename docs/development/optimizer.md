@@ -45,6 +45,13 @@ remainder by 1, or subtraction or XOR of equal operands. For example,
 The backend compares linked sizes after inlining and placement because
 a shorter expression can reduce opportunities to share instructions.
 
+For an unsigned word multiplied by a power of two, the backend can
+shift a dying operand in place. A multiplier of 256 or more only needs
+the low input byte. Shift it into the high result byte before clearing
+the low byte. When both inputs fit in a byte the hardware multiplier
+supplies both result bytes directly. [JPEG block placement](../../benchmarks/jpeg_block.c)
+exercises the word case for both coordinates of an eight-pixel block.
+
 After placement, an indirect access confined to one RAM space only
 needs the low address byte. Stored pointers, CODE reads and mixed-space
 accesses retain the tag or high byte. The peephole pass can reuse both
@@ -95,6 +102,13 @@ callees and calling conventions. It ranks one-byte DATA objects by the
 number of instructions that can use a shorter register form. After
 repacking it checks register use again before replacing direct operands.
 Any conflict discards the candidate.
+
+When staged arithmetic and idle bank slots are both available, the
+compiler tries one additional layout combining them. It preserves
+the ordinary object order and checks the proposed slots against the
+registers actually used by the shorter arithmetic sequences. This
+additional layout uses ordinary page placement without the final bias
+sweeps. Existing layouts still compete with their full search budgets.
 
 For code running in bank 0, a sequence of immediate or accumulator
 stores can use register encodings when the destination bytes fall
@@ -223,6 +237,30 @@ nonnegative operands to choose a smaller sequence. A constant power of
 two turns remainder into a mask. If the dividend is below twice the
 minimum divisor, a single subtraction and a borrow test suffice.
 Ordinary byte operands can use the one-byte `DIV AB` instruction.
+
+For a wider nonnegative dividend divided by a literal power of two,
+the selector skips whole low bytes and shifts the remaining bytes right.
+The shift loop keeps intermediate high bytes even if the final result is
+truncated. For example, `(unsigned char)(x / 512UL)` shifts the upper
+three bytes of a 32-bit input once. Skipping a byte prevents in-place
+register reuse because a rotate could overwrite the next source byte.
+For a signed dividend that may be negative and a positive divisor
+`2^k`, add `2^k - 1` only to negative dividends and use an arithmetic
+right shift. This rounds toward zero without negating the minimum
+signed value. For division by two the sign bit supplies the carry into
+the addition. Larger powers use a mask derived from the sign. The
+[cubic midpoint example](../../benchmarks/cubic_midpoint.c) rounds after
+each subdivision, including for points with negative coordinates.
+
+For a signed remainder by the same positive power of two, copy the
+low `k` bits of the dividend. When these bits are nonzero and the
+dividend is negative, set all remaining bits. This subtracts `2^k`
+from the masked value while keeping exact multiples at zero. If only
+the low `k` bits are needed, the sign check disappears entirely.
+[Fixed-point motion](../../benchmarks/fractional_step.c) uses the same
+sample for the whole steps and the fraction left over.
+The [PNG row example](../../benchmarks/png_row.c) uses division by eight
+to round a one-bit row up to a whole number of bytes.
 
 The [division pairing pass](../../internal/ir/divmod.go) tries a single
 loop for a byte conversion of `v % d` followed by `v /= d`, where
@@ -654,8 +692,12 @@ On a miss, djnz51 parses and links all units before considering reuse.
   When a move spans one page boundary, only endpoints that cross it
   can change the score. The search checks all edges for larger moves.
   The final assembler still checks each actual transfer.
-  Both starting orders get a full evaluation. Within one
-  order, labels identify fixed instruction positions while branch widths
+  Both starting orders get a full evaluation. The original order and
+  the order with helpers near their callers are relaxed once at real
+  addresses. All bias trials share these read-only orders and their
+  symbol positions. Each trial keeps its own scratch space for changed
+  orders and still clusters the helper order even when it starts larger.
+  In each order, labels identify fixed positions while branch widths
   change. The assembler publishes symbol addresses once the widths
   stabilize. Relaxation only increases widths, so a challenger can stop
   once it reaches the best size. Ties keep the incumbent.
@@ -1033,6 +1075,17 @@ expressions. A comparison can use one byte when both operands fit the same signe
 unsigned byte range. Comparing a signed byte with an unsigned byte may
 still need a word because `-1` and `255` have identical low bytes.
 
+For [multi-byte equality](../../internal/mcs51/compare.go) the backend
+can branch on the first differing byte after capturing volatile operands.
+It combines zero bytes of a literal with `ORL`. For an all-ones sentinel
+such as `0xffffU`, it combines every byte with `ANL` and complements the
+result. The accumulator is then zero exactly when all bits were set.
+
+Ordered comparisons can branch directly on the carry flag. When C code
+stores the result, `CLR A` and `RLC A` copy carry into the low bit of
+a zero byte. For the opposite condition, `CPL C` first inverts carry.
+Both forms avoid a branch around a second assignment.
+
 For a private scalar `int x`, a guard such as `x >= 0 && x <= 255` can
 enable `DIV AB` on the guarded path when the divisor also fits an unsigned
 byte. Branch facts follow single-predecessor forward paths. Calls, stores,
@@ -1054,11 +1107,30 @@ uses this rule because pointers into the same array share their
 address-space tag. The signed byte distance is computed before division
 by the element size.
 
-In staged searches the compiler keeps ordinary two-byte subtraction
-during inlining. A local saving can disrupt instruction sharing and
-change which helpers stay out of line. For byte operands widened to
-a word, the final scheduling pass prices both forms on the winning
-call graph and keeps the smaller linked image.
+In staged searches the compiler keeps ordinary subtraction, division,
+multiplication and branch-based comparison results during inlining.
+A local saving can disrupt instruction
+sharing and change which helpers stay out of line. The final scheduling
+pass tries the shorter arithmetic forms together on the
+winning call graph and keeps the smaller linked image. For small images
+the normal backend selects the compact forms directly. A counted shift
+loop may take more cycles than a multiply even when it saves flash.
+
+For unsigned 16-, 24-, 32- and 64-bit products by literal powers of
+two, whole-byte shifts move the surviving bytes toward higher addresses.
+The backend copies overlapping bytes from high to low and zero-extends
+narrow inputs before shifting the remaining bits. The shift needs no
+wide multiplication scratch space. A truncated result can discard the
+entire product while preserving volatile operand reads.
+
+Constant logical shifts can also discard whole input bytes before
+shifting the remaining bits. For example, a 16-bit right shift by nine
+needs just the high byte shifted once and a zero high result byte.
+In-place moves run from low to high for right shifts and high to low
+for left shifts. The compiler keeps an existing in-place loop when
+multiple bytes and multiple shift steps remain. Arithmetic right shifts
+retain sign extension, and explicitly unrolled shifts keep their speed
+selection.
 
 ## Backend instructions
 

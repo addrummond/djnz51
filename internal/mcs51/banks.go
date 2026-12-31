@@ -65,7 +65,7 @@ func (memo *searchMemo) refineLayout(p *ir.Program, best Output, trial bool, hot
 	if len(best.Image) > 2048 {
 		final := &searchMemo{parent: memo, refineSize: len(best.Image)}
 		if memo != nil {
-			final.deferWordBorrow = memo.deferWordBorrow
+			final.deferWordArithmetic = memo.deferWordArithmetic
 			final.stats = memo.stats
 			final.target, final.listing = memo.target, memo.listing
 		}

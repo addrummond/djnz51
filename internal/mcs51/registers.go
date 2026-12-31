@@ -24,7 +24,8 @@ func registerLimits(f ir.Func, p plan) []int {
 
 type registerFile [8]int
 
-func (r *registerFile) assign(f ir.Func, pc int, slots, last, sizes []int, reverse bool) int {
+func (r *registerFile) assign(f ir.Func, pc int, fr *frame, last, sizes []int, reverse bool, demand *demand) int {
+	slots := fr.slots
 	i := f.Code[pc]
 	end, n := last[i.Dst], sizes[i.Dst]
 	// A conversion or shift copies x before modifying it. Lane-wise
@@ -51,6 +52,20 @@ func (r *registerFile) assign(f ir.Func, pc int, slots, last, sizes []int, rever
 		first = resultReg(f.Temps[i.Dst])
 	} else {
 		switch i.Op {
+		case ir.OpDiv:
+			// After skipping a whole byte the input would only partially
+			// overlap the result. A high-to-low rotate can clobber the
+			// next source lane, e.g. a 32-bit quotient by 512.
+			red := demand.reductions[i.Dst]
+			if (red.kind == "signedShift" || red.kind == "shift" && red.k < 8) && reuse(i.X) {
+				return slots[i.X]
+			}
+		case ir.OpMul:
+			if n >= 2 && !demand.deferWordArithmetic {
+				if src, count := fr.productShift(f, i); count > 0 && reuse(src) {
+					return slots[src]
+				}
+			}
 		case ir.OpConv, ir.OpShl, ir.OpShr:
 			if reuse(i.X) {
 				return slots[i.X]

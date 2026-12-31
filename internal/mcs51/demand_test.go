@@ -1,11 +1,68 @@
 package mcs51
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/addrummond/djnz51/internal/ir"
 )
+
+func TestSamplePacket(t *testing.T) {
+	src, err := os.ReadFile("../../benchmarks/sample_packet.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := buildTestImage(t, string(src))
+	for x := range uint64(65536) {
+		m.start()
+		m.write("sample", x&255)
+		m.write("incoming", x)
+		m.until("@halt")
+		if out, decoded := m.read("outgoing"), m.read("decoded"); out != x%128*512 || decoded != x/512 {
+			t.Fatalf("input %#x: packet %#x, decoded %#x", x, out, decoded)
+		}
+	}
+}
+
+func TestConstantShiftAcrossBytes(t *testing.T) {
+	for _, tc := range []struct {
+		typ   string
+		width int
+	}{
+		{"unsigned", 16}, {"unsigned __int24", 24},
+		{"unsigned long", 32}, {"unsigned long long", 64},
+	} {
+		mask := uint64(1)<<tc.width - 1
+		for k := 8; k < tc.width; k++ {
+			m := buildTestImage(t, fmt.Sprintf(`
+volatile %[1]s input, left, right;
+volatile unsigned char field, low;
+void main(void) {
+	left = input << %[2]d;
+	right = input >> %[2]d;
+	field = input >> %[2]d;
+	low = input << %[2]d;
+}`, tc.typ, k))
+			for _, bits := range []uint64{0, 1, 255, 256, 0x81fe1234a5c37b19, mask / 2, mask} {
+				x := bits & mask
+				m.start()
+				m.write("input", x)
+				m.write("low", 255)
+				m.until("@halt")
+				for name, want := range map[string]uint64{
+					"left": x << k & mask, "right": x >> k,
+					"field": x >> k & 255, "low": 0,
+				} {
+					if got := m.read(name); got != want {
+						t.Fatalf("%s %s(%#x, %d): got %#x, want %#x", tc.typ, name, x, k, got, want)
+					}
+				}
+			}
+		}
+	}
+}
 
 func TestPromotedOctets(t *testing.T) {
 	const src = `

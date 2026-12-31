@@ -11,14 +11,14 @@ import (
 // proves the entire value is in 0..255, independent of the consumer.
 // Volatile accesses always retain their full width.
 type demand struct {
-	deferWordBorrow bool
-	deferred        bool
-	reductions      map[int]reduction
-	narrow          map[string]int
-	signedByte      []bool
-	need            []int
-	octet           []bool
-	max             []bound
+	deferWordArithmetic bool
+	deferred            bool
+	reductions          map[int]reduction
+	narrow              map[string]int
+	signedByte          []bool
+	need                []int
+	octet               []bool
+	max                 []bound
 }
 
 // Above the last possible nonzero operand byte, each limb computes
@@ -26,7 +26,7 @@ type demand struct {
 func (d *demand) subtractWidth(i ir.Inst) int {
 	n := d.need[i.Dst]
 	limit := max(d.max[i.X], d.max[i.Y])
-	if n == 2 && d.deferWordBorrow && limit <= 255 {
+	if n == 2 && d.deferWordArithmetic && limit <= 255 {
 		d.deferred = true
 		return n
 	}
@@ -169,7 +169,7 @@ func (p plan) cursorDemand(f ir.Func, spaces map[int]spaceMask, original demand)
 
 func (p plan) propagateDemand(f ir.Func, narrow map[string]int, spaces map[int]spaceMask) demand {
 	bounds := p.bounds
-	d := demand{deferWordBorrow: p.deferWordBorrow, narrow: narrow, need: make([]int, len(f.Temps)), octet: make([]bool, len(f.Temps)), signedByte: make([]bool, len(f.Temps)), max: tempBounds(f, bounds)}
+	d := demand{deferWordArithmetic: p.deferWordArithmetic, narrow: narrow, need: make([]int, len(f.Temps)), octet: make([]bool, len(f.Temps)), signedByte: make([]bool, len(f.Temps)), max: tempBounds(f, bounds)}
 	for id, v := range d.max {
 		d.need[id] = 1
 		d.octet[id] = f.Temps[id] != ir.Sbyte && v <= 255

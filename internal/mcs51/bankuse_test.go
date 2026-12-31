@@ -16,6 +16,82 @@ const bankStores = `
  }
 `
 
+func TestBankSlotsWithCompactArithmetic(t *testing.T) {
+	p := irqProgram(t, `
+	volatile unsigned input, output;
+	volatile unsigned char counter = 7;
+	void tick(void) {
+		counter++; counter++; counter++;
+	}
+	void main(void) {
+		output = input / 256u;
+		for (;;) {}
+	}`, map[int]string{1: "tick"})
+	memo := &searchMemo{deferWordArithmetic: true}
+	base, err := memo.emitBanked(p, false, nil, nil, false, nil, 0, true, 0, bankPlan{0: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uses bankOptions
+	memo.scheduleVariant(base, false, base.schedule, true, &uses, nil)
+	if len(uses.slots) == 0 || !base.schedule.wordArithmetic {
+		t.Fatal("missing arithmetic or interrupt bank trial")
+	}
+	plain := memo.scheduleVariant(base, false, base.schedule, false, nil, nil)
+	banked := memo.scheduleVariant(base, false, base.schedule, true, nil, &uses)
+	got := memo.scheduleImage(base, false)
+	if got.size() >= min(plain.size(), banked.size()) || got.Map.RAM >= plain.Map.RAM {
+		t.Fatalf("arithmetic %d/%d, bank %d/%d, combined %d/%d flash/RAM", plain.size(), plain.Map.RAM,
+			banked.size(), banked.Map.RAM, got.size(), got.Map.RAM)
+	}
+	addr := got.Map.BankBytes["counter"]
+	if addr < 8 || addr >= 16 || addr != got.Map.Data["counter"] {
+		t.Fatal(got.Map.BankBytes)
+	}
+	// Interrupt the foreground load, division and store at every boundary.
+	m := imageMachine{t: t, out: got, cpu: *atomicCPU(got)}
+	m.start()
+	m.write("input", 0xabcd)
+	m.write("output", 0xffff)
+	for step := range 32 {
+		run := m
+		run.cpu.SetDirect(0x88, 0x20)
+		for range 100 {
+			if err := run.cpu.Step(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if run.read("output") != 0xab || run.cpu.IRAM[addr] != 10 || run.cpu.Direct(0xd0)&24 != 0 {
+			t.Fatalf("interrupt at step %d: output=%x counter=%d PSW=%x", step,
+				run.read("output"), run.cpu.IRAM[addr], run.cpu.Direct(0xd0))
+		}
+		if m.read("output") == 0xab {
+			return
+		}
+		if err := m.cpu.Step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Fatal("foreground store did not complete")
+}
+
+func TestBankSlotRecheckedAfterLowering(t *testing.T) {
+	p := irqProgram(t, "void tick(void){} void main(void){}", map[int]string{1: "tick"})
+	m := Map{Interrupts: []Interrupt{{Handler: "tick", Bank: 1}}}
+	use := &bankOptions{slots: map[string]int{"counter": 8}}
+	var ordinary, compact Asm
+	ordinary.Label("tick")
+	ordinary.emit(opMOVAD, 8)
+	compact.Label("tick")
+	compact.emit(opMOVAAtR0)
+	if applyBankUse(p, m, bankPlan{0: 1}, use, &ordinary, &compact) {
+		t.Fatal("accepted slot in R0 used by the alternative sequence")
+	}
+	if !applyBankUse(p, m, bankPlan{0: 1}, use, &ordinary) {
+		t.Fatal("rejected idle R0")
+	}
+}
+
 func TestBankStores(t *testing.T) {
 	out, err := Compile([]byte(bankStores), false)
 	if err != nil {

@@ -11,14 +11,14 @@ import (
 // separate memo so ordinary layout cache entries and speed trials stay
 // independent of scheduling.
 type schedulePlan struct {
-	rankRegisters bool
-	wordBorrow    bool
-	source        *ir.Program
-	program       *ir.Program
-	upper         bool
-	borrowed      borrowedParams
-	banks         bankPlan
-	mappings      [][]int
+	rankRegisters  bool
+	wordArithmetic bool
+	source         *ir.Program
+	program        *ir.Program
+	upper          bool
+	borrowed       borrowedParams
+	banks          bankPlan
+	mappings       [][]int
 }
 
 // Keep the graph before caller-frame borrowing. Splitting a callee can
@@ -96,7 +96,7 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 		return best
 	}
 	var uses bankOptions
-	out := memo.scheduleVariant(best, trial, plan, plan.wordBorrow, &uses, nil)
+	out := memo.scheduleVariant(best, trial, plan, plan.wordArithmetic, &uses, nil)
 	// Reorder promotions only on the winning graph. Different register
 	// choices can break sharing even when individual instructions shrink.
 	ranked := *plan
@@ -104,16 +104,16 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 	// All trials start from the same graph. Compare results in the
 	// original preference order, independent of worker completion.
 	type variant struct {
-		plan        *schedulePlan
-		deferBorrow bool
-		use         *bankOptions
+		plan            *schedulePlan
+		deferArithmetic bool
+		use             *bankOptions
 	}
-	variants := []variant{{&ranked, plan.wordBorrow, nil}}
-	if plan.wordBorrow {
+	variants := []variant{{&ranked, plan.wordArithmetic, nil}}
+	if plan.wordArithmetic {
 		variants = append(variants, variant{plan, false, nil})
 	}
 	try := func(option bankOptions) {
-		variants = append(variants, variant{plan, plan.wordBorrow, &option})
+		variants = append(variants, variant{plan, plan.wordArithmetic, &option})
 	}
 	if len(uses.slots) > 0 {
 		try(bankOptions{slots: uses.slots})
@@ -130,10 +130,17 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 			try(bankOptions{slots: uses.slots, windows: true, first: uses.first})
 		}
 	}
+	// Shorter arithmetic and moving DATA into idle interrupt registers
+	// can both help the same graph. Try one combined layout, keeping the
+	// ordinary object order and rechecking register conflicts after lowering.
+	if plan.wordArithmetic && len(uses.slots) > 0 {
+		use := &bankOptions{slots: uses.slots, windows: uses.windows}
+		variants = append(variants, variant{plan, false, use})
+	}
 	results := make([]Output, len(variants))
 	memo.parallel(len(variants), len(variants), func(i int) {
 		v := variants[i]
-		results[i] = memo.scheduleVariant(best, trial, v.plan, v.deferBorrow, nil, v.use)
+		results[i] = memo.scheduleVariant(best, trial, v.plan, v.deferArithmetic, nil, v.use)
 	})
 	for _, alt := range results {
 		if compareImages(alt, out) < 0 {
@@ -145,11 +152,11 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 
 // Each form gets its own frame and placement caches. Both compete against
 // the unscheduled image, including when one fails to fit.
-func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *schedulePlan, deferWordBorrow bool, collect, use *bankOptions) Output {
+func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *schedulePlan, deferWordArithmetic bool, collect, use *bankOptions) Output {
 	final := &searchMemo{
 		parent: memo, collectBanks: collect, bankUse: use, schedule: true,
-		rankRegisters: plan.rankRegisters, deferWordBorrow: deferWordBorrow,
-		repriceBorrow: use != nil || plan.wordBorrow && !deferWordBorrow,
+		rankRegisters: plan.rankRegisters, deferWordArithmetic: deferWordArithmetic,
+		repriceArithmetic: use != nil || plan.wordArithmetic && !deferWordArithmetic,
 	}
 	if memo != nil {
 		final.stats = memo.stats
@@ -163,7 +170,10 @@ func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *scheduleP
 	if err != nil {
 		return best
 	}
-	if len(opt.Image) > 2048 {
+	// The combined layout is an additional candidate. Use the normal
+	// page search for it so the cost of bias sweeps does not multiply.
+	combined := use != nil && plan.wordArithmetic && !deferWordArithmetic
+	if len(opt.Image) > 2048 && !combined {
 		final.refineSize = len(opt.Image)
 		if small, e := build(); e == nil && compareImages(small, opt) < 0 {
 			opt = small

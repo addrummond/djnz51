@@ -42,7 +42,7 @@ func (m *searchMemo) roundProgram(p *ir.Program, trial, upper bool, hot hotSet) 
 	h := sha256.New()
 	h.Write([]byte("exclusion program"))
 	// The surrounding project namespace also binds the compiler and options.
-	if json.NewEncoder(h).Encode([]any{q, p.DirectLimit, m.target, trial, upper, m.listing, m.exactRAM, m.deferWordBorrow}) != nil {
+	if json.NewEncoder(h).Encode([]any{q, p.DirectLimit, m.target, trial, upper, m.listing, m.exactRAM, m.deferWordArithmetic}) != nil {
 		return digest{}
 	}
 	return digest(h.Sum(nil))

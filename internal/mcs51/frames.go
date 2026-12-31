@@ -183,7 +183,9 @@ func computeFrame(f ir.Func, p plan, base int, leaf bool) (frame, int) {
 				n = demand.need[id]
 			}
 		case ir.OpDiv, ir.OpMod:
-			if demand.bytePair(i) || demand.reductions[id].kind != "" {
+			if r := demand.reductions[id]; r.kind == "shift" {
+				n = max(demand.need[id], n-int(r.k/8))
+			} else if demand.bytePair(i) || r.kind != "" && r.kind != "signedShift" {
 				n = demand.need[id]
 			}
 		}
@@ -202,6 +204,10 @@ func computeFrame(f ir.Func, p plan, base int, leaf bool) (frame, int) {
 			continue
 		}
 		multiply := i.Op == ir.OpMul && n > 1 && !demand.octetProduct(i) && !demand.wordProduct(i)
+		if multiply && !demand.deferWordArithmetic {
+			_, count := fr.productShift(f, i)
+			multiply = count == 0
+		}
 		divide := (i.Op == ir.OpDiv || i.Op == ir.OpMod) && fr.immediate[i.Y] == 0 && demand.reductions[id].kind == ""
 		if (multiply || divide) && !demand.bytePair(i) {
 			// The long loop can own the bank once its inputs are captured.
@@ -232,7 +238,7 @@ func computeFrame(f ir.Func, p plan, base int, leaf bool) (frame, int) {
 			}
 		}
 		if last[id] < limits[pc] && last[id] > pc {
-			if reg := regs.assign(f, pc, fr.slots, last, sizes, reverse); reg >= 0 {
+			if reg := regs.assign(f, pc, &fr, last, sizes, reverse, &demand); reg >= 0 {
 				fr.slots[id] = reg
 				continue
 			}

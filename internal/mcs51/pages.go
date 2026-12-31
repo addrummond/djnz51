@@ -123,11 +123,21 @@ func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]
 		}
 		return a.encode(labels, addresses)
 	}
-	seed := pageSeed{labels: labels, pcs: addresses, size: size}
+	var seed pageSeed
 	if packed != nil {
 		a.packPages(&packed.asm)
 		seed.full = a
 		a = &packed.asm
+	}
+	seed.original = pageOrder{a, initial, addresses, size}
+	// Bias affects only clustering. Place and relax the helper order
+	// once, then keep its instructions and symbol positions read-only
+	// until every search has finished. A larger seed may still win
+	// after clustering, so measure it without a size bound.
+	near := borrowPageBuffer(len(a.nodes))
+	defer near.release()
+	if alt := a.nearbyHelpers(labels, &near.asm); alt != nil {
+		seed.near = seed.measure(alt, near, 0)
 	}
 	var save *savedLayout
 	if cacheable {
@@ -138,7 +148,7 @@ func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]
 			}
 		}()
 	}
-	img, syms, lst, err := a.searchOrder(memo, seed, limit, 0, save)
+	img, syms, lst, err := seed.searchOrder(memo, limit, 0, save)
 	if err != nil || memo == nil || memo.refineSize != len(img) {
 		return img, syms, lst, err
 	}
@@ -172,7 +182,7 @@ func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]
 		if cacheable {
 			candidate = &savedLayout{Key: key}
 		}
-		small, other, listing, e := a.searchOrder(memo, seed, bound, bias, candidate)
+		small, other, listing, e := seed.searchOrder(memo, bound, bias, candidate)
 		if e != nil {
 			return
 		}
@@ -188,12 +198,31 @@ func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]
 	return img, syms, lst, nil
 }
 
-// The original relaxed order is shared by all independent searches.
+// Both relaxed orders are shared by all independent searches.
 type pageSeed struct {
-	full   *Asm
-	labels map[string]int
-	pcs    []int
-	size   int
+	full           *Asm
+	original, near pageOrder
+}
+
+type pageOrder struct {
+	asm     *Asm
+	symbols pageSymbols
+	pcs     []int
+	size    int
+}
+
+func (s *pageSeed) measure(alt *Asm, buf *pageBuffer, bound int) pageOrder {
+	count := len(s.original.asm.nodes)
+	if s.full != nil && count <= 65535 && len(alt.nodes) == count {
+		resizeScratch(&buf.positions, count+1)
+	} else {
+		buf.positions = buf.positions[:0]
+	}
+	syms, pcs, size, err := alt.measureOrder(buf, bound)
+	if err != nil {
+		return pageOrder{}
+	}
+	return pageOrder{alt, syms, pcs, size}
 }
 
 // Packed trials refer to the validated seed's symbols by number. Their
@@ -211,93 +240,69 @@ func (s pageSymbols) address(n *node) int {
 	return s.names[n.label]
 }
 
-func (a *Asm) searchOrder(memo *searchMemo, seed pageSeed, limit, bias int, save *savedLayout) (ihex.Image, map[string]int, string, error) {
-	labels, addresses, size := pageSymbols{names: seed.labels}, seed.pcs, seed.size
-	_, halt := seed.labels["@halt"]
+func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *savedLayout) (ihex.Image, map[string]int, string, error) {
+	best := seed.original
+	_, halt := best.symbols.names["@halt"]
 	retries := 0
-	best := a
-	scratch := borrowPageBuffer(len(a.nodes))
-	other := borrowPageBuffer(len(a.nodes))
+	scratch := borrowPageBuffer(len(best.asm.nodes))
+	other := borrowPageBuffer(len(best.asm.nodes))
 	defer scratch.release()
 	defer other.release()
 	graph := borrowCluster()
 	defer graph.release()
-	near := borrowPageBuffer(len(a.nodes))
-	defer near.release()
-	try := func(alt *Asm) (pageSymbols, bool) {
+	try := func(alt *Asm) bool {
 		if alt == nil {
-			return pageSymbols{}, false
+			return false
 		}
-		buf, bound := scratch, size
-		if alt == &near.asm {
-			// The second seed must finish relaxation even if it loses.
-			buf, bound = near, 0
+		trial := seed.measure(alt, scratch, best.size)
+		if trial.asm == nil || trial.size >= best.size {
+			return false
 		}
-		if seed.full != nil && len(a.nodes) <= 65535 && len(alt.nodes) == len(a.nodes) {
-			resizeScratch(&buf.positions, len(alt.nodes)+1)
-		} else {
-			buf.positions = buf.positions[:0]
-		}
-		syms, pcs, bytes, e := alt.measureOrder(buf, bound)
-		if e != nil {
-			return pageSymbols{}, false
-		}
-		if bytes >= size {
-			return syms, false
-		}
-		best = alt
+		best = trial
 		retries = 0
-		if buf == scratch {
-			scratch, other = other, scratch
-		}
-		labels, addresses, size = syms, pcs, bytes
-		return syms, true
+		scratch, other = other, scratch
+		return true
 	}
 	// Clustering can make a more expensive starting order win after
 	// relaxation. Explore both seeds independently.
-	for _, seed := range []*Asm{a, a.nearbyHelpers(seed.labels, &near.asm)} {
-		if seed == nil {
+	for _, order := range [...]pageOrder{seed.original, seed.near} {
+		if order.asm == nil {
 			continue
 		}
-		order, syms := seed, labels
-		if seed != a {
-			ml, _ := try(seed)
-			if ml.names == nil && len(ml.positions) == 0 {
-				continue
-			}
-			syms = ml
+		if order.size < best.size {
+			best, retries = order, 0
 		}
 		for pass := 0; pass < 2; pass++ {
-			if _, won := try(graph.clusterCalls(memo, order, syms, halt, false, bias, &scratch.asm)); !won {
+			if !try(graph.clusterCalls(memo, order.asm, order.symbols, halt, false, bias, &scratch.asm)) {
 				break
 			}
-			order, syms = best, labels
+			order = best
 		}
-		try(graph.clusterCalls(memo, best, labels, halt, true, bias, &scratch.asm))
+		try(graph.clusterCalls(memo, best.asm, best.symbols, halt, true, bias, &scratch.asm))
 		next := retries + 1
-		if _, won := try(best.retryLocal(labels, &scratch.asm)); won {
+		if try(best.asm.retryLocal(best.symbols, &scratch.asm)) {
 			retries = next
 		}
 	}
-	if save != nil && (bias == 0 || size < limit) {
-		*save = saveLayout(save.Key, best, retries, size)
+	if save != nil && (bias == 0 || best.size < limit) {
+		*save = saveLayout(save.Key, best.asm, retries, best.size)
 	}
-	if limit > 0 && size >= limit {
+	if limit > 0 && best.size >= limit {
 		return nil, nil, "", errNoGain
 	}
 	if seed.full != nil {
-		if best == a {
-			return seed.full.encode(maps.Clone(seed.labels), seed.pcs)
+		if best.asm == seed.original.asm {
+			return seed.full.encode(maps.Clone(best.symbols.names), best.pcs)
 		}
 		expanded := borrowPageBuffer(len(seed.full.nodes))
 		defer expanded.release()
-		best.expandPages(seed.full, &expanded.asm)
+		best.asm.expandPages(seed.full, &expanded.asm)
 		return expanded.asm.Build()
 	}
-	if best != a {
-		labels.names = maps.Clone(labels.names)
+	if best.asm != seed.original.asm {
+		best.symbols.names = maps.Clone(best.symbols.names)
 	}
-	return best.encode(labels.names, addresses)
+	return best.asm.encode(best.symbols.names, best.pcs)
 }
 
 // Validate every order before it can seed another search. Only the winner

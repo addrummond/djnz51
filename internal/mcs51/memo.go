@@ -20,7 +20,7 @@ type searchMemo struct {
 	reverseSlots              bool // Isolated differential candidates only.
 	skipPeephole, skipOutline bool // Differential probes only.
 	stats                     *BuildStats
-	deferWordBorrow           bool // Price byte-to-word subtraction separately on the winning graph.
+	deferWordArithmetic       bool // Price word arithmetic separately on the winning graph.
 	survey                    bool // Compare probes before optimizing the winning program.
 	slots                     chan struct{}
 	exactRAM                  bool // Only set for the placement failure retry.
@@ -45,13 +45,13 @@ type searchMemo struct {
 	plans          sync.Map
 	outlines       chan *outlineScratch
 
-	collectBanks  *bankOptions
-	bankUse       *bankOptions
-	parent        *searchMemo // Project cache for isolated final placement searches.
-	schedule      bool
-	rankRegisters bool
-	repriceBorrow bool // A different subtraction form can win even if scheduling moves nothing.
-	refineSize    int  // Nonzero only for the final page search on a winning image.
+	collectBanks      *bankOptions
+	bankUse           *bankOptions
+	parent            *searchMemo // Project cache for isolated final placement searches.
+	schedule          bool
+	rankRegisters     bool
+	repriceArithmetic bool // A different arithmetic form can win even if scheduling moves nothing.
+	refineSize        int  // Nonzero only for the final page search on a winning image.
 }
 
 type digest [sha256.Size]byte
@@ -166,7 +166,7 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 	}
 	var scratch [256]byte
 	buf := append(scratch[:0], x.key[:]...)
-	buf = append(buf, boolValue(m.deferWordBorrow))
+	buf = append(buf, boolValue(m.deferWordArithmetic))
 	for _, name := range x.names {
 		l := loc[name]
 		buf = append(buf, byte(l.Space))
@@ -188,7 +188,7 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 	// parallel inlining trials can reach the same function together.
 	pending := sync.OnceValue(func() plan {
 		pl := selectCode(f, loc, vol)
-		pl.deferWordBorrow = m.deferWordBorrow
+		pl.deferWordArithmetic = m.deferWordArithmetic
 		pl.frames = &frameCache{owner: m, inputs: x.inputs, labels: funcLabels(f)}
 		return pl
 	})

@@ -51,17 +51,17 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 		memo.outlines = make(chan *outlineScratch, workers)
 	}
 	if stagedSearch && !memo.exactRAM {
-		// A single high byte can be cheaper locally but disrupt shared
-		// sequences enough to change the greedy inlining path. Keep the
-		// ordinary word form until we can compare both on the same graph.
-		memo.deferWordBorrow = true
+		// Cheaper arithmetic sequences can disrupt sharing and
+		// change the greedy inlining path. Compare both forms on the
+		// same graph once inlining is complete.
+		memo.deferWordArithmetic = true
 		memo.survey = true
 		out, err := memo.comparePrograms(p, q, trial)
 		memo.survey = false
 		if err == nil {
 			staged = memo.finishSurvey(out, trial)
 		}
-		memo.deferWordBorrow = false
+		memo.deferWordArithmetic = false
 		if staged.Image != nil && fitsFlash(staged) {
 			return staged, nil
 		}

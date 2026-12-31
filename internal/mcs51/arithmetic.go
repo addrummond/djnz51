@@ -1,6 +1,82 @@
 package mcs51
 
-import "github.com/addrummond/djnz51/internal/ir"
+import (
+	"math/bits"
+
+	"github.com/addrummond/djnz51/internal/ir"
+)
+
+// An unsigned product by a power of two can reuse the dying input like
+// a left shift. Both allocation and emission must recognize the same
+// literal, including when it is the left operand.
+func (fr *frame) productShift(f ir.Func, i ir.Inst) (src, count int) {
+	t := f.Temps[i.Dst]
+	switch t {
+	case ir.Uint, ir.Uint24, ir.Ulong, ir.UlongLong:
+	default:
+		return 0, 0
+	}
+	src, factor := i.X, fr.slots[i.Y]
+	if factor < literalBase {
+		src, factor = i.Y, fr.slots[i.X]
+	}
+	if factor < literalBase {
+		return 0, 0
+	}
+	k := factor - literalBase
+	// Allocation can try an overflowing frame before checking RAM fit.
+	n := width(t)
+	if k+n > len(fr.literals) {
+		return 0, 0
+	}
+	var v uint64
+	for j := range n {
+		v |= uint64(fr.literals[k+j]) << (8 * j)
+	}
+	// The octet multiplier already doubles wide values with a shift.
+	// Preserve its register allocation for that case.
+	if v < 2 || v == 2 && n > 2 || bits.OnesCount64(v) != 1 {
+		return 0, 0
+	}
+	return src, bits.TrailingZeros64(v)
+}
+
+// Move surviving bytes high to low before clearing the low bytes, so
+// in-place shifts are safe. A narrow operand needs zero extension
+// before the remaining bit shifts can propagate carry through it.
+func shiftLeftConstant(a *Asm, here string, d, x, input, w, count int) {
+	skip := min(w, count/8)
+	lanes := w - skip
+	if lanes > 0 {
+		if input < lanes || skip != 0 && lanes > 1 && x == d {
+			emitShift(a, here, ir.OpShl, d+skip, x, -1, input, lanes, 0, false, false)
+			x = d + skip
+		}
+		emitShift(a, here, ir.OpShl, d+skip, x, -1, lanes, lanes, count%8, false, false)
+	}
+	for k := range skip {
+		a.emit(opMOVDI, d+k, 0)
+	}
+}
+
+// Skip complete low bytes. A right rotate reads high to low, so an
+// in-place shift must first slide the surviving bytes down low to high.
+// The destination has room for intermediate bytes even for a narrow use.
+func shiftRightConstant(a *Asm, here string, d, x, n, w, count int) {
+	skip := min(count/8, n)
+	lanes := n - skip
+	if lanes > 0 {
+		if skip > 0 && lanes > 1 && d == x {
+			emitShift(a, here, ir.OpShr, d, x, -1, n, lanes, skip*8, false, false)
+		} else {
+			x += skip
+		}
+		emitShift(a, here, ir.OpShr, d, x, -1, lanes, min(w, lanes), count%8, false, false)
+	}
+	for j := lanes; j < w; j++ {
+		a.emit(opMOVDI, d+j, 0)
+	}
+}
 
 // multiplyOctet computes the low n bytes of x*y for y in 0..255.
 // Each partial product plus the incoming byte in R1 is at most
