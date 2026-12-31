@@ -148,10 +148,16 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 	var project, image digest
 	if c.dir != "" {
 		project, image = c.keys(units, opts)
-		var out Output
-		// HTML needs the linked template's row IDs and current source files.
-		if opts.Listing == nil && c.read(image, &out) && len(out.Image) > 0 {
-			return out, nil
+		if opts.Listing != nil {
+			var hit cachedImage
+			if c.read(image, &hit) && len(hit.Image) > 0 && hit.Annotations.restore(opts.Listing, hit.Listing) {
+				return hit.Output, nil
+			}
+		} else {
+			var out Output
+			if c.read(image, &out) && len(out.Image) > 0 {
+				return out, nil
+			}
 		}
 	}
 	var done func()
@@ -265,7 +271,7 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		opts.Listing.record(p, &src, units)
 		out.Map.Metadata = evaluated.Metadata
 		out.finishDiagnostics(p)
-		c.write(image, out)
+		c.writeImage(image, out, opts.Listing, p.RuntimeSource)
 		src.Image, src.Tables = image, p.Tables
 		c.write(template, src)
 		c.trim()
@@ -338,7 +344,7 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		c.write(project, saved)
 	}
 	out.finishDiagnostics(p)
-	c.write(image, out)
+	c.writeImage(image, out, opts.Listing, p.RuntimeSource)
 	if template != (digest{}) {
 		c.write(template, src)
 	}

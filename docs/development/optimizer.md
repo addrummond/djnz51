@@ -562,7 +562,11 @@ candidate. Persistent summaries identify dependencies by name and value.
 ## Build cache
 
 The [cache](../firmware.md#build-cache) operates on preprocessed source units.
-A complete hit skips the optimizer.
+A complete hit skips parsing and optimization. An HTML build saves
+row annotations alongside the image, preserving the identity of shared
+optimization notes. Even on an exact hit the current preprocessor supplies
+the original source buffers, macro spellings and physical line mappings.
+A plain image without annotations cannot answer an HTML request directly.
 On a miss, djnz51 parses and links all units before considering reuse.
 
 * A second key covers the project and the whole linked program. Stable

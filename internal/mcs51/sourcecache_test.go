@@ -1,9 +1,11 @@
 package mcs51
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/addrummond/djnz51/internal/cpp"
 	"github.com/addrummond/djnz51/internal/ir"
 )
 
@@ -163,6 +165,45 @@ int main(void){
 		}
 		if !found {
 			t.Fatal(src.Optimizations, src.References)
+		}
+	}
+}
+
+func TestExactListingCache(t *testing.T) {
+	c := buildCache{dir: t.TempDir()}
+	units := []ir.Unit{{Name: "example.c", Source: []byte(`volatile unsigned char a[32];
+int main(void){
+ for(int i=0;i<16;i++){
+  if(i<20) a[2*i+1]=7*i+3;
+ }
+ return 0;
+}`)}}
+	var first SourceListing
+	cold, err := c.measure(units, Options{Listing: &first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Current buffers can change even if comments disappear in preprocessing.
+	current := &cpp.Sources{Files: map[string][]string{"example.c": {"// current"}}}
+	second := SourceListing{Sources: current}
+	stats := NewBuildStats()
+	warm, err := c.measure(units, Options{Listing: &second, Stats: stats})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compareArtifacts(t, cold, warm)
+	if stats.parse.calls.Load() != 0 || stats.writtenBytes.Load() != 0 || second.Sources != current {
+		t.Fatal("exact listing hit should use current buffers without parsing or writing")
+	}
+	second.Sources = nil
+	if !reflect.DeepEqual(first, second) {
+		t.Fatal("annotations changed across exact rebuild")
+	}
+	for i, x := range first.Optimizations {
+		for j, y := range first.Optimizations {
+			if (x == y) != (second.Optimizations[i] == second.Optimizations[j]) {
+				t.Fatal("lost shared annotation identity")
+			}
 		}
 	}
 }
