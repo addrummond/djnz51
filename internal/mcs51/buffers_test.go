@@ -42,10 +42,10 @@ func TestReuseAssemblyScratch(t *testing.T) {
 		t.Fatal("stale placement state")
 	}
 	scratch := p.borrowMoves()
-	scratch.graph = []moveEdges{{count: 1, more: []int{9}}}
+	scratch.graph = []moveEdges{{first: 1, next: 9, entry: true}}
 	p.recycleMoves(scratch)
 	other := p.borrowMoves()
-	if other != scratch || other.graph[0].count != 0 || other.graph[0].more != nil || p.available != 1<<20 {
+	if other != scratch || other.graph[0] != (moveEdges{}) || p.available != 1<<20 {
 		t.Fatal("stale move graph or unbalanced buffer accounting")
 	}
 }

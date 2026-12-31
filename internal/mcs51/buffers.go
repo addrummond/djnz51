@@ -81,6 +81,6 @@ func (p *assemblyBuffers) recycleMoves(b *moveScratch) {
 		return
 	}
 	clear(b.graph)
-	bytes := 32*(cap(b.live)+cap(b.seen)) + 56*cap(b.graph) + cap(b.busy) + cap(b.drop)
+	bytes := 32*(cap(b.live)+cap(b.seen)) + 32*cap(b.graph) + cap(b.busy) + cap(b.drop)
 	retainBuffer(p, &p.moves, b, bytes)
 }

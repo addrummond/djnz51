@@ -41,13 +41,13 @@ func promotionSavings(nodes []node, drop []bool, region []int, x, r int) int {
 	return gain
 }
 
-// A node has at most two successors. Store the common single
-// predecessor inline, allocating an overflow list only at joins.
+// Fallthrough has an implicit source and destination. A node can
+// supply at most one additional incoming edge, either a branch or a
+// call. Chain those edges through their source nodes, using one-based
+// indices so a zeroed graph needs no initialization.
 type moveEdges struct {
-	to    [2]int
-	count int
-	first int
-	more  []int
+	branch, first, next int
+	falls, entry        bool
 }
 
 // Follow live frame bytes in both directions. A join ties every reaching
@@ -57,33 +57,43 @@ type moveEdges struct {
 func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labels, base map[string]int, across bool, scratch *moveScratch) {
 	graph := resizeScratch(&scratch.graph, len(nodes)+1)
 	busy := resizeScratch(&scratch.busy, len(nodes))
-	callers := map[int][]int{}
 	for i := range nodes {
 		n := &nodes[i]
-		edge := func(j int) {
-			g := &graph[i]
-			g.to[g.count] = j
-			g.count++
-			p := &graph[j]
-			if p.first == 0 {
-				p.first = i + 1
-			} else {
-				p.more = append(p.more, i)
-			}
-		}
+		g := &graph[i]
+		g.falls = true
 		switch n.op {
 		case opRET, opRETI:
+			g.falls = false
 		case opJMP, opLJMP, opSJMP:
-			edge(labels[n.label])
+			g.falls = false
+			fallthrough
 		case opJC, opJNC, opJZ, opJNZ, opCJNE, opDJNZR0, opDJNZ:
-			edge(labels[n.label])
-			edge(i + 1)
-		default:
-			edge(i + 1)
+			j := labels[n.label]
+			g.branch = j + 1
+			if !graph[j].entry {
+				g.next = graph[j].first
+				graph[j].first = i + 1
+			}
+		case opLCALL, opCALL:
+			// An entry has no fallthrough from the preceding function.
+			// Keep only incoming calls, and only while allocating
+			// arguments. The second pass must stay in the caller.
+			entry := &graph[labels[n.label]]
+			if !entry.entry {
+				entry.entry = true
+				entry.first = 0
+			}
+			if !across {
+				g.next = entry.first
+				entry.first = i + 1
+			}
 		}
 		busy[i] = byte(live[i][0])
-		for _, j := range graph[i].to[:graph[i].count] {
-			busy[i] |= byte(live[j][0])
+		if g.falls {
+			busy[i] |= byte(live[i+1][0])
+		}
+		if g.branch != 0 {
+			busy[i] |= byte(live[g.branch-1][0])
 		}
 		for _, x := range n.args[:directArgs(*n)] {
 			busy[i] |= 1 << x
@@ -96,23 +106,11 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 		case opMOVR6A, opXCHR6:
 			busy[i] |= 64
 		case opLCALL, opCALL:
-			callers[labels[n.label]] = append(callers[labels[n.label]], i)
 			// An argument may share a result register. A value that
 			// survives the call must avoid both inputs and results.
 			if !across {
 				busy[i] = byte(live[i][0])
 			}
-		}
-	}
-	// Only calls enter these functions. The preceding end marker is
-	// adjacent in the assembly stream but has no fallthrough edge.
-	for entry, sites := range callers {
-		if across {
-			// Argument assignments are fixed. Never walk back into
-			// another function while allocating a caller's locals.
-			graph[entry].first, graph[entry].more = 0, nil
-		} else {
-			graph[entry].first, graph[entry].more = sites[0]+1, sites[1:]
 		}
 	}
 	seen := resizeScratch(&scratch.seen, len(nodes))
@@ -144,22 +142,24 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 		for k := 0; k < len(region); k++ {
 			j := region[k]
 			v := &nodes[j]
+			g := &graph[j]
 			if live[j].has(x) {
-				if graph[j].first == 0 {
+				if j > 0 && !g.entry && graph[j-1].falls {
+					add(j - 1)
+				} else if g.first == 0 {
 					free = 0
-				} else {
-					add(graph[j].first - 1)
 				}
-				for _, p := range graph[j].more {
-					add(p)
+				for link := g.first; link != 0; link = graph[link-1].next {
+					add(link - 1)
 				}
 			} else if drop[j] || frameDestination(*v) != x {
 				free = 0
 			}
-			for _, s := range graph[j].to[:graph[j].count] {
-				if live[s].has(x) {
-					add(s)
-				}
+			if g.branch != 0 && live[g.branch-1].has(x) {
+				add(g.branch - 1)
+			}
+			if g.falls && live[j+1].has(x) {
+				add(j + 1)
 			}
 			if v.op == opLCALL || v.op == opCALL {
 				// Only private bytes below the callee frame can survive
@@ -244,7 +244,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 			}
 			// Record the new location once per entry for the next liveness
 			// analysis and the optional accumulator convention.
-			if callers[j] != nil {
+			if graph[j].entry {
 				in := info.inputs[v.label]
 				in.exclude(x)
 				in.include(r)

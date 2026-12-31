@@ -239,6 +239,9 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 		n := &out[j]
 		target := -1
 		v := live[j+1]
+		if n.kind != instructionNode {
+			return v, -1
+		}
 		switch n.op {
 		case opRET:
 			v = byteSet{uint64(returns[j])}
@@ -259,7 +262,7 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 			v = v.union(live[target])
 		}
 		if n.op != opRET && (info.slots == nil || n.op != opLCALL && n.op != opCALL) {
-			v, drop[j] = beforeMove(*n, v, info.safe, m)
+			v, drop[j] = beforeMove(n, v, info.safe, m.FrameBase)
 		}
 		return v, target
 	})
@@ -298,11 +301,9 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 	}
 }
 
-func beforeMove(n node, v, safe byteSet, m Map) (byteSet, bool) {
+func beforeMove(n *node, v, safe byteSet, bases map[string]int) (byteSet, bool) {
 	const all = ^uint64(0)
-	if n.kind != instructionNode {
-		return v, false
-	}
+
 	read := func(src int) {
 		v.include(src)
 		if src == 0xd0 {
@@ -332,9 +333,11 @@ func beforeMove(n node, v, safe byteSet, m Map) (byteSet, bool) {
 		v[0] &^= 255
 		v[0] |= 0x38
 		v.exclude(acc)
-		for i := m.FrameBase[n.label]; i < 128; i++ {
-			v.include(i)
-		}
+		// Mark [floor, 128) in two words. A shift by 64 or
+		// more contributes no bits to that word.
+		floor := bases[n.label]
+		v[0] |= all << floor
+		v[1] |= all << max(0, floor-64)
 	case opMOVDD, opMOVDR, opMOVRD:
 		return move(n.args[0], n.args[1], n.args[0] >= 128 || n.args[1] >= 128)
 	case opMOVDA, opMOVRA:

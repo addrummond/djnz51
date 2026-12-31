@@ -1118,8 +1118,10 @@ neither a temporary slot nor a copy from the return registers.
 The optimizer can also use the accumulator for byte arguments and results.
 
 The allocator follows private frame bytes through branches and loop
-back edges. For each argument byte in a frame slot it also joins all
-call sites at the callee entry. A byte can move to R2 through R7 when
+back edges. The promotion graph represents fallthrough by adjacency and
+chains incoming branches through their source instructions. For each
+argument byte in a frame slot, the callee entry joins all call sites
+instead of following the preceding function. A byte can move to R2 through R7 when
 the same register is free along every path from argument setup to its
 last use. R0 and R1 remain available for scratch operations.
 Borrowed storage stays in memory.

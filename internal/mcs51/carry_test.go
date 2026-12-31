@@ -176,7 +176,7 @@ func TestConsumeBits(t *testing.T) {
 func TestCarryOnlyPreservesRegisterLiveness(t *testing.T) {
 	var v byteSet
 	v.include(4)
-	got, drop := beforeMove(node{op: opCPLC}, v, byteSet{}, Map{})
+	got, drop := beforeMove(&node{op: opCPLC}, v, byteSet{}, nil)
 	if drop || got != v {
 		t.Fatal(got)
 	}
@@ -258,7 +258,7 @@ func TestInstructionEffects(t *testing.T) {
 			// Control boundaries and instructions selected after move analysis.
 			continue
 		}
-		v, _ := beforeMove(node{op: op, args: []int{2, 3}}, byteSet{}, byteSet{}, Map{})
+		v, _ := beforeMove(&node{op: op, args: []int{2, 3}}, byteSet{}, byteSet{}, nil)
 		if v[3] == ^uint64(0) {
 			t.Errorf("unclassified byte effects for %s", op)
 		}
