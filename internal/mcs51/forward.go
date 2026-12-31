@@ -74,11 +74,7 @@ func forwardRegisters(a *Asm) {
 			}
 			older, prev = prev, len(out)
 		}
-		if len(out) == i {
-			out = a.nodes[:i+1]
-		} else {
-			out = append(out, *n)
-		}
+		out = retainNode(out, a.nodes, i)
 	}
 	a.nodes = out
 }
@@ -242,4 +238,14 @@ func solveLive[T comparable](live []T, missing func(branchEdge) bool, before fun
 			}
 		}
 	}
+}
+
+// retainNode keeps the current node in an in-place forward compaction.
+// Most register sweeps make few changes. Until a deletion opens a gap,
+// the node is already in place, including any edits made through a pointer.
+func retainNode(out, nodes []node, i int) []node {
+	if len(out) == i {
+		return nodes[:i+1]
+	}
+	return append(out, nodes[i])
 }

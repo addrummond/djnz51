@@ -10,15 +10,17 @@ func peephole(a *Asm) {
 	refs := a.registerIndex()
 	targets := refs.refresh(a.nodes)
 	shortenArithmetic(a, refs.positions, targets)
-	combineImmediates(a, targets)
-	reuseDivision(a, targets)
+	if combineImmediates(a, targets) >= 2 {
+		reuseDivision(a, targets)
+	}
 	if a.extended {
 		reuseDPTR(a, targets)
 	}
 }
 
 func peepholeAllowed(a *Asm) bool {
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.op == opCJNE && n.label == "" {
 			return false
 		}
@@ -32,7 +34,7 @@ func peepholeAllowed(a *Asm) bool {
 				return false
 			}
 		default:
-			for _, v := range n.args[:directArgs(n)] {
+			for _, v := range n.args[:directArgs(*n)] {
 				if v == 0xd0 {
 					return false
 				}
@@ -66,13 +68,15 @@ func shortenArithmetic(a *Asm, positions []int, targets []bool) {
 		start = i + 1
 	}
 	prev, before := -1, -1
-	for j, n := range nodes {
+	for j := range nodes {
+		n := &nodes[j]
 		if n.kind == labelNode && !targets[n.ordinal] {
 			continue
 		}
 		switch n.op {
 		case opADDI:
-			switch n.args[0] {
+			add := n.args[0]
+			switch add {
 			case 0:
 				// Adding zero preserves A and clears carry. Once the instruction
 				// is gone, leave matches across the gap to the next pass.
@@ -85,7 +89,7 @@ func shortenArithmetic(a *Asm, positions []int, targets []bool) {
 			case 1, 255:
 				if !carryNeeded(j) {
 					nodes[j].op, nodes[j].args = opINCA, nil
-					if n.args[0] == 255 {
+					if add == 255 {
 						nodes[j].op = opDECA
 					}
 				}
@@ -157,8 +161,8 @@ func shortenArithmetic(a *Asm, positions []int, targets []bool) {
 			zero := nodes[prev]
 			zero.op, zero.args = opCLR_A, nil
 			out = append(out, zero, node{op: rot, line: n.line, origin: n.origin})
-			nodes[j].op, nodes[j].args = last, nil
 			nodes[j].shiftMask = byte(n.args[0])
+			nodes[j].op, nodes[j].args = last, nil
 		}
 		before, prev = prev, j
 	}
@@ -181,16 +185,23 @@ func carryMaskOps(mask int) (opcode, opcode) {
 	return opNone, opNone
 }
 
-func combineImmediates(a *Asm, targets []bool) {
+// Count remaining divisions during compaction so that a unique DIV
+// does not trigger another full sweep.
+func combineImmediates(a *Asm, targets []bool) int {
+	divisions := 0
 	out := a.nodes[:0]
 	prev := -1
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.kind == labelNode {
 			if targets[n.ordinal] {
 				prev = -1
 			}
-			out = append(out, n)
+			out = retainNode(out, a.nodes, i)
 			continue
+		}
+		if n.op == opDIVAB {
+			divisions++
 		}
 		if prev >= 0 {
 			p := &out[prev]
@@ -211,15 +222,16 @@ func combineImmediates(a *Asm, targets []bool) {
 				}
 				p.args = []int{x}
 				if a.multi {
-					p.mergeSources(n)
+					p.mergeSources(*n)
 				}
 				continue
 			}
 		}
 		prev = len(out)
-		out = append(out, n)
+		out = retainNode(out, a.nodes, i)
 	}
 	a.nodes = out
+	return divisions
 }
 
 // DIV AB leaves both quotient and remainder available. Saving the
@@ -228,7 +240,8 @@ func combineImmediates(a *Asm, targets []bool) {
 // therefore has no effect. Keep labels for source and debugger mappings.
 func reuseDivision(a *Asm, targets []bool) {
 	out := a.nodes[:0]
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.op == opDIVAB {
 			var pos [6]int
 			k := len(pos)
@@ -251,7 +264,7 @@ func reuseDivision(a *Asm, targets []bool) {
 					if a.multi {
 						out[pos[0]].mergeSources(y)
 						out[pos[1]].mergeSources(d)
-						out[pos[2]].mergeSources(n)
+						out[pos[2]].mergeSources(*n)
 					}
 					out = append(out[:pos[5]], out[pos[5]+1:]...)
 					out = append(out[:pos[4]], out[pos[4]+1:]...)
@@ -259,7 +272,7 @@ func reuseDivision(a *Asm, targets []bool) {
 				}
 			}
 		}
-		out = append(out, n)
+		out = retainNode(out, a.nodes, i)
 	}
 	a.nodes = out
 }
@@ -272,7 +285,8 @@ func reuseDPTR(a *Asm, targets []bool) {
 	out := a.nodes[:0]
 	known := -1
 	last := -1
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		switch {
 		case n.kind == labelNode && !targets[n.ordinal]:
 		case n.kind != instructionNode || n.inline != nil:
@@ -281,7 +295,7 @@ func reuseDPTR(a *Asm, targets []bool) {
 			addr := n.args[0]
 			if known == addr {
 				if a.multi {
-					out[last].mergeSources(n)
+					out[last].mergeSources(*n)
 				}
 				continue
 			}
@@ -302,7 +316,7 @@ func reuseDPTR(a *Asm, targets []bool) {
 				known = -1
 			}
 		}
-		out = append(out, n)
+		out = retainNode(out, a.nodes, i)
 	}
 	a.nodes = out
 }

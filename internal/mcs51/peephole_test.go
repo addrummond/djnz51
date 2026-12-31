@@ -327,3 +327,66 @@ func TestZeroAddBetweenRewrites(t *testing.T) {
 		t.Fatal(a.nodes)
 	}
 }
+
+// Compaction must preserve edits both before the first gap and after
+// it. The marker belongs between the two surviving instructions.
+func TestCompactAcrossMarker(t *testing.T) {
+	a := Asm{multi: true, extended: true}
+	a.Line(10)
+	a.Emit("ORLI", 4)
+	a.Label("f.2")
+	a.Line(20)
+	a.Emit("ORLI", 2)
+	a.Line(30)
+	a.Emit("CLR A")
+	a.Line(40)
+	a.Emit("ADDCI", 0)
+	a.Line(50)
+	a.Emit("MOVDPTR", 0x1234)
+	a.Line(60)
+	a.Emit("MOVDPTR", 0x1234)
+	a.Line(70)
+	a.Emit("MOVDPTR", 0x1235)
+	peephole(&a)
+	img, labels, _, err := a.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{0x44, 6, 0xe4, 0x33, 0x90, 0x12, 0x34, 0xa3}
+	if labels["f.2"] != 2 || len(img) != len(want) || len(a.nodes) != 6 {
+		t.Fatal(labels, img, a.nodes)
+	}
+	for i, b := range want {
+		if img[uint32(i)] != b {
+			t.Fatalf("byte %d = %x, want %x", i, img[uint32(i)], b)
+		}
+	}
+	for i, line := range map[int]int{0: 20, 4: 60} {
+		n := a.nodes[i]
+		if n.line != line-10 || n.also == nil || n.also.line != line || n.also.next != nil {
+			t.Fatalf("lost source at %d: %+v", i, n)
+		}
+	}
+	if a.nodes[3].line != 40 || a.nodes[5].line != 70 {
+		t.Fatal(a.nodes)
+	}
+}
+
+// Run the converged sweep on a stable stream of register/ALU operations.
+func BenchmarkRegisterSweep(b *testing.B) {
+	var a Asm
+	for range 1024 {
+		a.emit(opMOVAR, 3)
+		a.emit(opADDI, 9)
+		a.emit(opMOVRA, 4)
+	}
+	a.refs = bindRegisterLabels(a.nodes)
+	b.ReportAllocs()
+	for b.Loop() {
+		forwardRegisters(&a)
+		peephole(&a)
+	}
+	if len(a.nodes) != 3072 {
+		b.Fatal(len(a.nodes))
+	}
+}

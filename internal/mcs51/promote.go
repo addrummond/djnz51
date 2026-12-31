@@ -58,7 +58,8 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 	graph := resizeScratch(&scratch.graph, len(nodes)+1)
 	busy := resizeScratch(&scratch.busy, len(nodes))
 	callers := map[int][]int{}
-	for i, n := range nodes {
+	for i := range nodes {
+		n := &nodes[i]
 		edge := func(j int) {
 			g := &graph[i]
 			g.to[g.count] = j
@@ -84,7 +85,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 		for _, j := range graph[i].to[:graph[i].count] {
 			busy[i] |= byte(live[j][0])
 		}
-		for _, x := range n.args[:directArgs(n)] {
+		for _, x := range n.args[:directArgs(*n)] {
 			busy[i] |= 1 << x
 		}
 		switch n.op {
@@ -121,11 +122,11 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 	var choices []candidate
 	pricing := info.ranked && !across
 	try := func(i int) {
-		n := nodes[i]
+		n := &nodes[i]
 		if drop[i] {
 			return
 		}
-		x := frameDestination(n)
+		x := frameDestination(*n)
 		if x < 8 || x >= 128 || !info.safe.has(x) || live[i].has(x) || !live[i+1].has(x) || seen[i].has(x) {
 			return
 		}
@@ -142,7 +143,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 		crosses := false
 		for k := 0; k < len(region); k++ {
 			j := region[k]
-			v := nodes[j]
+			v := &nodes[j]
 			if live[j].has(x) {
 				if graph[j].first == 0 {
 					free = 0
@@ -152,7 +153,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 				for _, p := range graph[j].more {
 					add(p)
 				}
-			} else if drop[j] || frameDestination(v) != x {
+			} else if drop[j] || frameDestination(*v) != x {
 				free = 0
 			}
 			for _, s := range graph[j].to[:graph[j].count] {
@@ -287,7 +288,8 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 		// Spend available registers on the marked functions first. Keep
 		// the same reaching-definition, liveness and call checks for every byte.
 		var promoted []bool
-		for i, n := range nodes {
+		for i := range nodes {
+			n := &nodes[i]
 			if n.hotReg {
 				if promoted == nil {
 					promoted = make([]bool, len(nodes))
@@ -336,7 +338,7 @@ func (info moveAnalysis) promoteAcrossCalls(nodes []node, labels map[string]int,
 		}
 		used[name] = 255 // Treat an unfinished callee as clobbering all registers.
 		for i := start; i < end; i++ {
-			n := nodes[i]
+			n := &nodes[i]
 			if n.op == opLCALL || n.op == opCALL {
 				busy[i] |= visit(n.label)
 			}

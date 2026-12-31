@@ -131,7 +131,8 @@ func reduceFrameMoves(a *Asm, p *ir.Program, m Map, slots map[string]frame) {
 }
 
 func reduceWithFacts(a *Asm, p *ir.Program, m Map, slots map[string]frame, facts []*functionFacts, ranked bool) {
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.op == opCJNE && n.label == "" {
 			return
 		}
@@ -197,9 +198,14 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 	labels := borrowLabels()
 	defer releaseLabels(labels)
 	out := a.nodes[:0]
-	returns := map[int]byte{}
+	scratch := moveBuffers.Get().(*moveScratch)
+	defer scratch.release()
+	// Only return nodes read this mask. Promotion overwrites the same
+	// bytes with register occupancy after liveness converges.
+	returns := resizeScratch(&scratch.busy, len(a.nodes))
 	mask := byte(0xf0)
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		switch n.op {
 		case opXRLI, opORLI:
 			if n.args[0] == 0 {
@@ -222,11 +228,9 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 		} else if n.op == opRET {
 			returns[len(out)] = mask
 		}
-		out = append(out, n)
+		out = retainNode(out, a.nodes, i)
 	}
 	a.nodes = out
-	scratch := moveBuffers.Get().(*moveScratch)
-	defer scratch.release()
 	live := resizeScratch(&scratch.live, len(out)+1)
 	clear(live)
 	drop := resizeScratch(&scratch.drop, len(out))
@@ -271,7 +275,8 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 	}
 	out = a.nodes[:0]
 	deadA := drop[:0] // Reuse the drop bitmap as instructions are compacted.
-	for j, n := range a.nodes {
+	for j := range a.nodes {
+		n := &a.nodes[j]
 		// Copy reuse can exploit A == 0 on the taken edge. A table
 		// delivers a byte offset instead, so require a dead accumulator.
 		if n.op == opJMP {
@@ -281,7 +286,7 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 		}
 		if !drop[j] {
 			deadA = append(deadA, !live[j+1].has(acc))
-			out = append(out, n)
+			out = retainNode(out, a.nodes, j)
 		}
 	}
 	a.nodes = out
@@ -407,7 +412,8 @@ func beforeMove(n node, v, safe byteSet, m Map) (byteSet, bool) {
 // register. If A is live, reload it from the updated register.
 func shortenRegisterUpdates(a *Asm, live []byteSet, drop []bool) {
 	before, prev := -1, -1
-	for j, n := range a.nodes {
+	for j := range a.nodes {
+		n := &a.nodes[j]
 		if n.marker || drop[j] {
 			continue
 		}

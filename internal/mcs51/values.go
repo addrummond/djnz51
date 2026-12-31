@@ -16,7 +16,8 @@ func reuseCopies(a *Asm, safe byteSet) {
 	refs.refresh(a.nodes)
 	barrier := make([]bool, len(refs.positions))
 	barrier[0] = true // Explicit displacements have no symbolic join.
-	for j, n := range a.nodes {
+	for j := range a.nodes {
+		n := &a.nodes[j]
 		if n.kind == instructionNode && n.label != "" && (refs.positions[n.ordinal] <= j || n.op == opLCALL || n.op == opCALL) {
 			barrier[n.ordinal] = true
 		}
@@ -42,7 +43,8 @@ func reuseCopies(a *Asm, safe byteSet) {
 	reset()
 	fall := true
 	out := a.nodes[:0]
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.kind != instructionNode {
 			if n.kind != labelNode || n.ordinal != 0 && barrier[n.ordinal] {
 				reset()
@@ -58,7 +60,7 @@ func reuseCopies(a *Asm, safe byteSet) {
 				reset()
 			}
 			fall = true
-			out = append(out, n)
+			out = retainNode(out, a.nodes, i)
 			continue
 		}
 		fall = true
@@ -67,21 +69,21 @@ func reuseCopies(a *Asm, safe byteSet) {
 			if safe.has(dst) && values[dst] == id {
 				return true
 			}
-			if dst != acc && values[acc] == id && instrSize(n) > 1 {
-				if dst < 8 || instrSize(n) > 2 {
+			if dst != acc && values[acc] == id && instrSize(*n) > 1 {
+				if dst < 8 || instrSize(*n) > 2 {
 					n.op, n.args = opMOVDA, []int{dst}
-					shortenRegister(&n)
+					shortenRegister(n)
 				}
 			} else if dst == acc && id == 0 {
 				n.op, n.args = opCLR_A, nil
-			} else if instrSize(n) > 1 {
+			} else if instrSize(*n) > 1 {
 				for r := range 8 {
 					if values[r] != id {
 						continue
 					}
 					if dst == acc {
 						n.op, n.args = opMOVAR, []int{r}
-					} else if instrSize(n) > 2 {
+					} else if instrSize(*n) > 2 {
 						n.op, n.args = opMOVDR, []int{dst, r}
 					}
 					break
@@ -185,7 +187,7 @@ func reuseCopies(a *Asm, safe byteSet) {
 			reset()
 		}
 		if !drop {
-			out = append(out, n)
+			out = retainNode(out, a.nodes, i)
 		}
 	}
 	a.nodes = out
