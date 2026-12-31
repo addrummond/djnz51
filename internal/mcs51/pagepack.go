@@ -33,7 +33,7 @@ func (a *Asm) packPages(dst *Asm) {
 		for i < len(a.nodes) && transparent(&a.nodes[i]) {
 			i++
 		}
-		if i != start && (i == len(a.nodes) || a.nodes[i].kind != instructionNode || a.nodes[i].op == opDB || a.nodes[i].label != "") {
+		if i != start && (i == len(a.nodes) || a.nodes[i].kind != instructionNode || a.nodes[i].op == opDB) {
 			for j := start; j < i; j++ {
 				n := a.nodes[j]
 				n.ordinal = uint32(j)
@@ -65,6 +65,10 @@ func (a *Asm) packPages(dst *Asm) {
 			}
 			i = end
 		} else {
+			// The branch still participates in relaxation. Carry only the
+			// number of preceding markers so expansion can restore them
+			// without losing the chosen width or detour.
+			n.pageMarkers = uint32(i - start)
 			i++
 		}
 		dst.nodes = append(dst.nodes, n)
@@ -89,14 +93,13 @@ func (a *Asm) packPages(dst *Asm) {
 	}
 }
 
-// Synthetic nodes exist only in a validated placement trial. Their line
-// field stores the number of original nodes represented by this span.
-
+// The saved permutation counts original nodes, including labels that
+// traveled with a branch or disappeared into a fixed-width span.
 func (n *node) spanCount() int {
 	if n.op == pageSpan {
 		return n.line
 	}
-	return 1
+	return 1 + int(n.pageMarkers)
 }
 
 func (a *Asm) expandPages(src *Asm, dst *Asm) {
@@ -105,6 +108,12 @@ func (a *Asm) expandPages(src *Asm, dst *Asm) {
 		n := &a.nodes[i]
 		if n.op != pageSpan {
 			v := *n
+			if v.pageMarkers != 0 {
+				start := int(v.ordinal)
+				v.ordinal += v.pageMarkers
+				dst.nodes = append(dst.nodes, src.nodes[start:int(v.ordinal)]...)
+				v.pageMarkers = 0
+			}
 			v.symbol = 0
 			v.pageEntry = false
 			dst.nodes = append(dst.nodes, v)

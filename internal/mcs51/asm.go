@@ -61,8 +61,9 @@ type node struct {
 	pageBranch bool
 	org        int
 
-	pageEntry          bool // A packed function label with a matching @end marker.
-	preservesRegisters bool // Call restores bank registers, ACC and carry on return.
+	pageEntry          bool   // A packed function label with a matching @end marker.
+	preservesRegisters bool   // Call restores bank registers, ACC and carry on return.
+	pageMarkers        uint32 // Unreferenced labels packed with a variable-width instruction.
 }
 
 // Keep uncommon assembler payloads out of every instruction and label.

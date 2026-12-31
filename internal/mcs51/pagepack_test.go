@@ -236,3 +236,44 @@ func TestPackedMarkersAndTables(t *testing.T) {
 		t.Fatalf("packed table or markers changed: %v %v", err, fail)
 	}
 }
+
+func TestPackedMarkersFollowBranch(t *testing.T) {
+	var a, packed, expanded, restored Asm
+	a.Org(0x7fd)
+	a.Label("main")
+	a.Label("main.1")
+	a.Label("main.2")
+	a.Line(17)
+	a.Jump("CALL", "far")
+	a.Line(18)
+	a.Emit("RET")
+	a.Label("far")
+	a.Emit("RET")
+	a.packPages(&packed)
+	if len(packed.nodes) != 6 || packed.nodes[2].spanCount() != 3 || packed.nodes[2].ordinal != 2 {
+		t.Fatal("source-only labels should travel with the call")
+	}
+	// The short call would return to 0x7ff but targets 0x800.
+	if _, _, _, err := packed.measureOrder(nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	packed.expandPages(&a, &expanded)
+	if len(expanded.nodes) != 8 || !expanded.nodes[4].longBranch || expanded.nodes[4].line != 17 || expanded.nodes[4].pageMarkers != 0 {
+		t.Fatal("lost branch width or source location")
+	}
+	img, labels, listing, err := expanded.Build()
+	if err != nil || img[0x7fd] != 0x12 || labels["far"] != 0x801 || labels["main.1"] != 0x7fd || labels["main.2"] != 0x7fd {
+		t.Fatal(labels, err)
+	}
+	plan := saveLayout(digest{}, &packed, 0, len(img))
+	if !plan.restore(a.nodes, &restored) || len(restored.nodes) != 8 {
+		t.Fatal("incomplete permutation")
+	}
+	if restored.nodes[4].line != 17 || restored.nodes[4].longBranch {
+		t.Fatal("cached permutation must relax the current instructions")
+	}
+	other, names, text, fail := restored.Build()
+	if fail != nil || !maps.Equal(img, other) || !maps.Equal(labels, names) || listing != text {
+		t.Fatal("saved permutation changed expanded output", fail)
+	}
+}
