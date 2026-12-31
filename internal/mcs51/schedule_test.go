@@ -162,3 +162,77 @@ func TestSchedulePairs(t *testing.T) {
 		}
 	}
 }
+
+// Recompute the external index from scratch for each proposed move.
+// Shorter windows starting up to five instructions before the edit are
+// excluded too, even when they do not themselves touch the edit.
+func referenceMove(ops []scheduleOp, i, d int) int {
+	best, gain := i, 0
+	for j := i + d; j >= 0 && j < len(ops) && (j-i)*d <= 8 && independent(ops[i], ops[j]); j += d {
+		lo, hi := max(0, min(i, j)-5), max(i, j)
+		each := func(pos int, visit func(scheduleKey, int)) {
+			var key scheduleKey
+			bytes := 0
+			for k, op := range ops[pos:min(len(ops), pos+6)] {
+				if op.id == 0 {
+					break
+				}
+				key[k] = op.id
+				bytes += op.size
+				if k >= 1 && bytes >= 4 {
+					visit(key, bytes)
+				}
+			}
+		}
+		external := map[scheduleKey]bool{}
+		for pos := range ops {
+			if pos < lo || pos > hi {
+				each(pos, func(k scheduleKey, _ int) { external[k] = true })
+			}
+		}
+		score := func() (total int) {
+			for pos := lo; pos <= hi; pos++ {
+				each(pos, func(k scheduleKey, n int) {
+					if external[k] {
+						total += n
+					}
+				})
+			}
+			return
+		}
+		before := score()
+		moveOp(ops, i, j)
+		delta := score() - before
+		moveOp(ops, j, i)
+		if delta > gain {
+			best, gain = j, delta
+		}
+	}
+	moveOp(ops, i, best)
+	return best
+}
+
+func TestScheduleIncrementalScores(t *testing.T) {
+	r := rand.New(rand.NewSource(8051))
+	counts := scheduleCounts{ids: make(map[scheduleKey]int)}
+	for range 50 {
+		ops := make([]scheduleOp, 1+r.Intn(60))
+		for i := range ops {
+			id := r.Intn(7)
+			ops[i] = scheduleOp{id: id, size: 1 + id%3}
+			if id != 0 {
+				ops[i].write.include(id)
+			}
+		}
+		ref := append([]scheduleOp(nil), ops...)
+		counts.reset(ops)
+		for _, d := range []int{1, -1} {
+			for i := range ops {
+				want := referenceMove(ref, i, d)
+				if got := counts.improve(ops, i, d); got != want {
+					t.Fatalf("move from %d direction %d got %d, want %d", i, d, got, want)
+				}
+			}
+		}
+	}
+}

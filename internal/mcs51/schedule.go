@@ -282,25 +282,60 @@ func independent(a, b scheduleOp) bool {
 // outliner's shortest prefix. Bound the lookahead independently of
 // function size, including in long straight-line initialization code.
 type scheduleKey [6]int
-type scheduleCounts map[scheduleKey]int
 
-func (counts scheduleCounts) score(ops []scheduleOp, lo, hi, change int) int {
+// Retain the index of each current window. Probing an insertion only
+// needs to hash the new ordering. Removing the old windows, scoring them
+// against the remainder and restoring them all use the dense counts.
+type scheduleCounts struct {
+	ids    map[scheduleKey]int
+	totals []int
+	starts []scheduleWindows
+}
+
+type scheduleWindows struct {
+	n     int
+	items [len(scheduleKey{}) - 1]struct{ id, size int }
+}
+
+func (counts *scheduleCounts) reset(ops []scheduleOp) {
+	clear(counts.ids)
+	counts.totals = append(counts.totals[:0], 0) // ID zero means absent.
+	resizeScratch(&counts.starts, len(ops))
+	counts.scan(ops, counts.starts, true)
+}
+
+// A committed order replaces all indexed windows in the range. During
+// a probe, missing strings cannot score and need no new table entries.
+func (counts *scheduleCounts) scan(ops []scheduleOp, starts []scheduleWindows, commit bool) int {
 	total := 0
-	for i := max(0, lo-len(scheduleKey{})+1); i <= hi; i++ {
+	for i := range starts {
+		w := &starts[i]
+		if commit {
+			w.n = 0
+		}
 		var key scheduleKey
 		size := 0
-		for j, op := range ops[i:min(len(ops), i+len(key))] {
+		for j := i; j < min(len(ops), i+len(key)); j++ {
+			op := &ops[j]
 			if op.id == 0 {
 				break
 			}
-			key[j] = op.id
+			key[j-i] = op.id
 			size += op.size
-			if j == 0 || size < 4 {
+			if j == i || size < 4 {
 				continue
 			}
-			if change != 0 {
-				counts[key] += change
-			} else if counts[key] > 0 {
+			id := counts.ids[key]
+			if commit {
+				if id == 0 {
+					id = len(counts.totals)
+					counts.ids[key] = id
+					counts.totals = append(counts.totals, 0)
+				}
+				counts.totals[id]++
+				w.items[w.n].id, w.items[w.n].size = id, size
+				w.n++
+			} else if counts.totals[id] > 0 {
 				total += size
 			}
 		}
@@ -308,28 +343,51 @@ func (counts scheduleCounts) score(ops []scheduleOp, lo, hi, change int) int {
 	return total
 }
 
-// Move one instruction through independent neighbours. Exclude all
-// windows touching the proposed edit from the index while scoring it,
-// so a run cannot match its own old ordering.
-func (counts scheduleCounts) improve(ops []scheduleOp, i, d int) int {
+func (counts *scheduleCounts) adjust(starts []scheduleWindows, delta int) {
+	for i := range starts {
+		w := &starts[i]
+		for _, item := range w.items[:w.n] {
+			counts.totals[item.id] += delta
+		}
+	}
+}
+
+func (counts *scheduleCounts) score(starts []scheduleWindows) int {
+	total := 0
+	for i := range starts {
+		w := &starts[i]
+		for _, item := range w.items[:w.n] {
+			if counts.totals[item.id] > 0 {
+				total += item.size
+			}
+		}
+	}
+	return total
+}
+
+// Exclude every start in the original scoring range, even if a shorter
+// prefix at that start ends before the first affected instruction.
+func (counts *scheduleCounts) improve(ops []scheduleOp, i, d int) int {
 	best, gain := i, 0
 	for j := i + d; j >= 0 && j < len(ops) && max(j-i, i-j) <= 8 && independent(ops[i], ops[j]); j += d {
-		lo, hi := min(i, j), max(i, j)
-		counts.score(ops, lo, hi, -1)
-		before := counts.score(ops, lo, hi, 0)
+		lo := max(0, min(i, j)-len(scheduleKey{})+1)
+		starts := counts.starts[lo : max(i, j)+1]
+		counts.adjust(starts, -1)
+		before := counts.score(starts)
 		moveOp(ops, i, j)
-		after := counts.score(ops, lo, hi, 0)
+		after := counts.scan(ops[lo:], starts, false)
 		moveOp(ops, j, i)
-		counts.score(ops, lo, hi, 1)
+		counts.adjust(starts, 1)
 		if after-before > gain {
 			best, gain = j, after-before
 		}
 	}
 	if best != i {
-		lo, hi := min(i, best), max(i, best)
-		counts.score(ops, lo, hi, -1)
+		lo := max(0, min(i, best)-len(scheduleKey{})+1)
+		starts := counts.starts[lo : max(i, best)+1]
+		counts.adjust(starts, -1)
 		moveOp(ops, i, best)
-		counts.score(ops, lo, hi, 1)
+		counts.scan(ops[lo:], starts, true)
 	}
 	return best
 }
@@ -351,7 +409,7 @@ type scheduleScratch struct {
 	counts scheduleCounts
 }
 
-var scheduleBuffers = sync.Pool{New: func() any { return &scheduleScratch{counts: make(scheduleCounts)} }}
+var scheduleBuffers = sync.Pool{New: func() any { return &scheduleScratch{counts: scheduleCounts{ids: make(map[scheduleKey]int)}} }}
 
 func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 	if !peepholeAllowed(a) {
@@ -365,7 +423,7 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 	}
 	changed := removeFallthroughClears(a, targets)
 	scratch := scheduleBuffers.Get().(*scheduleScratch)
-	ops, at, counts := scratch.ops[:0], scratch.at[:0], scratch.counts
+	ops, at, counts := scratch.ops[:0], scratch.at[:0], &scratch.counts
 	ids := map[string]int{}
 	end := ""
 	for j, n := range a.nodes {
@@ -400,7 +458,7 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 		at = append(at, j)
 	}
 
-	counts.score(ops, 0, len(ops)-1, 1)
+	counts.reset(ops)
 	for pass := range 2 {
 		for idx := range ops {
 			i := idx
@@ -423,8 +481,7 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 			}
 		}
 	}
-	if cap(ops) <= 32768 && len(counts) <= 1<<17 {
-		clear(counts)
+	if cap(ops) <= 32768 && len(counts.ids) <= 1<<17 {
 		scratch.ops, scratch.at = ops, at
 		scheduleBuffers.Put(scratch)
 	}
