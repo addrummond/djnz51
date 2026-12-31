@@ -272,7 +272,7 @@ body.debugging{grid-template-rows:auto minmax(0,1fr) auto auto}
 {{goRuntime}}
 const hardware={{hardware}};
 const wasmData={{wasm}};
-const model={{.}};
+const model={{model}};
 const el=id=>document.getElementById(id), hex=x=>x.toString(16).toUpperCase().padStart(4,'0');
 const rows=model.Rows||[], files=model.Files||[], paths=model.Paths||[], functions=model.Functions||[];
 const index=new Map(), byLine=new Map(), byName=new Map(functions.map(f=>[f.Name,f])), byPC=new Map(functions.map(f=>[f.PC,f])), trace=[];

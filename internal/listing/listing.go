@@ -159,8 +159,11 @@ func renderReport(w io.Writer, r report, hardware bool) error {
 			r.Plugin = peripheral.Default(r.Target)
 		}
 	}
-	// Only embedded scripts are trusted. Source and symbols go through html/template.
+	// Only embedded scripts are trusted. Write the JSON object directly
+	// at the model action, in template execution order. No source text
+	// or symbol name is ever converted to template.JS.
 	t := template.New("listing").Funcs(template.FuncMap{
+		"model":      func() (template.JS, error) { return "", writeModel(w, r) },
 		"hasPlugin":  func() bool { return len(r.Plugin) != 0 },
 		"hardware":   func() bool { return hardware },
 		"goRuntime":  func() template.JS { return template.JS(runtime) },
@@ -168,6 +171,55 @@ func renderReport(w io.Writer, r report, hardware bool) error {
 		"wasm":       func() string { return binary },
 	})
 	return template.Must(t.Parse(page)).Execute(w, r)
+}
+
+// An outlined call can expand to many rows, each with many source
+// locations. Encoding the whole model at once keeps several copies of
+// that expanded JSON alive. Stream batches of rows in the same order.
+// json.Marshal escapes HTML metacharacters and JS line separators in
+// every string, including the contents of embedded source files.
+func writeModel(w io.Writer, r report) error {
+	const batch = 32
+	rows := r.Rows
+	if len(rows) <= batch {
+		data, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(data)
+		return err
+	}
+	r.Rows = nil
+	header, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	// Rows is the last field. Check before replacing its null value.
+	if !bytes.HasSuffix(header, []byte(`"Rows":null}`)) {
+		return fmt.Errorf("expected Rows at end of listing report")
+	}
+	if _, err = w.Write(header[:len(header)-len("null}")]); err != nil {
+		return err
+	}
+	for start := 0; start < len(rows); start += batch {
+		end := min(start+batch, len(rows))
+		data, err := json.Marshal(rows[start:end])
+		if err != nil {
+			return err
+		}
+		// Keep the outer brackets and replace each ][ boundary by a comma.
+		if start > 0 {
+			data[0] = ','
+		}
+		if end < len(rows) {
+			data = data[:len(data)-1]
+		}
+		if _, err = w.Write(data); err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(w, "}")
+	return err
 }
 
 func build(name string, out mcs51.Output, src *mcs51.SourceListing) (report, error) {
