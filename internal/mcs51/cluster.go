@@ -100,6 +100,34 @@ func orderRoutines(order []*routine) bool {
 		r.position = i
 		r.indexCalls()
 	}
+	// A complete sweep visits many neighbours wholly inside one page.
+	// Index the leftmost start and rightmost end on each occupied page.
+	// Committed moves alone can change these extrema. A negative layout
+	// bias can put the first start just below address zero.
+	if len(order) < 2 {
+		return false
+	}
+	base := order[0].addr >> 11
+	last := order[len(order)-1]
+	pages := ((last.addr + last.size) >> 11) - base + 1
+	type extent struct{ left, right int }
+	var local [34]extent
+	bounds := local[:]
+	if pages > len(bounds) {
+		bounds = make([]extent, pages)
+	}
+	index := func() {
+		prev := -1
+		for i, r := range order {
+			start := (r.addr >> 11) - base
+			if start != prev {
+				bounds[start].left = i
+				prev = start
+			}
+			bounds[((r.addr+r.size)>>11)-base].right = i
+		}
+	}
+	index()
 	var shifted []*routine
 	// Once a position's score is known, restore it by sliding the
 	// intervening routines without walking their call edges again.
@@ -138,9 +166,7 @@ func orderRoutines(order []*routine) bool {
 			for i := start - 1; i >= 0; i-- {
 				page := (r.addr + r.size) >> 11
 				if order[i].addr>>11 == page {
-					for i >= 8 && order[i-8].addr>>11 == page {
-						i -= 8
-					}
+					i = bounds[page-base].left
 					r.addr = order[i].addr
 				} else {
 					prev := order[i]
@@ -161,9 +187,7 @@ func orderRoutines(order []*routine) bool {
 			for i := start + 1; i < len(order); i++ {
 				next := order[i]
 				if r.addr>>11 == (next.addr+next.size)>>11 {
-					for i+8 < len(order) && r.addr>>11 == (order[i+8].addr+order[i+8].size)>>11 {
-						i += 8
-					}
+					i = bounds[(r.addr>>11)-base].right
 					r.addr = order[i].addr + order[i].size - r.size
 					continue
 				}
@@ -179,7 +203,10 @@ func orderRoutines(order []*routine) bool {
 			}
 			shifted = shifted[:0]
 			r.addr = origin
-			slide(start, at)
+			if start != at {
+				slide(start, at)
+				index()
+			}
 			score = best
 		}
 		if score == prev {

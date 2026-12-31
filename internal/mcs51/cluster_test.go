@@ -126,8 +126,15 @@ func TestInsertionScores(t *testing.T) {
 		}
 		all := make([]*routine, n)
 		pc := rng.Intn(2048)
+		if trial%10 == 0 {
+			// Exercise both signs of the bias around page zero.
+			pc = trial%128 - 64
+		}
 		for i := range all {
 			r := &routine{size: 2 + rng.Intn(span), addr: pc}
+			if trial%10 == 0 && i == 0 {
+				r.size = 2
+			}
 			all[i] = r
 			pc += r.size
 		}
