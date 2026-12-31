@@ -71,6 +71,7 @@ func functionShape(f Func, aliases map[string]string) Func {
 	for j := range f.Code {
 		i := &f.Code[j]
 		i.Line, i.Origin, i.Optimization = 0, "", nil
+		i.access = nil
 		if name := names[i.Name]; name != "" {
 			i.Name = name
 		} else if name := aliases[i.Name]; name != "" && (i.Op == OpCall || i.Op == OpLookup) {

@@ -11,58 +11,60 @@ import (
 const variadicSelectors = "@variadic.selectors"
 
 func (p *lowerer) lowerVariadic(id token, args []*checkedExpr) int {
-	return p.packArguments(id, func(bool) (token, int, bool) {
-		if len(args) == 0 {
-			return token{}, 0, false
-		}
-		a := args[0]
-		args = args[1:]
-		if a.cb != nil {
-			return a.at, p.lowerCallback(a, variadicSelectors), true
-		}
-		if a.record != nil {
-			src := p.lowerRecord(a.record)
-			tmp := p.recordTemp(a.record.object.recordType(), a.at)
-			p.copyRecord(tmp, src, a.at)
-			return a.at, p.recordBase(tmp, a.at), true
-		}
-		v := p.lowerExpression(a)
-		if a.pointer != nil {
-			v = p.address(a.base, v, a.at)
-		} else {
-			v = p.promoteArgument(v, a.at)
-		}
-		return a.at, v, true
-	})
-}
-
-func (p *lowerer) packArguments(id token, next func(bool) (token, int, bool)) int {
 	var pack structParam
 	pack.tag = "@varargs"
 	size := 0
 	var base string
-	for !p.failed {
-		_, x, ok := next(size == 0)
-		if !ok {
-			break
+	for k, a := range args {
+		var x int
+		switch {
+		case a.cb != nil:
+			x = p.lowerCallback(a, variadicSelectors)
+		case a.record != nil:
+			src := p.lowerRecord(a.record)
+			tmp := p.recordTemp(a.record.object.recordType(), a.at)
+			p.copyRecord(tmp, src, a.at)
+			x = p.recordBase(tmp, a.at)
+		default:
+			x = p.lowerExpression(a)
+			if a.pointer != nil {
+				x = p.address(a.base, x, a.at)
+			} else {
+				x = p.promoteArgument(x, a.at)
+			}
 		}
 		if p.failed || x < 0 {
 			return -1
 		}
 		typ := p.fn.Temps[x]
+		arg := accessType{scalar: typ}
+		if a.cb != nil || a.record != nil {
+			arg = accessType{}
+		} else if a.pointer != nil {
+			arg = argumentType(typ, a.ctype)
+			arg.pointer = true
+		}
 		if typ.real() {
 			p.program.hasRealVarargs = true
 		}
 		if size == 0 {
 			base = fmt.Sprintf("@%s.va.%d", p.fn.Name, p.pc())
 		}
+		p.program.rememberType(base, size, typedObject{typ: arg, at: a.at, arg: k + 1})
 		f := field{name: fmt.Sprint(size), typ: typ}
 		pack.fields = append(pack.fields, f)
 		p.store(memberSlot(f, base), x, id)
 		size += typ.Width()
 	}
-	if size == 0 || p.failed {
-		return p.value(p.pointerType(), Inst{Op: OpConst, Line: id.Line})
+	if p.failed {
+		return -1
+	}
+	if size == 0 {
+		base = fmt.Sprintf("@%s.va.%d", p.fn.Name, p.pc())
+	}
+	p.program.rememberType(base, size, typedObject{at: id, arg: len(args) + 1, end: true})
+	if size == 0 {
+		return p.value(p.pointerType(), Inst{Op: OpConst, Line: id.Line, access: &typedAccess{emptyPack: base}})
 	}
 	d := pack.layout()
 	d.name, d.pos = base, id
@@ -71,12 +73,15 @@ func (p *lowerer) packArguments(id token, next func(bool) (token, int, bool)) in
 	return p.recordBase(directRecord(d), id)
 }
 
-func (p *lowerer) lowerVAArg(list lvalue, typ Type, at token) int {
+func (p *lowerer) lowerVAArg(list lvalue, typ Type, source *sourceType, at token) int {
 	ptr := p.load(list, at)
 	step := p.value(p.pointerType(), Inst{Op: OpConst, Value: uint64(typ.Width()), Line: at.Line})
 	next := p.value(p.pointerType(), Inst{Op: OpAdd, X: ptr, Y: step, Line: at.Line})
 	p.store(list, next, at)
-	return p.value(typ, Inst{Op: OpIndLoad, X: ptr, Line: at.Line, VAArg: true, realVAArg: typ.real()})
+	return p.value(typ, Inst{
+		Op: OpIndLoad, X: ptr, Line: at.Line, VAArg: true, realVAArg: typ.real(),
+		access: &typedAccess{at: at, typ: argumentType(typ, source)},
+	})
 }
 
 func (p *lowerer) promoteArgument(x int, at token) int {

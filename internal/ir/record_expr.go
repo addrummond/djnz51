@@ -193,7 +193,7 @@ func (p *lowerer) lowerRecordDesignator(r *checkedRecord) recordRef {
 	d, at := r.object, r.at
 	switch {
 	case r.cursor != nil:
-		return recordRef{d, p.lowerVAArg(p.lowerPlace(r.cursor), p.pointerType(), at)}
+		return recordRef{d, p.lowerVAArg(p.lowerPlace(r.cursor), p.pointerType(), nil, at)}
 	case r.before != nil:
 		p.lowerExpression(r.before)
 		return p.lowerRecord(r.rhs)

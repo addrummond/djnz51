@@ -307,6 +307,9 @@ func (p *lowerer) defineObject(d declaration) {
 		*objects = append(*objects, obj)
 		return
 	}
+	if d.ctype != nil && d.ctype.kind == cScalar && d.length == 0 && d.stored == 0 && d.callback == nil {
+		p.program.rememberType(d.name, 0, typedObject{typ: accessType{scalar: d.typ}})
+	}
 	add(d.name, d.typ, d.volatile, d.boolean && d.length == 0)
 	if d.length != 0 {
 		*objects = append(*objects, Object{Name: d.name, Members: []string{d.name}, Size: d.objectSize(), Array: true})
@@ -377,6 +380,7 @@ func (p *lowerer) rawLoad(l lvalue, id token) int {
 	i := Inst{Op: OpLoad, Volatile: l.volatileSlot && l.index >= 0, Name: l.name, Line: id.Line}
 	if l.name == "" {
 		i.Op = OpIndLoad
+		i.access = &typedAccess{at: id, typ: accessType{scalar: l.typ, pointer: l.indirectSlot}}
 		i.X = l.index
 	} else if l.index >= 0 {
 		i.Op = OpALoad
@@ -444,8 +448,8 @@ func (p *lowerer) rawStore(l lvalue, x int, id token) int {
 	x = p.convert(x, l.typ, id)
 	i := Inst{Op: OpStore, Volatile: l.volatileSlot && l.index >= 0, Name: l.name, X: x, Line: id.Line}
 	if l.name == "" {
-
 		i.Op = OpIndStore
+		i.access = &typedAccess{at: id, typ: accessType{scalar: l.typ, pointer: l.indirectSlot}}
 		i.Y = l.index
 		i.Dst = -1
 	} else if l.index >= 0 {

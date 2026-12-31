@@ -100,6 +100,7 @@ type XDataLayout struct {
 type CodeRange struct{ Address, Size int }
 
 type Program struct {
+	accessTypes   map[evalCell]typedObject
 	Warnings      []string `json:"-"`
 	initializers  map[evalCell]*MetadataSource
 	Metadata      []MetadataFact   `json:",omitempty"`
@@ -209,6 +210,7 @@ func (f *Func) HasHotAttribute() bool { return f.Hot != 0 || f.HotDisabled }
 // require consumes X as a compile-time condition and has no destination.
 // metadata consumes group, item and value in Args with a literal label.
 type Inst struct {
+	access           *typedAccess
 	Optimization     *Optimization `json:"-"`
 	Region           *SpeedRegion  `json:",omitempty"`
 	Op               Operation

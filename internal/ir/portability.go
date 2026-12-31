@@ -11,16 +11,20 @@ func (p *frontend) warn(at token, message string) {
 	if p.failed || p.module == nil {
 		return
 	}
-	file := at.File
-	if file == "" {
-		file = p.unitName
+	if at.File == "" {
+		at.File = p.unitName
 	}
+	p.module.warn(at, message)
+}
+
+func (m *checkedModule) warn(at token, message string) {
+	file := at.File
 	if file != "" {
 		file += ":"
 	}
 	w := fmt.Sprintf("%s%d:%d: warning: %s", file, at.Line, at.Col, message)
-	if !slices.Contains(p.module.warnings, w) {
-		p.module.warnings = append(p.module.warnings, w)
+	if !slices.Contains(m.warnings, w) {
+		m.warnings = append(m.warnings, w)
 	}
 }
 

@@ -176,6 +176,13 @@ be a fixed alias.
 
 ### Explicit pointer conversions
 
+When the compiler can trace a pointer to a declared arithmetic object,
+it can warn about incompatible reads and writes. For example, given
+`int x;`, reading `*(long *)&x` triggers a warning. You can keep the converted
+pointer and cast it back to `int *` before use. Reading the object's
+representation through `unsigned char *` is also valid. This check is
+best effort and does not cover arbitrary offsets or aggregate members.
+
 `uintptr_t` and `intptr_t` in `<stdint.h>` match the target's object
 pointer width. Casting to `uintptr_t` gives the full encoded address
 even if the compiler stores only an offset.

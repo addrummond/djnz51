@@ -152,7 +152,7 @@ func (p *lowerer) lowerExpression(x *checkedExpr) int {
 		p.patch(ok)
 		return -1
 	case exVAArg:
-		return p.lowerVAArg(p.lowerPlace(x.cursor), x.typ, t)
+		return p.lowerVAArg(p.lowerPlace(x.cursor), x.typ, x.ctype, t)
 	case exSize:
 		return p.extentValue(x.size, t)
 	case exString:

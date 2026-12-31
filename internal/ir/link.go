@@ -311,6 +311,7 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 	if err := callbacks.resolve(prog, anonymous, m.stdio); err != nil {
 		return nil, err
 	}
+	prog.checkAccesses(m.warn)
 	if err := prog.pruneVariadicReads(); err != nil {
 		return nil, err
 	}

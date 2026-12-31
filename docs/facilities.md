@@ -123,6 +123,13 @@ separate hidden slot.
   frame. It carries no type tags or runtime bounds. A type mismatch or
   reading beyond the supplied arguments can read unrelated memory.
 
+When partial evaluation can match a `va_arg` read to a call, the compiler
+can warn about missing arguments and incompatible types. For example,
+`printf("%ld", 42)` passes an `int` where the library reads a `long`.
+Use `42L` or change the conversion to `%d`. The same check applies to
+your own variadic functions. Runtime format strings, unresolved branches
+and evaluation limits can prevent a diagnosis.
+
 For a two-input sum of volatile unsigned 16-bit globals with a volatile
 result, a fixed two-parameter helper used 35 bytes of flash and 16 bytes
 of RAM including stack on `classic`. A count-driven loop using
