@@ -169,7 +169,7 @@ func (c *invocation) argument(k int) ([]ppToken, error) {
 		c.expanded = make([][]ppToken, len(c.args))
 	}
 	if c.expanded[k] == nil {
-		a, err := c.p.rescan(c.args[k], c.depth+1)
+		a, err := c.p.rescan(c.args[k], c.depth+1, nil)
 		if err != nil {
 			return nil, err
 		}

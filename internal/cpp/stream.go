@@ -24,11 +24,10 @@ type literalError struct{ line int }
 func (e *literalError) Error() string { return "unterminated string or character literal" }
 
 func tokenize(s string, line int) ([]ppToken, error) {
-	return tokenizeAt(s, line, nil)
+	return tokenizeAt(s, line, nil, nil)
 }
 
-func tokenizeAt(s string, line int, breaks []int) ([]ppToken, error) {
-	var tokens []ppToken
+func tokenizeAt(s string, line int, breaks []int, tokens []ppToken) ([]ppToken, error) {
 	for i := 0; i < len(s); {
 		start := i
 		newline := false
@@ -88,16 +87,29 @@ func (p *processor) expand(text string) (string, error) {
 	return p.expandAt(text, nil, "")
 }
 
+// Reuse top-level token storage between directive-delimited blocks in
+// one translation unit. Recursive argument prescans have live callers
+// and always start with private output. Release references to the block
+// and its hide sets, and discard unusually large buffers.
+func recycleTokens(tokens []ppToken) []ppToken {
+	if cap(tokens) > 8192 {
+		return nil
+	}
+	clear(tokens)
+	return tokens[:0]
+}
+
 func (p *processor) expandAt(text string, breaks []int, file string) (string, error) {
 	line := p.line
-	tokens, err := tokenizeAt(text, line, breaks)
+	tokens, err := tokenizeAt(text, line, breaks, p.input[:0])
 	if err != nil {
 		if loc, ok := err.(*literalError); ok {
 			p.line = loc.line
 		}
 		return "", err
 	}
-	result, err := p.rescan(tokens, 0)
+	result, err := p.rescan(tokens, 0, p.result[:0])
+	p.input = recycleTokens(tokens)
 	if err != nil {
 		return "", err
 	}
@@ -111,7 +123,9 @@ func (p *processor) expandAt(text string, breaks []int, file string) (string, er
 	} else {
 		end -= line
 	}
-	return spelling(result, line) + strings.Repeat("\n", end), nil
+	expanded := spelling(result, line) + strings.Repeat("\n", end)
+	p.result = recycleTokens(result)
+	return expanded, nil
 }
 
 // Replacement lists are pushed ahead of the remaining input. Both the
@@ -171,12 +185,12 @@ func (s *stream) arguments(m macro) ([][]ppToken, ppToken, error) {
 	return nil, ppToken{}, errOpenMacro
 }
 
-func (p *processor) rescan(input []ppToken, depth int) ([]ppToken, error) {
+func (p *processor) rescan(input []ppToken, depth int, out []ppToken) ([]ppToken, error) {
 	if len(input) == 0 {
-		return nil, nil
+		return out, nil
 	}
 	pending := stream{input}
-	out := make([]ppToken, 0, len(input))
+	out = slices.Grow(out, len(input))
 	for len(pending) > 0 {
 		t := pending.pop()
 		def, ok := p.macros[t.text]

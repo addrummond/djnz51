@@ -67,6 +67,8 @@ func (s *Sources) Physical(file string, line int) (string, int) {
 }
 
 type processor struct {
+	input, result []ppToken
+
 	definitions  *macroCache
 	warnings     io.Writer
 	skipped      map[string][]int

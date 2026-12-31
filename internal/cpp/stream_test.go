@@ -125,3 +125,41 @@ func TestStreamLocations(t *testing.T) {
 		}
 	}
 }
+
+func TestExpansionBlocks(t *testing.T) {
+	p := processor{macros: map[string]*macro{}, sources: new(Sources)}
+	for _, s := range []string{"PAIR(a,b) a,b", "TWICE(x) PAIR(x,x)", "SIX 6", "NINE 9"} {
+		if err := p.define(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 100; i++ {
+		p.line = i
+		got, err := p.expandAt("PAIR(TWICE(SIX),TWICE(NINE))\n", nil, "x.c")
+		if err != nil || got != "6,6,9,9\n" {
+			t.Fatalf("block %d: %q, %v", i, got, err)
+		}
+		if _, err := p.expand(""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 100; i++ {
+		if p.sources.ConstantName("x.c", i, 6) != "SIX" || p.sources.ConstantName("x.c", i, 9) != "NINE" {
+			t.Fatalf("lost constant name on line %d", i)
+		}
+	}
+}
+
+func BenchmarkExpandBlocks(b *testing.B) {
+	p := processor{macros: map[string]*macro{}}
+	if err := p.define("DOUBLE(x) ((x)+(x))"); err != nil {
+		b.Fatal(err)
+	}
+	text := strings.Repeat("int x = DOUBLE(5);\n", 64)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := p.expand(text); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
