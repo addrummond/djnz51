@@ -385,3 +385,27 @@ func TestMetadataCache(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheSelectionWindows(t *testing.T) {
+	c := buildCache{dir: t.TempDir()}
+	for j, src := range []string{
+		"volatile unsigned char sink;unsigned char a,b;void copy(){b=a;sink=b;}void main(){a=3;copy();}",
+		"volatile unsigned char sink;unsigned char a,b;void copy(){b=a;sink=b;}void main(){a=13;copy();}",
+		"volatile unsigned char sink,a;unsigned char b;void copy(){b=a;sink=b;}void main(){a=13;copy();}",
+	} {
+		units := []ir.Unit{{Name: "copy.c", Source: []byte(src)}}
+		stats := NewBuildStats()
+		got, err := c.measure(units, Options{Stats: stats})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := (buildCache{}).measure(units, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		compareArtifacts(t, got, fresh)
+		if j == 1 && stats.matchHits.Load() == 0 {
+			t.Fatal("no replay in unchanged function")
+		}
+	}
+}

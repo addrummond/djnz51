@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/addrummond/djnz51/internal/ihex"
 	"github.com/addrummond/djnz51/internal/ir"
@@ -315,30 +316,85 @@ func remapMain(opt Output, pcs []int) {
 	}
 }
 func (memo *searchMemo) emitProgram(p *ir.Program, trial bool, fixed map[string]string, hot hotSet) (Output, error) {
-	base, err := memo.emitStack(p, trial, fixed, hot, false)
-	// An upper stack can free DATA for frequently accessed globals.
-	// Compare linked sizes because placement also changes selection.
-	m := base.Map
-	spilled := m.Placement.IndirectEnd > 128 || m.Placement.ExternalEnd > 0
-	if err != nil || len(fixed) != 0 || m.StackBase != 0 || m.Stack == 0 || !spilled {
+	var opt Output
+	var fail error
+	limit := 0
+	// Once a spill makes upper stacks competitive, price that alternative
+	// first. The lower stack still decides eligibility and wins all ties.
+	first := memo != nil && memo.survey && len(fixed) == 0 && memo.upperFirst.Load()
+	if first {
+		opt, fail = memo.emitStack(p, trial, fixed, hot, true)
+		if fail == nil {
+			limit = stackLimit(opt)
+		}
+	}
+	base, err := memo.tryStack(p, trial, fixed, hot, false, limit)
+	if limit > 0 && err == errNoGain {
+		return opt, nil
+	}
+	if err != nil || len(fixed) != 0 || !canRaiseStack(base.Map) {
 		return base, err
 	}
-	opt, fail := memo.emitStack(p, trial, fixed, hot, true)
+	if !first {
+		opt, fail = memo.emitStack(p, trial, fixed, hot, true)
+	}
 	if fail == nil && compareImages(opt, base) < 0 {
+		if memo != nil && memo.survey {
+			memo.upperFirst.Store(true)
+		}
 		return opt, nil
 	}
 	return base, nil
 }
 
+// Ties belong to the lower stack. When the upper stack overflows or
+// outlining uses a different flash capacity, preserve every image that
+// could fit either comparison, even if it occupies more bytes.
+func stackLimit(upper Output) int {
+	flash, classic := upper.Map.Device().FlashBytes, (Map{}).Device().FlashBytes
+	if flash != classic || !fitsFlash(upper) {
+		return max(upper.size(), flash, classic) + 1
+	}
+	return upper.size() + 1
+}
+
+func canRaiseStack(m Map) bool {
+	return m.StackBase == 0 && m.Stack != 0 && (m.Placement.IndirectEnd > 128 || m.Placement.ExternalEnd > 0)
+}
+
 func (memo *searchMemo) emitStack(p *ir.Program, trial bool, fixed map[string]string, hot hotSet, upper bool) (Output, error) {
+	return memo.tryStack(p, trial, fixed, hot, upper, 0)
+}
+
+func (memo *searchMemo) tryStack(p *ir.Program, trial bool, fixed map[string]string, hot hotSet, upper bool, limit int) (Output, error) {
 	q, borrowed := borrowInputs(p)
 	if memo != nil && memo.survey {
+		var pruned, ineligible atomic.Bool
 		out, err, _ := memo.chooseProgram(p, q, func(v *ir.Program) (Output, error) {
-			if v == p {
-				return memo.emitArguments(v, trial, fixed, hot, upper, nil)
+			var args borrowedParams
+			if v != p {
+				args = borrowed
 			}
-			return memo.emitArguments(v, trial, fixed, hot, upper, borrowed)
+			out, err := memo.emitCandidate(v, trial, fixed, hot, upper, args, 0, false, limit)
+			if limit > 0 && (err == nil || err == errNoGain) {
+				if err == errNoGain {
+					pruned.Store(true)
+				}
+				if !canRaiseStack(out.Map) {
+					ineligible.Store(true)
+				}
+			}
+			return out, err
 		})
+		// Borrowing can change whether the winning lower placement spills.
+		if pruned.Load() {
+			if ineligible.Load() {
+				return memo.emitStack(p, trial, fixed, hot, upper)
+			}
+			if err != nil {
+				return Output{}, errNoGain
+			}
+		}
 		return out, err
 	}
 	base, err := memo.emitArguments(p, trial, fixed, hot, upper, nil)
@@ -373,7 +429,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 		defer func() {
 			switch failure {
 			case nil:
-				if result.probe != nil {
+				if result.probe != nil && !result.probe.measured {
 					stats.probes.Add(1)
 				} else {
 					stats.emitted.Add(1)
@@ -632,6 +688,8 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 		}
 	}
 	shareArithmetic(&a, eligible, labelCount)
+
+	var cost *pageCost
 	var selected map[string]accumulatorABI
 	var img ihex.Image
 	var labels map[string]int
@@ -639,6 +697,9 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	if m.Scheduler != nil {
 		emitScheduler(&a, m, p)
 	} else if trimInterruptSaves(&a, m.Interrupts) {
+		if memo != nil && memo.survey && !registers && extra == 0 && len(hot) == 0 && trap == "" && len(m.FixedCode) == 0 && len(p.Addresses) == 0 {
+			cost = new(pageCost)
+		}
 		if memo != nil && memo.survey && memo.scores.previous != nil && !registers && extra == 0 && len(hot) == 0 {
 			if key, ok := a.probeKey(eligible, m); ok {
 				if score := memo.scores.lookup(key); score >= 2 {
@@ -648,9 +709,19 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 					}}
 					return Output{Map: m, probe: hit}, nil
 				}
+				// A validated loss can answer a tighter stack comparison.
+				// It cannot supply an exact score for an unrestricted probe.
+				floorKey := stackBoundKey(key)
+				if cost != nil && limit > 0 && memo.scores.lookup(floorKey) >= limit {
+					return Output{Map: m}, errNoGain
+				}
 				defer func() {
+					if cost != nil && limit > 0 && failure == errNoGain {
+						memo.scores.record(floorKey, limit)
+						return
+					}
 					if failure == nil {
-						memo.scores.record(key, len(result.Image)<<1|int(boolValue(!fitsFlash(result))))
+						memo.scores.record(key, result.size()<<1|int(boolValue(!fitsFlash(result))))
 					}
 				}()
 			}
@@ -658,13 +729,16 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	} else {
 		err = fmt.Errorf("invalid interrupt save sequence")
 	}
+	if memo != nil && memo.survey && !registers && extra == 0 && cost == nil {
+		limit = 0
+	}
 	normal := func() {
 		if err == nil {
 			if m.Scheduler != nil {
 				img, labels, lst, err = a.buildThreaded(eligible, hot, m, memo)
 				return
 			}
-			img, labels, lst, err = a.buildOutlined(eligible, hot, m, memo, limit)
+			img, labels, lst, err = a.buildOutlined(eligible, hot, m, memo, limit, cost)
 		}
 	}
 	if alt == nil {
@@ -678,7 +752,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 		memo.pair(normal, func() {
 			shareArithmetic(alt, eligible, labelCount)
 			if trimInterruptSaves(alt, m.Interrupts) {
-				small, syms, listing, fail = alt.buildOutlined(eligible, hot, m, memo, limit)
+				small, syms, listing, fail = alt.buildOutlined(eligible, hot, m, memo, limit, nil)
 			}
 		})
 		if small != nil && fail == nil && (err != nil || compareImages(Output{Map: m, Image: small}, Output{Map: m, Image: img}) < 0) {
@@ -686,8 +760,17 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 			selected = changes
 		}
 	}
+	if err == errNoGain && cost != nil && limit > 0 {
+		return Output{Map: m}, errNoGain
+	}
 	if err != nil {
 		return Output{}, err
+	}
+	if cost != nil {
+		hit := &probe{size: cost.size, overflow: cost.end > m.Device().FlashBytes, measured: true, rebuild: func() (Output, error) {
+			return memo.emitArguments(original, trial, fixed, hot, upper, borrowed)
+		}}
+		return Output{Map: m, probe: hit}, nil
 	}
 	// The diagnostic linker can measure images beyond device flash.
 	// Deployment uses the stricter per-device limit in CheckFlash.

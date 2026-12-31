@@ -430,14 +430,14 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 // Placement determines which new calls can use ACALL. Compare the linked
 // result of charging three bytes per call with an optimistic two-byte
 // estimate and shared tails. Extra jumps can change nearby branch sizes.
-func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *searchMemo, limit int) (ihex.Image, map[string]int, string, error) {
-	build := func(b *Asm, compact bool) (ihex.Image, map[string]int, string, error) {
+func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *searchMemo, limit int, cost *pageCost) (ihex.Image, map[string]int, string, error) {
+	prepare := func(b *Asm, compact bool) error {
 		if compact {
 			memo.outlineCalls(b, eligible, 2, m.HelperStack > 0)
 			foldTails(b, hot)
 			if m.HelperStack > 0 {
 				if err := checkNested(b, m); err != nil {
-					return nil, nil, "", err
+					return err
 				}
 			}
 		} else {
@@ -447,6 +447,12 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 			if b.nodes[i].op == opLCALL {
 				b.nodes[i].op = opCALL
 			}
+		}
+		return nil
+	}
+	build := func(b *Asm, compact bool) (ihex.Image, map[string]int, string, error) {
+		if err := prepare(b, compact); err != nil {
+			return nil, nil, "", err
 		}
 		if memo != nil && memo.stats != nil {
 			defer memo.stats.linking.measure()()
@@ -479,6 +485,33 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 	// Clone before starting either pass because both rewrite the stream.
 	plain := Asm{nodes: append(borrowNodes(len(a.nodes)), a.nodes...), multi: a.multi}
 	defer plain.releaseNodes()
+	if cost != nil {
+		measure := func(b *Asm, compact bool) (pageCost, error) {
+			if err := prepare(b, compact); err != nil {
+				return pageCost{}, err
+			}
+			if memo.stats != nil {
+				defer memo.stats.linking.measure()()
+			}
+			return b.measurePages(memo, limit)
+		}
+		var first, second pageCost
+		var err, fail error
+		memo.pair(func() { first, err = measure(&plain, false) }, func() { second, fail = measure(a, true) })
+		pruned := err == errNoGain || fail == errNoGain
+		// buildOutlined compares the two encodings on the classic target.
+		if fail == nil && (err != nil || compareImages(second.output(), first.output()) < 0) {
+			first, err = second, nil
+		}
+		// A skipped encoding could win on flash fit against a smaller
+		// overflowing image. When the limit is within classic flash the
+		// upper stack fits too, so neither can improve it.
+		if pruned && (err != nil || limit <= (Map{}).Device().FlashBytes && first.end > (Map{}).Device().FlashBytes) {
+			return nil, nil, "", errNoGain
+		}
+		*cost = first
+		return nil, nil, "", err
+	}
 	var img, small ihex.Image
 	var labels, syms map[string]int
 	var lst, listing string

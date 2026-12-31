@@ -62,6 +62,7 @@ type node struct {
 	pageBranch bool
 	org        int
 
+	pageEntry          bool // A packed function label with a matching @end marker.
 	preservesRegisters bool // Call restores bank registers, ACC and carry on return.
 }
 
@@ -86,15 +87,17 @@ type Asm struct {
 
 // Only a completed emission can release its two alternating arrays.
 // Neither the linked output nor the retained scheduling plan owns nodes.
-var nodeBuffers sync.Pool
+// Keep small helper streams from displacing full program buffers.
+var nodeBuffers [8]sync.Pool
+
+func nodeClass(n int) int { return bits.Len(uint(max(n, 1)-1) >> 9) }
 
 func borrowNodes(n int) []node {
-	if b, _ := nodeBuffers.Get().([]node); cap(b) >= n {
-		return b[:0]
-	}
-	// Allow small differences in node count across neighboring trials.
-	if n > 512 {
-		n = (n + 511) &^ 511
+	if k := nodeClass(n); k < len(nodeBuffers) {
+		if b, _ := nodeBuffers[k].Get().([]node); cap(b) >= n {
+			return b[:0]
+		}
+		n = 512 << k
 	}
 	return make([]node, 0, n)
 }
@@ -102,7 +105,9 @@ func (a *Asm) releaseNodes() {
 	for _, buf := range [][]node{a.nodes, a.spare} {
 		if cap(buf) > 0 && cap(buf) <= 65536 {
 			clear(buf[:cap(buf)])
-			nodeBuffers.Put(buf[:0])
+			if k := nodeClass(cap(buf)); cap(buf) == 512<<k {
+				nodeBuffers[k].Put(buf[:0])
+			}
 		}
 	}
 	a.nodes, a.spare = nil, nil

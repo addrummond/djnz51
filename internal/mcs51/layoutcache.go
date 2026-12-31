@@ -130,6 +130,10 @@ func (l savedLayout) restore(src []node, dst *Asm) bool {
 }
 
 func (l savedLayout) replay(a *Asm) (ihex.Image, map[string]int, string, bool) {
+	return l.replayOrder(a, nil)
+}
+
+func (l savedLayout) replayOrder(a *Asm, cost *pageCost) (ihex.Image, map[string]int, string, bool) {
 	buf := borrowPageBuffer(len(a.nodes))
 	defer buf.release()
 	if !l.restore(a.nodes, &buf.asm) {
@@ -142,7 +146,9 @@ func (l savedLayout) replay(a *Asm) (ihex.Image, map[string]int, string, bool) {
 		defer other.release()
 	}
 	for range l.Retries {
-		labels, _, err := best.relax()
+		plan := relaxPlans.Get().(*relaxPlan)
+		labels, _, err := best.relaxInto(buf.labels, buf.pcs, 0, plan)
+		relaxPlans.Put(plan)
 		if err != nil {
 			return nil, nil, "", false
 		}
@@ -154,6 +160,14 @@ func (l savedLayout) replay(a *Asm) (ihex.Image, map[string]int, string, bool) {
 		if best == nil {
 			return nil, nil, "", false
 		}
+	}
+	if cost != nil {
+		syms, _, size, err := best.measureLayout(buf, 0, true)
+		if err != nil || size != l.Size {
+			return nil, nil, "", false
+		}
+		*cost = pageCost{size, syms.end}
+		return nil, nil, "", true
 	}
 	img, labels, lst, err := best.Build()
 	return img, labels, lst, err == nil && len(img) == l.Size

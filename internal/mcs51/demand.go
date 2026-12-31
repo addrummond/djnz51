@@ -77,6 +77,32 @@ func placedDemand(f ir.Func, bounds map[string]bound, spaces map[int]spaceMask) 
 }
 
 func (p plan) byteDemand(f ir.Func, spaces map[int]spaceMask) demand {
+	// A selection fixes the typed body and emitter choices. Imported
+	// bounds and pointer provenance can still differ across placements.
+	c := p.frames
+	if c == nil || len(f.Temps) == 0 {
+		return p.computeDemand(f, spaces)
+	}
+	var scratch [128]byte
+	key := appendBounds(scratch[:0], c.inputs, p.bounds)
+	if len(spaces) > 0 {
+		for pc, i := range f.Code {
+			if i.Op == ir.OpIndLoad || i.Op == ir.OpIndStore {
+				key = append(key, byte(spaces[pc]))
+			}
+		}
+	}
+	if cached, ok := c.demands.Load(string(key)); ok {
+		return cached.(demand)
+	}
+	d := p.computeDemand(f, spaces)
+	if c.owner == nil || c.owner.planBudget.admit(&c.owner.plans, int64(256+len(key)+len(f.Temps)*64), 192<<20) {
+		c.demands.Store(string(key), d)
+	}
+	return d
+}
+
+func (p plan) computeDemand(f ir.Func, spaces map[int]spaceMask) demand {
 	d := p.propagateDemand(f, nil, spaces)
 	// Conditional joins use private, non-addressable slots. A slot can be
 	// reused by several joins, so keep the maximum width of all its reads.

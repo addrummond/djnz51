@@ -23,6 +23,13 @@ type plan struct {
 }
 
 func selectCode(f ir.Func, locations map[string]place.Location, volatile map[string]bool) plan {
+	return selectWindows(f, locations, volatile, nil)
+}
+
+// The persisted bitmap identifies starts where a matcher succeeded.
+// Re-run those matches to bind emitters, including adjacent indexed stores.
+// Failed attempts have no side effects on subsequent windows.
+func selectWindows(f ir.Func, locations map[string]place.Location, volatile map[string]bool, starts []byte) plan {
 	p := plan{at: map[int]selection{}, folded: make([]bool, len(f.Temps)), direct: map[int]string{}}
 	leaf := true
 	uses := make([]int, len(f.Temps))
@@ -49,6 +56,9 @@ func selectCode(f ir.Func, locations map[string]place.Location, volatile map[str
 	// Grow one straight-line window at a time. A branch into its interior
 	// or a shared value requires the ordinary lowering path.
 	for start := 0; start < len(f.Code); start++ {
+		if starts != nil && starts[start/8]&(1<<(start%8)) == 0 {
+			continue
+		}
 		copyLoop := copies[start]
 		end, emit := copyLoop.end, copyLoop.emit
 		if emit == nil {

@@ -102,18 +102,24 @@ func conditionalSubtract(f ir.Func, pc int, leaders []bool, uses []int, loc map[
 	if !directWindow(c, pc, leaders, uses, loc, vol, -1) {
 		return 0, nil
 	}
+	dstName, srcName := x.Name, y.Name
+	var quotient string
+	var bytes int
+	if digit {
+		quotient, bytes = c[0].Name, width(f.Temps[c[0].Dst])
+	}
 	return pc + len(c) - 1, func(a *Asm, data map[string]int, label func(int) string) {
 		skip := label(pc) + ".borrow"
 		var dst [8]int
 		for k := range width(t) {
-			dst[k] = data[x.Name] + k
+			dst[k] = data[dstName] + k
 		}
 		a.emit(opCLR)
-		subtractIfEnough(a, dst[:width(t)], data[y.Name], []int{0, 1, 0xf0}, skip)
+		subtractIfEnough(a, dst[:width(t)], data[srcName], []int{0, 1, 0xf0}, skip)
 		a.Label(skip)
 		if digit {
 			a.emit(opCPLC)
-			shiftInCarry(a, data[c[0].Name], width(f.Temps[c[0].Dst]))
+			shiftInCarry(a, data[quotient], bytes)
 		}
 	}
 }
@@ -190,19 +196,21 @@ func shiftAndAdd(f ir.Func, pc int, leaders, shared []bool, uses []int, loc map[
 		!directWindow(c, pc, leaders, uses, loc, vol, 8) {
 		return 0, nil
 	}
+	multiplier, product, summand := y.Name, m.Name, x.Name
+	ny, nadd := width(f.Temps[y.Dst]), width(f.Temps[add.Dst])
 	return pc + 11, func(a *Asm, data map[string]int, label func(int) string) {
 		a.emit(opCLR)
-		for k := width(f.Temps[y.Dst]) - 1; k >= 0; k-- {
-			a.emit(opMOVAD, data[y.Name]+k)
+		for k := ny - 1; k >= 0; k-- {
+			a.emit(opMOVAD, data[multiplier]+k)
 			a.emit(opRRC)
-			a.emit(opMOVDA, data[y.Name]+k)
+			a.emit(opMOVDA, data[multiplier]+k)
 		}
 		a.jump(opJNC, label(pc+12))
 		op := opADD
-		for k := range width(f.Temps[add.Dst]) {
-			a.emit(opMOVAD, data[m.Name]+k)
-			a.emit(op, data[x.Name]+k)
-			a.emit(opMOVDA, data[m.Name]+k)
+		for k := range nadd {
+			a.emit(opMOVAD, data[product]+k)
+			a.emit(op, data[summand]+k)
+			a.emit(opMOVDA, data[product]+k)
 			op = opADDC
 		}
 	}

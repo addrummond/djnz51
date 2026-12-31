@@ -12,7 +12,7 @@ import (
 // across parallel candidates. Wall time and allocations cover the whole build.
 type BuildStats struct {
 	pressureSkips, roundSkips                                atomic.Int64
-	probes                                                   atomic.Int64
+	probes, matchHits                                        atomic.Int64
 	boundHits, boundMisses                                   atomic.Int64
 	rejected                                                 atomic.Int64
 	readBytes, writtenBytes, placed, emitted, failed, pruned atomic.Int64
@@ -69,6 +69,7 @@ func (s *BuildStats) Write(w io.Writer) error {
 		"layout_hits":        s.layoutHits.Load(),
 		"skipped_layouts":    s.skipped.Load(),
 		"order_hits":         s.orderHits.Load(),
+		"selection_replays":  s.matchHits.Load(),
 		"selection_hits":     s.selectionHits.Load(),
 		"selections":         s.selections.Load(),
 		"preprocess":         &s.preprocess,

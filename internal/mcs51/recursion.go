@@ -48,7 +48,9 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 		}
 		workers := searchParallelism(max(instructions(p), instructions(q)))
 		memo.slots = make(chan struct{}, workers-1)
-		memo.outlines = make(chan *outlineScratch, workers)
+		if cap(memo.outlines) != workers {
+			memo.outlines = make(chan *outlineScratch, workers)
+		}
 	}
 	if stagedSearch && !memo.exactRAM {
 		// Cheaper arithmetic sequences can disrupt sharing and

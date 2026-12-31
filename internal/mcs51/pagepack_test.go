@@ -112,3 +112,99 @@ func packedNames(a *Asm, syms pageSymbols) map[string]int {
 	}
 	return names
 }
+
+func TestSurveyPageCost(t *testing.T) {
+	for _, n := range []int{8, 2046, 2049, 4096} {
+		makeAsm := func() *Asm {
+			var a Asm
+			a.Jump("LJMP", "main")
+			a.Org(0x80)
+			a.Label("main")
+			for range 6 {
+				a.Jump("CALL", "f")
+			}
+			a.Emit("RET")
+			a.Label("@end.main")
+			a.Label("pad")
+			for range n {
+				a.Emit("NOP")
+			}
+			a.Label("@end.pad")
+			a.Label("f")
+			a.Emit("RET")
+			a.Label("@end.f")
+			return &a
+		}
+		image, _, _, err := makeAsm().buildPlaced()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := pageCost{size: len(image)}
+		for addr := range image {
+			want.end = max(want.end, int(addr)+1)
+		}
+		m := &searchMemo{seeds: map[digest]savedLayout{}, stats: NewBuildStats()}
+		for range 2 {
+			got, err := makeAsm().measurePages(m, 0)
+			if err != nil || got != want {
+				t.Fatalf("padding %d: got %+v, %v, want %+v", n, got, err, want)
+			}
+		}
+		for _, memo := range []*searchMemo{new(searchMemo), m} {
+			if _, err := makeAsm().measurePages(memo, want.size); err != errNoGain {
+				t.Fatalf("padding %d: expected cutoff, got %v", n, err)
+			}
+			if got, err := makeAsm().measurePages(memo, want.size+1); err != nil || got != want {
+				t.Fatalf("padding %d: lost tie: %+v, %v", n, got, err)
+			}
+		}
+		if n > 2048 && m.stats.layoutHits.Load() == 0 {
+			t.Fatal("expected layout replay")
+		}
+	}
+}
+
+func TestSurveyBackwardOrigin(t *testing.T) {
+	for _, origin := range []int{1, 2, 3} {
+		var a Asm
+		a.Org(2)
+		a.Emit("NOP")
+		a.Org(origin)
+		a.Emit("NOP")
+		cost, err := a.measurePages(new(searchMemo), 0)
+		if origin == 2 {
+			if err == nil {
+				t.Fatal("overlap accepted")
+			}
+		} else if err != nil || cost.size != 2 || cost.end != max(3, origin+1) {
+			t.Fatal(cost, err)
+		}
+	}
+}
+
+func TestSurveyBoundRequiresValidLayout(t *testing.T) {
+	var a Asm
+	a.Jump("CALL", "missing")
+	for range 2100 {
+		a.Emit("NOP")
+	}
+	if _, err := a.measurePages(new(searchMemo), 5); err == nil || err == errNoGain {
+		t.Fatalf("undefined target: %v", err)
+	}
+}
+
+func TestSurveyMinimumSize(t *testing.T) {
+	var a Asm
+	a.Org(0x100)
+	a.Jump("CALL", "far")
+	a.Jump("JC", "far")
+	a.Org(0x1800)
+	a.Label("far")
+	a.Emit("RET")
+	if _, _, _, err := a.measureOrder(nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.minimumSize(); got != 5 {
+		t.Fatalf("short call, relative branch and RET need 5 bytes, got %d", got)
+	}
+}

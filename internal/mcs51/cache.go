@@ -314,6 +314,16 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		}
 	}
 	saved = savedSearch{Facts: memo.facts.save(), Scores: scores}
+	// Selection keys have a separate namespace from exported bounds.
+	memo.plans.Range(func(k, v any) bool {
+		p := v.(func() plan)()
+		starts := make([]byte, (len(p.frames.labels)+7)/8)
+		for pc := range p.at {
+			starts[pc/8] |= 1 << (pc % 8)
+		}
+		saved.Facts = append(saved.Facts, savedFact{k.(digest), starts})
+		return true
+	})
 	memo.pressure.Range(func(k, v any) bool {
 		data, _ := json.Marshal(v)
 		saved.Paths = append(saved.Paths, savedFact{k.(digest), data})

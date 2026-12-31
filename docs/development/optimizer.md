@@ -590,11 +590,17 @@ On a miss, djnz51 parses and links all units before considering reuse.
   and parameter addresses, scratch space and the caller storage that
   must survive a call. It preserves registers and literal references.
   Promotion computes the incoming register map for the current candidate.
-  The plans contain Go emitters and live for one build. Unchanged
-  functions share immutable summaries of their typed IR, call edges and
-  named operands across survey and scheduling trials. The first instruction
-  locates a possible match. Reuse also requires matching slice identities,
-  lengths and function attributes. Independent scheduling trials share
+  The plans contain Go emitters and live for one build. The project
+  record keeps a bitmap of successful instruction window starts for
+  each selection key. On a match the selector skips failed starts and
+  rebuilds the successful emitters in order. This preserves dependencies
+  between adjacent indexed stores. Frame calculation and lowering share
+  byte demand when imported bounds and pointer spaces agree. Scheduling
+  and speed trials can share these plans under the same arithmetic mode.
+  Unchanged functions share immutable summaries of their typed IR, call
+  edges and named operands across survey and scheduling trials. The first
+  instruction locates a possible match. Reuse also requires matching slice
+  identities, lengths and function attributes. Scheduling trials share
   the worker budget and resolve ties in a fixed order. Each candidate still
   solves placement and stack depth for its own call graph.
 * Each selection shares immutable source label names across trials.
@@ -712,7 +718,10 @@ the validated starting order gives each label and its references a common
 16-bit ID. Each permutation rebuilds the ID-to-position table while
 computing addresses. Only the binding survives a move. Branch widths,
 detours and page crossings still depend on the current addresses.
-Larger streams use the assembler's string lookup.
+Routine clustering uses the same IDs to find the routine owning each
+call target in the current permutation. Larger streams use the assembler's
+string lookup. Monotone instruction addresses establish disjointness
+directly. Backward origins require a separate overlap check.
 
 Routine permutations stay delta-encoded
 in memory until used. Workers
@@ -846,13 +855,27 @@ expansion. The winner must still satisfy any pointer narrowing assumptions.
 
 Region trials share assembly cost bounds and survey results within a
 build. The compiler checks completed trials first, then the saved project
-record. A survey probe can reuse a successful link's occupied byte count
-and flash fit after placement, register optimization and interrupt trimming.
+record. Survey links can compare validated page layouts using the byte
+count and highest occupied address. Only the finalists need images and
+listings. Fixed CODE ranges, address initializers and semihost breakpoints
+require full links. After placement, register optimization and interrupt
+trimming, a survey probe can reuse a successful link's size and flash fit.
 Its key includes the assembly score dependencies, flash capacity and
-fixed CODE ranges. An oversized probe may participate in comparisons
-but cannot prune alternatives. The compiler rebuilds
+fixed CODE ranges. The compiler rebuilds
 each selected probe with the current operands and source references
 and checks its size and fit before the exclusion search.
+
+After an upper stack wins a survey comparison, the search tries that
+placement first. The lower stack must still link and spill before the
+upper stack can win. After validating the initial order, the survey can
+skip page permutations when even the shortest encoding of every branch
+and call would exceed the upper stack's size. Each switch representation
+and outlining convention gets its own check. Ties retain the lower stack.
+If the incumbent overflows or the flash limits differ, the cutoff also
+preserves any image that could fit either profile. The cache keeps these
+bounds separate from exact probe scores. If borrowing arguments could
+change stack eligibility, the search repeats the lower comparison without
+a cutoff.
 
 A probe can underestimate how much a different variant would improve.
 If staging fails or the result exceeds flash, the compiler retries the

@@ -239,3 +239,7 @@ func disjointLoads(nodes []node, x, y int) bool {
 	}
 	return false
 }
+
+func stackBoundKey(key digest) digest {
+	return sha256.Sum256(append([]byte("stack-bound"), key[:]...))
+}

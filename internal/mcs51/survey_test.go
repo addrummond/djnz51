@@ -108,6 +108,13 @@ func TestProbeFlashOrder(t *testing.T) {
 	if compareImages(good, bad) >= 0 || compareImages(bad, good) <= 0 || candidateLimit(bad, 1, 0) != 0 || candidateLimit(good, 0, 1) != 129 {
 		t.Fatal("survey must prefer a fitting image and preserve earlier ties")
 	}
+	if stackLimit(good) != 129 || stackLimit(bad) != 8192 {
+		t.Fatal("stack cutoff discarded a tie or possible fit")
+	}
+	good.Map.Target = target.Profile{Name: "larger", FlashBytes: 16384}
+	if stackLimit(good) != 16385 {
+		t.Fatal("stack cutoff must account for both flash capacities")
+	}
 	var a Asm
 	a.Label("main")
 	a.Emit("RET")
@@ -233,5 +240,76 @@ func TestStagedRegionBudget(t *testing.T) {
 		} else if len(r.Changes) != 1 || r.Changes[0].Kind != "shift" || r.Score >= r.DefaultScore || r.ByteDelta <= 0 || r.Spent[r.Changes[0].Region] != r.ByteDelta {
 			t.Fatal(r)
 		}
+	}
+}
+
+func TestMemoDemandInputs(t *testing.T) {
+	p, err := ir.Parse([]byte("unsigned int x; unsigned char *ptr; volatile unsigned int y;void main(){ y=x/3; y=*ptr;}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := p.Funcs[0]
+	pc := -1
+	for i, inst := range f.Code {
+		if inst.Op == ir.OpIndLoad {
+			pc = i
+		}
+	}
+	if pc < 0 {
+		t.Fatal("missing dereference")
+	}
+	m := new(searchMemo)
+	pl := m.selection(f, nil, nil)
+	for _, limit := range []bound{255, 65535, 0, 255} {
+		pl.bounds = map[string]bound{"x": limit}
+		for _, mask := range []spaceMask{internalSpace, codeSpace, anySpace, externalSpace | wideExternal, internalSpace} {
+			spaces := map[int]spaceMask{pc: mask}
+			got, want := pl.byteDemand(f, spaces), pl.computeDemand(f, spaces)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("stale demand for limit %d and space %d", limit, mask)
+			}
+		}
+	}
+}
+
+func TestSurveyStackBound(t *testing.T) {
+	p, err := ir.Parse([]byte("volatile unsigned char buf[119]; void main(){buf[0]=1;buf[1]=2;buf[2]=3;}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := (*searchMemo)(nil).emitStack(p, false, nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &searchMemo{survey: true, stats: NewBuildStats()}
+	m.scores.previous = make(map[digest]int)
+	m.upperFirst.Store(true)
+	for i := range 2 {
+		out, err := m.emitProgram(p, false, nil, nil)
+		if err != nil || out.Map.StackBase < 128 || out.size() >= full.size() || m.stats.pruned.Load() == 0 {
+			t.Fatalf("round %d: stack %d, size %d vs %d, pruned %d, %v", i, out.Map.StackBase, out.size(), full.size(), m.stats.pruned.Load(), err)
+		}
+		if i == 0 {
+			m.stats = NewBuildStats()
+		} else if m.stats.pages.calls.Load() != 0 {
+			t.Fatal("expected reuse of both the upper score and lower bound")
+		}
+	}
+	// A loss against the upper placement cannot answer an exact query.
+	out, err := m.emitStack(p, false, nil, nil, false)
+	if err != nil || out.size() != full.size() || out.Map.StackBase != 0 {
+		t.Fatalf("unbounded lower stack: %d vs %d, %v", out.size(), full.size(), err)
+	}
+}
+
+func TestSurveyStackEligibility(t *testing.T) {
+	p, err := ir.Parse([]byte("volatile unsigned char x; void main(){x=1;}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &searchMemo{survey: true}
+	out, err := m.tryStack(p, false, nil, nil, false, 1)
+	if err != nil || canRaiseStack(out.Map) || out.size() <= 1 {
+		t.Fatalf("unspilled lower stack must survive cutoff: size %d, %v", out.size(), err)
 	}
 }

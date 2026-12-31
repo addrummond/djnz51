@@ -32,6 +32,25 @@ func (a *Asm) placeWith(memo *searchMemo, limit int) (ihex.Image, map[string]int
 	return img, labels, lst, err
 }
 
+// The same switch choice as placeWith, without materializing either image.
+func (a *Asm) measurePages(memo *searchMemo, limit int) (pageCost, error) {
+	fuseBitBranches(a)
+	consumeBits(a)
+	tables := a.switchTables()
+	var best pageCost
+	_, _, _, err := a.linkOrder(memo, limit, &best)
+	if tables != nil {
+		defer tables.releaseNodes()
+		var alt pageCost
+		if _, _, _, fail := tables.linkOrder(memo, limit, &alt); fail == nil && (err != nil || alt.size < best.size) {
+			return alt, nil
+		} else if err != nil && fail == errNoGain {
+			err = fail
+		}
+	}
+	return best, err
+}
+
 // Only two clustered orders are live at once: the winner and the next
 // challenger. The two seeds have independent storage because the second
 // seed can still lead to a better order even when it loses itself.
@@ -42,26 +61,44 @@ type pageBuffer struct {
 	positions []int
 }
 
-var pageBuffers sync.Pool
+var pageBuffers [8]sync.Pool
 
 func borrowPageBuffer(n int) *pageBuffer {
-	b, _ := pageBuffers.Get().(*pageBuffer)
+	size := n
+	var b *pageBuffer
+	if k := nodeClass(n); k < len(pageBuffers) {
+		b, _ = pageBuffers[k].Get().(*pageBuffer)
+		n = 512 << k
+	}
 	if b == nil {
 		b = &pageBuffer{labels: make(map[string]int, n/3)}
 	}
-	b.asm.nodes = slices.Grow(b.asm.nodes[:0], n)
+	if cap(b.asm.nodes) < n {
+		b.asm.nodes = make([]node, 0, n)
+	}
+	b.asm.nodes = b.asm.nodes[:0]
 	b.positions = b.positions[:0]
-	b.pcs = slices.Grow(b.pcs[:0], n)[:n]
+	b.pcs = slices.Grow(b.pcs[:0], n)[:size]
 	return b
 }
 
 func (b *pageBuffer) release() {
 	clear(b.asm.nodes)
 	clear(b.labels)
-	pageBuffers.Put(b)
+	if k := nodeClass(cap(b.asm.nodes)); k < len(pageBuffers) && cap(b.asm.nodes) == 512<<k {
+		pageBuffers[k].Put(b)
+	}
 }
 
 func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]int, string, error) {
+	return a.linkOrder(memo, limit, nil)
+}
+
+// A survey compares occupied bytes and flash fit. Save the end separately
+// because interrupt vectors and explicit origins can leave holes.
+type pageCost struct{ size, end int }
+
+func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image, map[string]int, string, error) {
 	if memo != nil && memo.stats != nil {
 		defer memo.stats.pages.measure()()
 	}
@@ -86,18 +123,21 @@ func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]
 			// The checksummed layout records the exact occupied size.
 			// Fixed operands may invalidate this candidate, but cannot
 			// improve its score. Only prune optional inlining trials.
-			if limit > 0 && plan.Size >= limit {
+			if cost == nil && limit > 0 && plan.Size >= limit {
 				if cache.stats != nil {
 					cache.stats.skipped.Add(1)
 				}
 				cache.saveLayout(plan)
 				return nil, nil, "", errNoGain
 			}
-			if img, syms, lst, ok := plan.replay(a); ok {
+			if img, syms, lst, ok := plan.replayOrder(a, cost); ok {
 				if cache.stats != nil {
 					cache.stats.layoutHits.Add(1)
 				}
 				cache.saveLayout(plan)
+				if cost != nil && limit > 0 && cost.size >= limit {
+					return nil, nil, "", errNoGain
+				}
 				return img, syms, lst, nil
 			}
 		}
@@ -114,9 +154,18 @@ func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]
 	if err != nil {
 		return nil, nil, "", err
 	}
+	// Stack selection needs proof that the lower placement links.
+	// Only skip permutations after validating its original order.
+	if cost != nil && limit > 0 && a.minimumSize() >= limit {
+		return nil, nil, "", errNoGain
+	}
 	if size <= 2048 {
 		if limit > 0 && size >= limit {
 			return nil, nil, "", errNoGain
+		}
+		if cost != nil {
+			*cost = pageCost{size, initial.end}
+			return nil, nil, "", nil
 		}
 		if packed != nil {
 			labels = maps.Clone(labels)
@@ -148,8 +197,8 @@ func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]
 			}
 		}()
 	}
-	img, syms, lst, err := seed.searchOrder(memo, limit, 0, save)
-	if err != nil || memo == nil || memo.refineSize != len(img) {
+	img, syms, lst, err := seed.searchOrder(memo, limit, 0, save, cost)
+	if cost != nil || err != nil || memo == nil || memo.refineSize != len(img) {
 		return img, syms, lst, err
 	}
 
@@ -182,7 +231,7 @@ func (a *Asm) buildOrdered(memo *searchMemo, limit int) (ihex.Image, map[string]
 		if cacheable {
 			candidate = &savedLayout{Key: key}
 		}
-		small, other, listing, e := seed.searchOrder(memo, bound, bias, candidate)
+		small, other, listing, e := seed.searchOrder(memo, bound, bias, candidate, nil)
 		if e != nil {
 			return
 		}
@@ -229,6 +278,7 @@ func (s *pageSeed) measure(alt *Asm, buf *pageBuffer, bound int) pageOrder {
 // PC and position slices belong to the same page buffer and move together.
 // The uncompressed seed and the final image use ordinary symbol names.
 type pageSymbols struct {
+	end            int
 	names          map[string]int
 	positions, pcs []int
 }
@@ -240,7 +290,7 @@ func (s pageSymbols) address(n *node) int {
 	return s.names[n.label]
 }
 
-func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *savedLayout) (ihex.Image, map[string]int, string, error) {
+func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *savedLayout, cost *pageCost) (ihex.Image, map[string]int, string, error) {
 	best := seed.original
 	_, halt := best.symbols.names["@halt"]
 	retries := 0
@@ -249,6 +299,9 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 	defer scratch.release()
 	defer other.release()
 	graph := borrowCluster()
+	if seed.full != nil && len(best.asm.nodes) <= 65535 {
+		resizeScratch(&graph.byID, len(best.asm.nodes)+1)
+	}
 	defer graph.release()
 	try := func(alt *Asm) bool {
 		if alt == nil {
@@ -290,6 +343,10 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 	if limit > 0 && best.size >= limit {
 		return nil, nil, "", errNoGain
 	}
+	if cost != nil {
+		*cost = pageCost{best.size, best.symbols.end}
+		return nil, nil, "", nil
+	}
 	if seed.full != nil {
 		if best.asm == seed.original.asm {
 			return seed.full.encode(maps.Clone(best.symbols.names), best.pcs)
@@ -329,7 +386,8 @@ func (a *Asm) measureLayout(buf *pageBuffer, limit int, validateAll bool) (pageS
 	if err != nil {
 		return pageSymbols{}, nil, 0, err
 	}
-	var used [1024]uint64
+	var end int
+	var unordered bool
 	size := 0
 	for i, width := range plan.widths {
 		if a.nodes[i].kind != instructionNode {
@@ -352,23 +410,21 @@ func (a *Asm) measureLayout(buf *pageBuffer, limit int, validateAll bool) (pageS
 				return pageSymbols{}, nil, 0, fmt.Errorf("line %d: inconsistent size for %s", n.line, n.op)
 			}
 		}
-		for j := range width {
-			at := pcs[i] + j
-			if at > 0xffff {
-				return pageSymbols{}, nil, 0, fmt.Errorf("line %d: instruction exceeds 8051 code space", n.line)
-			}
-			mask := uint64(1) << (at % 64)
-			if used[at/64]&mask != 0 {
-				return pageSymbols{}, nil, 0, fmt.Errorf("line %d: instruction overlaps address 0x%04X", n.line, at)
-			}
-			used[at/64] |= mask
+		if width > 0 {
+			unordered = unordered || pcs[i] < end
+			end = max(end, pcs[i]+width)
 		}
 		size += width
 	}
-	if buf != nil && len(buf.positions) > 0 {
-		return pageSymbols{positions: buf.positions, pcs: pcs}, pcs, size, nil
+	if unordered {
+		if err := a.checkOverlap(pcs, plan.widths); err != nil {
+			return pageSymbols{}, nil, 0, err
+		}
 	}
-	return pageSymbols{names: labels}, pcs, size, nil
+	if buf != nil && len(buf.positions) > 0 {
+		return pageSymbols{end: end, positions: buf.positions, pcs: pcs}, pcs, size, nil
+	}
+	return pageSymbols{end: end, names: labels}, pcs, size, nil
 }
 
 // Initial branch expansion can make a long call local again. Retry
@@ -468,4 +524,45 @@ func (m *searchMemo) saveLayout(plan savedLayout) {
 	if _, ok := m.layouts.Load(plan.Key); !ok && m.layoutBudget.admit(&m.layouts, int64(224+len(plan.Runs)), 48<<20) {
 		m.layouts.Store(plan.Key, plan)
 	}
+}
+
+func (c pageCost) output() Output {
+	return Output{probe: &probe{size: c.size, overflow: c.end > (Map{}).Device().FlashBytes}}
+}
+
+// Relaxation checks the 16-bit address limit. Only a backward origin
+// can revisit an occupied byte.
+func (a *Asm) checkOverlap(pcs, widths []int) error {
+	var used [1024]uint64
+	for i, w := range widths {
+		for j := range w {
+			at := pcs[i] + j
+			mask := uint64(1) << (at % 64)
+			if used[at/64]&mask != 0 {
+				return fmt.Errorf("line %d: instruction overlaps address 0x%04X", a.nodes[i].line, at)
+			}
+			used[at/64] |= mask
+		}
+	}
+	return nil
+}
+
+// Page ordering preserves instructions. Count only the shortest
+// encoding of each transfer, excluding holes between origins.
+func (a *Asm) minimumSize() int {
+	total := 0
+	for i := range a.nodes {
+		n := &a.nodes[i]
+		if n.kind != instructionNode {
+			continue
+		}
+		if n.longBranch || n.pageBranch {
+			short := *n
+			short.longBranch, short.pageBranch = false, false
+			total += short.width()
+		} else {
+			total += n.width()
+		}
+	}
+	return total
 }

@@ -136,6 +136,7 @@ func (memo *searchMemo) finishStorage(q *ir.Program, base Output, trial bool, ho
 // represents a successful link. Keep flash fit separate because vector
 // holes and reserved ranges can disqualify even a smaller image.
 type probe struct {
+	measured bool
 	overflow bool
 	size     int
 	rebuild  func() (Output, error)

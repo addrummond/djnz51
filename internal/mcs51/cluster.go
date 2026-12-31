@@ -195,6 +195,7 @@ func orderRoutines(order []*routine) bool {
 // references to the input assembly after a search.
 type clusterScratch struct {
 	names map[string]*routine
+	byID  []*routine
 	slots []*routine
 	tail  []int
 }
@@ -210,6 +211,7 @@ func borrowCluster() *clusterScratch {
 
 func (b *clusterScratch) release() {
 	clear(b.names)
+	b.byID = b.byID[:0]
 	for _, r := range b.slots {
 		r.body = nil
 	}
@@ -221,12 +223,33 @@ func (b *clusterScratch) release() {
 // Keep startup in place and preserve fallthrough to a nonreturning main.
 func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbols, halt, tails bool, bias int, out *Asm) *Asm {
 	names := b.names
-	clear(names)
-	for i := range a.nodes {
-		n := &a.nodes[i]
-		if n.kind == labelNode && strings.HasPrefix(n.label, "@end.") {
-			names[strings.TrimPrefix(n.label, "@end.")] = nil
+	// Packed orders already bind each transfer to a numbered label.
+	// Only the routine owning that label changes between permutations.
+	byID := b.byID
+	if len(byID) > 0 {
+		clear(byID)
+	} else {
+		clear(names)
+		for i := range a.nodes {
+			n := &a.nodes[i]
+			if n.kind == labelNode && strings.HasPrefix(n.label, "@end.") {
+				names[strings.TrimPrefix(n.label, "@end.")] = nil
+			}
 		}
+	}
+	bind := func(n *node, r *routine) {
+		if len(byID) > 0 {
+			byID[n.symbol] = r
+		} else {
+			names[n.label] = r
+		}
+	}
+	entry := func(n *node) bool {
+		if len(byID) > 0 {
+			return n.pageEntry
+		}
+		_, ok := names[n.label]
+		return ok
 	}
 	routines := b.slots[:0]
 	prefixEnd := 0
@@ -234,9 +257,8 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 
 	for i := 0; i < len(a.nodes); {
 		n := &a.nodes[i]
-		_, fn := names[n.label]
-		helper := helperLabel(n.label)
-		if n.kind != labelNode || !fn && !helper {
+		helper := n.kind == labelNode && helperLabel(n.label)
+		if n.kind != labelNode || !helper && !entry(n) {
 			if len(routines) == 0 {
 				prefixEnd = i + 1
 			} else {
@@ -253,9 +275,8 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 				return nil
 			}
 			if helper && m.kind == labelNode {
-				_, entry := names[m.label]
 				table := i+1 < len(a.nodes) && a.nodes[i+1].op == opDB
-				if entry || helperLabel(m.label) || strings.HasPrefix(m.label, "@irq.") || table {
+				if entry(m) || helperLabel(m.label) || strings.HasPrefix(m.label, "@irq.") || table {
 					break
 				}
 			}
@@ -270,12 +291,12 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 		routines = b.slots[:len(routines)+1]
 		r := routines[len(routines)-1]
 		*r = routine{body: a.nodes[start:i], addr: labels.address(n) + bias, calls: r.calls[:0]}
-		names[n.label] = r
+		bind(n, r)
 		if tails {
 			for j := range r.body {
 				marker := &r.body[j]
 				if marker.kind == labelNode && strings.HasPrefix(marker.label, "@tail.") {
-					names[marker.label] = r
+					bind(marker, r)
 				}
 			}
 		}
@@ -291,7 +312,13 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 				continue
 			}
 			if n.op == opCALL || n.op == opJMP {
-				if k := names[n.label]; k != nil && k != r {
+				var k *routine
+				if len(byID) > 0 {
+					k = byID[n.symbol]
+				} else {
+					k = names[n.label]
+				}
+				if k != nil && k != r {
 					r.connect(k, r.size+2, labels.address(n)-labels.address(&k.body[0]))
 				}
 			}
@@ -299,7 +326,7 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 		}
 	}
 	pinned := 0
-	if !halt && len(routines) > 0 && routines[0] == names["main"] {
+	if !halt && len(routines) > 0 && routines[0].body[0].label == "main" {
 		prefixEnd += len(routines[0].body)
 		pinned = 1
 	}

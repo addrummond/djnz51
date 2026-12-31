@@ -150,7 +150,7 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 	return out
 }
 
-// Each form gets its own frame and placement caches. Both compete against
+// Each form gets its own placement. Both compete against
 // the unscheduled image, including when one fails to fit.
 func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *schedulePlan, deferWordArithmetic bool, collect, use *bankOptions) Output {
 	final := &searchMemo{
@@ -160,6 +160,7 @@ func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *scheduleP
 	}
 	if memo != nil {
 		final.stats = memo.stats
+		final.outlines = memo.outlines
 		final.target, final.listing = memo.target, memo.listing
 	}
 	build := func() (Output, error) {
@@ -343,6 +344,15 @@ func moveOp(ops []scheduleOp, i, j int) {
 	ops[j] = op
 }
 
+// Window keys and dependence masks contain no assembly references.
+type scheduleScratch struct {
+	ops    []scheduleOp
+	at     []int
+	counts scheduleCounts
+}
+
+var scheduleBuffers = sync.Pool{New: func() any { return &scheduleScratch{counts: make(scheduleCounts)} }}
+
 func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 	if !peepholeAllowed(a) {
 		return false
@@ -354,8 +364,8 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 		}
 	}
 	changed := removeFallthroughClears(a, targets)
-	var ops []scheduleOp
-	var at []int
+	scratch := scheduleBuffers.Get().(*scheduleScratch)
+	ops, at, counts := scratch.ops[:0], scratch.at[:0], scratch.counts
 	ids := map[string]int{}
 	end := ""
 	for j, n := range a.nodes {
@@ -389,7 +399,7 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 		ops = append(ops, scheduleOp{id, instrSize(n), r, w})
 		at = append(at, j)
 	}
-	counts := scheduleCounts{}
+
 	counts.score(ops, 0, len(ops)-1, 1)
 	for pass := range 2 {
 		for idx := range ops {
@@ -412,6 +422,11 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 				break
 			}
 		}
+	}
+	if cap(ops) <= 32768 && len(counts) <= 1<<17 {
+		clear(counts)
+		scratch.ops, scratch.at = ops, at
+		scheduleBuffers.Put(scratch)
 	}
 	return changed
 }

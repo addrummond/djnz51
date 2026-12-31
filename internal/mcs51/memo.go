@@ -21,6 +21,7 @@ type searchMemo struct {
 	skipPeephole, skipOutline bool // Differential probes only.
 	stats                     *BuildStats
 	deferWordArithmetic       bool // Price word arithmetic separately on the winning graph.
+	upperFirst                atomic.Bool
 	survey                    bool // Compare probes before optimizing the winning program.
 	slots                     chan struct{}
 	exactRAM                  bool // Only set for the placement failure retry.
@@ -60,7 +61,13 @@ type digest [sha256.Size]byte
 // lengths and call endpoints. Number routines in input order, including
 // pinned main so that edges into and out of it keep their exact offsets.
 func orderKey(all []*routine, pinned int) digest {
-	buf := make([]byte, 0, 32*len(all))
+	buf, _ := layoutBuffers.Get().([]byte)
+	buf = buf[:0]
+	defer func() {
+		if cap(buf) <= 4<<20 {
+			layoutBuffers.Put(buf[:0])
+		}
+	}()
 	put := func(n int) { buf = binary.AppendVarint(buf, int64(n)) }
 	put(-1) // Symmetric endpoint encoding.
 	put(pinned)
@@ -164,8 +171,15 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 	if m.stats != nil {
 		m.stats.selections.Add(1)
 	}
+	// Scheduling changes code order after selection. Share immutable plans
+	// across trials, keeping the arithmetic mode in the key.
+	owner := m
+	if m.parent != nil && m.schedule && m.parent.reverseSlots == m.reverseSlots {
+		owner = m.parent
+	}
 	var scratch [256]byte
-	buf := append(scratch[:0], x.key[:]...)
+	buf := append(scratch[:0], "selection"...)
+	buf = append(buf, x.key[:]...)
 	buf = append(buf, boolValue(m.deferWordArithmetic))
 	for _, name := range x.names {
 		l := loc[name]
@@ -177,8 +191,8 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 		}
 		buf = append(buf, boolValue(vol[name]))
 	}
-	key := sha256.Sum256(buf)
-	if cached, ok := m.plans.Load(key); ok {
+	var key digest = sha256.Sum256(buf)
+	if cached, ok := owner.plans.Load(key); ok {
 		if m.stats != nil {
 			m.stats.selectionHits.Add(1)
 		}
@@ -187,15 +201,22 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 	// Publish the pending selection before running the matchers. Several
 	// parallel inlining trials can reach the same function together.
 	pending := sync.OnceValue(func() plan {
-		pl := selectCode(f, loc, vol)
+		starts := owner.facts.previous[key]
+		if len(starts) != (len(f.Code)+7)/8 {
+			starts = nil
+		}
+		if starts != nil && m.stats != nil {
+			m.stats.matchHits.Add(1)
+		}
+		pl := selectWindows(f, loc, vol, starts)
 		pl.deferWordArithmetic = m.deferWordArithmetic
-		pl.frames = &frameCache{owner: m, inputs: x.inputs, labels: funcLabels(f)}
+		pl.frames = &frameCache{owner: owner, inputs: x.inputs, labels: funcLabels(f)}
 		return pl
 	})
-	if !m.planBudget.admit(&m.plans, int64(len(f.Code)+1)*512, 192<<20) {
+	if !owner.planBudget.admit(&owner.plans, int64(len(f.Code)+1)*512, 192<<20) {
 		return pending()
 	}
-	build, _ := m.plans.LoadOrStore(key, pending)
+	build, _ := owner.plans.LoadOrStore(key, pending)
 	return build.(func() plan)()
 }
 func boolValue(v bool) byte {
@@ -242,6 +263,7 @@ type frameCache struct {
 	inputs    []string
 	entries   sync.Map
 	templates sync.Map
+	demands   sync.Map
 	owner     *searchMemo
 }
 

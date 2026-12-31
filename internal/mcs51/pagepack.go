@@ -12,13 +12,13 @@ func (a *Asm) packPages(dst *Asm) {
 	for i := range a.nodes {
 		n := &a.nodes[i]
 		if n.kind == instructionNode && n.label != "" {
-			targets[n.label] = 1
+			targets[n.label] |= 1
 		}
 		if n.kind == labelNode && strings.HasPrefix(n.label, "@end.") {
-			targets[n.label[5:]] = 1
+			targets[n.label[5:]] |= 2
 		}
 		if n.fixup != nil {
-			targets[n.fixup.base] = 1
+			targets[n.fixup.base] |= 1
 		}
 	}
 	dst.nodes = dst.nodes[:0]
@@ -54,6 +54,7 @@ func (a *Asm) packPages(dst *Asm) {
 		for i := range dst.nodes {
 			n := &dst.nodes[i]
 			if n.kind == labelNode {
+				n.pageEntry = targets[n.label]&2 != 0
 				targets[n.label] = i + 1
 			}
 		}
@@ -83,6 +84,7 @@ func (a *Asm) expandPages(src *Asm, dst *Asm) {
 		if n.op != pageSpan {
 			v := *n
 			v.symbol = 0
+			v.pageEntry = false
 			dst.nodes = append(dst.nodes, v)
 			continue
 		}
