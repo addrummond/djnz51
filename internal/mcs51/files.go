@@ -19,13 +19,13 @@ func preprocess(paths, includes, defines []string, sources *cpp.Sources) ([]ir.U
 	return preprocessWithSkipped(paths, includes, defines, sources, nil)
 }
 func preprocessWithSkipped(paths, includes, defines []string, sources *cpp.Sources, skipped map[string][]int) ([]ir.Unit, error) {
+	src, err := cpp.ProcessFiles(paths, includes, defines, sources, skipped)
+	if err != nil {
+		return nil, err
+	}
 	units := make([]ir.Unit, len(paths))
 	for j, path := range paths {
-		src, err := cpp.ProcessWithSkipped(path, includes, defines, nil, sources, skipped)
-		if err != nil {
-			return nil, err
-		}
-		units[j] = ir.Unit{Name: path, Source: src}
+		units[j] = ir.Unit{Name: path, Source: src[j]}
 	}
 	return units, nil
 }

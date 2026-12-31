@@ -15,7 +15,11 @@ representation (IR) consumed by the [optimizer](optimizer.md).
 ## Preprocessing and parsing
 
 [The preprocessor](../../internal/cpp/cpp.go) handles includes, macros and
-conditional compilation. It joins continued lines before recognizing
+conditional compilation. Each translation unit has private macro state.
+File builds preprocess up to eight units concurrently with one timestamp,
+then merge diagnostics and source information in input order. Conflicting
+macro spellings or physical locations remain ambiguous across units.
+The preprocessor joins continued lines before recognizing
 comments. The [lexer](../../internal/parse/lex.go) uses the same rule for
 direct C input and reads the preprocessor's `#line` markers to preserve
 file and line information. A splice keeps its byte offset until tokenization.

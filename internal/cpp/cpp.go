@@ -109,7 +109,10 @@ func ProcessWithSources(path string, includes, defines []string, overlay map[str
 // ProcessWithSkipped records nonempty source lines excluded by conditional
 // compilation. Comments, blank lines and directives cannot hide a statement.
 func ProcessWithSkipped(path string, includes, defines []string, overlay map[string][]byte, sources *Sources, skipped map[string][]int) ([]byte, error) {
-	stamp := time.Now()
+	return processUnit(path, includes, defines, overlay, sources, skipped, time.Now(), os.Stderr)
+}
+
+func processUnit(path string, includes, defines []string, overlay map[string][]byte, sources *Sources, skipped map[string][]int, stamp time.Time, warnings io.Writer) ([]byte, error) {
 	if epoch, ok := os.LookupEnv("SOURCE_DATE_EPOCH"); ok {
 		seconds, err := strconv.ParseInt(epoch, 10, 64)
 		if err != nil || seconds < 0 || seconds > 253402300799 {
@@ -117,7 +120,7 @@ func ProcessWithSkipped(path string, includes, defines []string, overlay map[str
 		}
 		stamp = time.Unix(seconds, 0).UTC()
 	}
-	p := &processor{warnings: os.Stderr, skipped: skipped, sources: sources, macros: map[string]macro{
+	p := &processor{warnings: warnings, skipped: skipped, sources: sources, macros: map[string]macro{
 		"__has_include":            {body: "__has_include"},
 		"__has_embed":              {body: "__has_embed"},
 		"__STDC_EMBED_NOT_FOUND__": {body: "0"},
