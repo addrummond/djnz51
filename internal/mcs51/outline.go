@@ -106,6 +106,7 @@ type outlineScratch struct {
 	lengths          []int
 	left, right, pcs []int
 
+	sources    sourceSet
 	prefixes   [1 << 16]byte
 	symbols    map[string]outlineSymbol
 	helpers    []node
@@ -421,8 +422,14 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		for offset, sitePos := range pos[start : start+c.count] {
 			n := a.nodes[sitePos]
 			if a.multi {
+				var seen *sourceSet
+				// Prefer a short scan to clearing the index for small groups.
+				if len(c.sites) >= 32 {
+					seen = &scratch.sources
+					seen.reset(n.also)
+				}
 				for _, site := range c.sites[1:] {
-					n.mergeSources(a.nodes[pos[site+offset]])
+					n.mergeIndexed(a.nodes[pos[site+offset]], seen)
 				}
 			}
 			// Identical encodings at other sites may need the carry.

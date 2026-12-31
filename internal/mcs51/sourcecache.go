@@ -396,7 +396,47 @@ type sourceID struct {
 	next *sourceID
 }
 
-func (n *node) mergeSources(other node) {
+// A heavily shared helper can merge hundreds of sites into one line.
+// Index the secondary IDs while building that list. Keep the list itself
+// immutable and in exactly the same order as a sequence of small merges.
+type sourceSet struct {
+	dense  [1024]uint64
+	sparse map[int]bool
+}
+
+func (s *sourceSet) reset(ids *sourceID) {
+	clear(s.dense[:])
+	clear(s.sparse)
+	for x := ids; x != nil; x = x.next {
+		s.add(x.line)
+	}
+}
+
+// Source references usually start at one. Large or sparse line numbers
+// must not force allocation proportional to the highest number.
+func (s *sourceSet) add(id int) bool {
+	if uint(id)>>6 < uint(len(s.dense)) {
+		word := &s.dense[id>>6]
+		bit := uint64(1) << (id & 63)
+		if *word&bit != 0 {
+			return false
+		}
+		*word |= bit
+		return true
+	}
+	if s.sparse == nil {
+		s.sparse = make(map[int]bool)
+	}
+	if s.sparse[id] {
+		return false
+	}
+	s.sparse[id] = true
+	return true
+}
+
+func (n *node) mergeSources(other node) { n.mergeIndexed(other, nil) }
+
+func (n *node) mergeIndexed(other node, seen *sourceSet) {
 	if n.mark != other.mark {
 		n.mark = 0
 	}
@@ -408,9 +448,15 @@ func (n *node) mergeSources(other node) {
 			n.line = id
 			return
 		}
-		for x := n.also; x != nil; x = x.next {
-			if x.line == id {
+		if seen != nil {
+			if !seen.add(id) {
 				return
+			}
+		} else {
+			for x := n.also; x != nil; x = x.next {
+				if x.line == id {
+					return
+				}
 			}
 		}
 		n.also = &sourceID{id, n.also}

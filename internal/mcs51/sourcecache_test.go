@@ -207,3 +207,51 @@ int main(void){
 		}
 	}
 }
+
+func TestIndexedSourceMerge(t *testing.T) {
+	var seen sourceSet
+	for range 2 {
+		n := node{line: 7, mark: 2, also: &sourceID{63, &sourceID{1 << 30, nil}}}
+		initial := n.also
+		seen.reset(initial)
+		n.mergeIndexed(node{line: 63, mark: 2, also: &sourceID{64, &sourceID{7, nil}}}, &seen)
+		if n.mark != 2 {
+			t.Fatal("lost shared optimization")
+		}
+		for _, id := range []int{0, 1 << 30, 64, 65535, 65536, 65535, 65536, 7, 65} {
+			n.mergeIndexed(node{line: id}, &seen)
+		}
+		var got []int
+		for x := n.also; x != nil; x = x.next {
+			got = append(got, x.line)
+		}
+		if want := []int{65, 65536, 65535, 64, 63, 1 << 30}; !reflect.DeepEqual(got, want) || n.line != 7 || n.mark != 0 || n.also.next.next.next.next != initial {
+			t.Fatalf("incorrect source merge: %d, %v", n.line, got)
+		}
+	}
+}
+
+func BenchmarkMergeSources(b *testing.B) {
+	for _, indexed := range []bool{false, true} {
+		name := "scan"
+		if indexed {
+			name = "indexed"
+		}
+		b.Run(name, func(b *testing.B) {
+			var seen *sourceSet
+			if indexed {
+				seen = new(sourceSet)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				var n node
+				if seen != nil {
+					seen.reset(nil)
+				}
+				for i := range 1024 {
+					n.mergeIndexed(node{line: i + 1}, seen)
+				}
+			}
+		})
+	}
+}
