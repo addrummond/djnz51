@@ -2,6 +2,7 @@ package mcs51
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -339,5 +340,54 @@ func TestInlineMovedCaller(t *testing.T) {
 	}
 	if !reflect.DeepEqual(values, []uint64{1, 2, 3, 4}) {
 		t.Fatalf("inlined constants: %v", values)
+	}
+}
+
+func TestSpliceSiblingsInDefinitionOrder(t *testing.T) {
+	p, err := ir.Parse([]byte(`
+ volatile unsigned char x;
+ void a(void){ unsigned char t=x; if(t) return; x=t+1; }
+ void b(void){}
+ void c(void){ unsigned char t=x; if(!t) x=t+2; }
+ void main(void){ do { c(); if(x) b(); a(); } while (x); }
+ `))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var caller ir.Func
+	var group []int
+	for i, f := range p.Funcs {
+		if f.Name == "main" {
+			caller = f
+		} else {
+			p.Funcs[i].File = "helper.c"
+			group = append(group, i)
+		}
+	}
+	if len(group) != 3 {
+		t.Fatalf("got %d helpers", len(group))
+	}
+	for range len(group) {
+		want := caller
+		pcs := make([]int, len(want.Code))
+		for i := range pcs {
+			pcs[i] = i
+		}
+		for _, idx := range group {
+			callee := p.Funcs[idx]
+			at := slices.IndexFunc(want.Code, func(i ir.Inst) bool { return i.Op == ir.OpCall && i.Name == callee.Name })
+			old := len(want.Code)
+			want = spliceVoid(want, at, callee, false)
+			for j, v := range pcs {
+				if v > at {
+					pcs[j] += len(want.Code) - old
+				}
+			}
+		}
+		got, mapping := spliceSiblings(caller, p.Funcs, group)
+		if !reflect.DeepEqual(got, want) || !slices.Equal(mapping, pcs) {
+			t.Fatalf("batch differs from sequential expansion for order %v", group)
+		}
+		group = append(group[1:], group[0])
 	}
 }

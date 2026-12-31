@@ -666,6 +666,10 @@ On a miss, djnz51 parses and links all units before considering reuse.
   versions. A single-site helper remembers the index of its caller.
   If that caller is inlined, the index chain leads to its current owner.
   Function indices stay stable until the final compaction.
+  Consecutive single-use helpers with the same original caller can
+  share one expansion pass. A prefix sum maps old PCs to final positions,
+  including calls that disappear entirely. The pass assigns temporaries
+  and storage in definition order and emits code in call-site order.
   Once a worker makes a private copy of a caller it can splice
   more helpers into that copy. Each alternative builds its own source
   mapping.

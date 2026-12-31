@@ -55,22 +55,66 @@ func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (
 	type spliceState struct{ changed, private bool }
 	edits := make([]spliceState, len(p.Funcs))
 	changed := false
+	// Keep the original visitation order, including when a function
+	// is absorbed before its own callees. Consecutive siblings can be
+	// substituted together because none can introduce another's site.
+	var eligible []int
 	for idx, original := range p.Funcs {
 		site := callers[original.Name]
 		if site <= 0 || semihostFunction(original, "__c2_trap") || slices.Contains(keep, original.Name) || original.Name == "main" ||
 			original.Ret != ir.Void || len(original.Params) != 0 {
 			continue
 		}
+		eligible = append(eligible, idx)
+	}
+	for len(eligible) > 0 {
+		idx := eligible[0]
+		site := callers[p.Funcs[idx].Name]
+		count := 1
+		for count < len(eligible) && callers[p.Funcs[eligible[count]].Name] == site {
+			count++
+		}
+		group := eligible[:count]
+		eligible = eligible[count:]
 		j := site - 1
 		for owner[j] != j {
 			owner[j] = owner[owner[j]]
 			j = owner[j]
 		}
-		if j == idx {
+		if slices.Contains(group, j) {
+			group = slices.DeleteFunc(group, func(k int) bool { return k == j })
+		}
+		if len(group) == 0 {
 			continue
 		}
+		if len(group) > 1 {
+			result, pcs := spliceSiblings(q.Funcs[j], q.Funcs, group)
+			if result.Name == "main" {
+				if mainPC == nil {
+					mainPC = pcs
+				} else {
+					for k, old := range mainPC {
+						mainPC[k] = pcs[old]
+					}
+				}
+			}
+			for _, k := range group {
+				owner[k] = j
+			}
+			edits[j] = spliceState{true, true}
+			q.Funcs[j] = result
+			changed = true
+			continue
+		}
+		idx = group[0]
 		caller, callee := q.Funcs[j], q.Funcs[idx]
-		pc := slices.IndexFunc(caller.Code, func(i ir.Inst) bool { return i.Op == ir.OpCall && i.Name == callee.Name })
+		pc := -1
+		for k := range caller.Code {
+			if caller.Code[k].Op == ir.OpCall && caller.Code[k].Name == callee.Name {
+				pc = k
+				break
+			}
+		}
 		if pc < 0 {
 			continue
 		}
@@ -161,6 +205,12 @@ func spliceVoid(caller ir.Func, pc int, callee ir.Func, private bool) ir.Func {
 			i.Target += delta
 		}
 	}
+	rewriteSplice(code, pc, resume, base, region, caller.File, callee.File)
+	caller.Code = code
+	return caller
+}
+
+func rewriteSplice(code []ir.Inst, pc, resume, base int, region *ir.SpeedRegion, callerFile, calleeFile string) {
 	for k := pc; k < resume; k++ {
 		v := code[k]
 		switch v.Op {
@@ -172,8 +222,8 @@ func spliceVoid(caller ir.Func, pc int, callee ir.Func, private bool) ir.Func {
 		if v.Region == nil {
 			v.Region = region
 		}
-		if v.Origin == "" && caller.File != callee.File {
-			v.Origin = callee.File
+		if v.Origin == "" && callerFile != calleeFile {
+			v.Origin = calleeFile
 		}
 		if v.Dst >= 0 {
 			v.Dst += base
@@ -190,6 +240,65 @@ func spliceVoid(caller ir.Func, pc int, callee ir.Func, private bool) ir.Func {
 		}
 		code[k] = v
 	}
+}
+
+// Assign temporaries, objects and locals in callee visitation order, but
+// copy instructions in caller order. A prefix map translates every branch
+// target and main PC once, even across consecutive empty expansions.
+func spliceSiblings(caller ir.Func, funcs []ir.Func, group []int) (ir.Func, []int) {
+	type expansion struct{ index, base, length int }
+	byName := make(map[string]expansion, len(group))
+	nt, no, nl := len(caller.Temps), len(caller.Objects), len(caller.Locals)
+	for _, idx := range group {
+		f := &funcs[idx]
+		n := len(f.Code)
+		if f.Code[n-1].Op == ir.OpRet {
+			n--
+		}
+		byName[f.Name] = expansion{idx, nt, n}
+		nt += len(f.Temps)
+		no += len(f.Objects)
+		nl += len(f.Locals)
+	}
+	pcs := make([]int, len(caller.Code)+1)
+	size := 0
+	for pc := range caller.Code {
+		pcs[pc] = size
+		i := &caller.Code[pc]
+		if i.Op == ir.OpCall {
+			if x, ok := byName[i.Name]; ok {
+				size += x.length
+				continue
+			}
+		}
+		size++
+	}
+	pcs[len(caller.Code)] = size
+	caller.Temps = append(slices.Grow([]ir.Type(nil), nt), caller.Temps...)
+	caller.Objects = append(slices.Grow([]ir.Object(nil), no), caller.Objects...)
+	caller.Locals = append(slices.Grow([]ir.Global(nil), nl), caller.Locals...)
+	for _, idx := range group {
+		f := &funcs[idx]
+		caller.Temps = append(caller.Temps, f.Temps...)
+		caller.Objects = append(caller.Objects, f.Objects...)
+		caller.Locals = append(caller.Locals, f.Locals...)
+	}
+	code := make([]ir.Inst, size)
+	for pc, i := range caller.Code {
+		start := pcs[pc]
+		if i.Op == ir.OpCall {
+			if x, ok := byName[i.Name]; ok {
+				f := &funcs[x.index]
+				copy(code[start:], f.Code[:x.length])
+				rewriteSplice(code, start, pcs[pc+1], x.base, i.Region, caller.File, f.File)
+				continue
+			}
+		}
+		if i.Op == ir.OpJmp || i.Op == ir.OpJz {
+			i.Target = pcs[i.Target]
+		}
+		code[start] = i
+	}
 	caller.Code = code
-	return caller
+	return caller, pcs[:len(pcs)-1]
 }

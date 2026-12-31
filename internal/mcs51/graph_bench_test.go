@@ -101,3 +101,30 @@ func BenchmarkEncodeLongBranch(b *testing.B) {
 		}
 	}
 }
+
+// Many independent helpers in one caller exercise relocation of the
+// original branches and renumbering of the concatenated temporaries.
+func BenchmarkInlineSiblings(b *testing.B) {
+	for _, n := range []int{64, 256, 1024} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			ret := ir.Inst{Op: ir.OpRet, Dst: -1, X: -1}
+			p := &ir.Program{Funcs: []ir.Func{{Name: "main", Ret: ir.Void}}}
+			for i := range n {
+				name := fmt.Sprint("helper", i)
+				p.Funcs[0].Code = append(p.Funcs[0].Code, ir.Inst{Op: ir.OpCall, Dst: -1, Name: name})
+				p.Funcs = append(p.Funcs, ir.Func{Name: name, Ret: ir.Void, Temps: []ir.Type{ir.Uint}, Code: []ir.Inst{{Op: ir.OpConst, Dst: 0, Value: uint64(i)}, ret}})
+			}
+			p.Funcs[0].Code = append(p.Funcs[0].Code, ret)
+			if err := p.Verify(); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				q, pcs := inlineOnce(p)
+				if len(q.Funcs) != 1 || len(pcs) != n+1 {
+					b.Fatal("inlining failed")
+				}
+			}
+		})
+	}
+}
