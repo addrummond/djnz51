@@ -321,7 +321,7 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		for pc := range p.at {
 			starts[pc/8] |= 1 << (pc % 8)
 		}
-		saved.Facts = append(saved.Facts, savedFact{k.(digest), starts})
+		saved.Facts = append(saved.Facts, savedFact{k.(planKey).windows, starts})
 		return true
 	})
 	memo.pressure.Range(func(k, v any) bool {

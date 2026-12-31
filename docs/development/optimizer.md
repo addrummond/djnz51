@@ -592,7 +592,10 @@ On a miss, djnz51 parses and links all units before considering reuse.
   Promotion computes the incoming register map for the current candidate.
   The plans contain Go emitters and live for one build. The project
   record keeps a bitmap of successful instruction window starts for
-  each selection key. On a match the selector skips failed starts and
+  each selection key. This bitmap excludes source reference numbers so
+  inserting IR in an earlier function leaves later matches intact. The
+  in-memory emitter key includes those numbers because a window can
+  emit instructions from several different source lines. On a match the selector skips failed starts and
   rebuilds the successful emitters in order. This preserves dependencies
   between adjacent indexed stores. Frame calculation and lowering share
   byte demand when imported bounds and pointer spaces agree. Scheduling

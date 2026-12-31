@@ -175,6 +175,11 @@ func (m *searchMemo) selection(f ir.Func, loc map[string]place.Location, vol map
 	}
 	return m.selectFacts(m.factsFor(f), loc, vol)
 }
+
+type planKey struct {
+	windows, sources digest
+}
+
 func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location, vol map[string]bool) plan {
 	f := x.fn
 	if m.stats != nil {
@@ -200,7 +205,7 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 		}
 		buf = append(buf, boolValue(vol[name]))
 	}
-	var key digest = sha256.Sum256(buf)
+	key := planKey{sha256.Sum256(buf), x.sources}
 	if cached, ok := owner.plans.Load(key); ok {
 		if m.stats != nil {
 			m.stats.selectionHits.Add(1)
@@ -210,7 +215,7 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 	// Publish the pending selection before running the matchers. Several
 	// parallel inlining trials can reach the same function together.
 	pending := sync.OnceValue(func() plan {
-		starts := owner.facts.previous[key]
+		starts := owner.facts.previous[key.windows]
 		if len(starts) != (len(f.Code)+7)/8 {
 			starts = nil
 		}

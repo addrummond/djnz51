@@ -3,6 +3,7 @@ package mcs51
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/addrummond/djnz51/internal/ir"
@@ -55,11 +56,11 @@ func TestBoundSourceIdentity(t *testing.T) {
 	a := summarize(f)
 	f.Code[0].Line++
 	b := summarize(f)
-	if a.boundsKey != b.boundsKey || a.key == b.key {
-		t.Fatal("source must affect selection but not bounds")
+	if a.boundsKey != b.boundsKey || a.key != b.key || a.sources == b.sources {
+		t.Fatal("only emitters depend on source references")
 	}
 	f.Code[0].Value++
-	if summarize(f).boundsKey == b.boundsKey {
+	if c := summarize(f); c.boundsKey == b.boundsKey || c.key == b.key {
 		t.Fatal("literal edit lost")
 	}
 }
@@ -141,5 +142,32 @@ func TestMemoVariantSummaries(t *testing.T) {
 		if m.placementSummary(f).key != cached.key {
 			t.Fatal("variant changed original")
 		}
+	}
+}
+
+func TestSelectionReplayShiftedSource(t *testing.T) {
+	p, err := ir.Parse([]byte("volatile unsigned char x; void main(void){ x++; }"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := p.Funcs[0]
+	m := &searchMemo{stats: NewBuildStats()}
+	first := m.selection(f, nil, nil)
+	m.facts.previous = map[digest][]byte{}
+	m.plans.Range(func(k, v any) bool {
+		bits := make([]byte, (len(f.Code)+7)/8)
+		for pc := range first.at {
+			bits[pc/8] |= 1 << (pc % 8)
+		}
+		m.facts.previous[k.(planKey).windows] = bits
+		return true
+	})
+	f.Code = slices.Clone(f.Code)
+	for i := range f.Code {
+		f.Code[i].Line += 100
+	}
+	second := m.selection(f, nil, nil)
+	if second.frames == first.frames || m.stats.matchHits.Load() != 1 || len(second.at) != len(first.at) {
+		t.Fatal("shifted instructions should replay windows with new emitters")
 	}
 }

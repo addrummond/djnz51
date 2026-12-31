@@ -409,3 +409,25 @@ func TestCacheSelectionWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheSelectionAcrossEarlierEdit(t *testing.T) {
+	cache := buildCache{dir: t.TempDir()}
+	for _, extra := range []string{"", "sink++;\n"} {
+		src := "volatile unsigned char sink;\nvoid first(void){" + extra + "sink=42;}\n" +
+			"void second(void){ sink++; }\nvoid main(void){ first(); second(); second(); }"
+		units := []ir.Unit{{Name: "shift.c", Source: []byte(src)}}
+		stats := NewBuildStats()
+		got, err := cache.measure(units, Options{Stats: stats})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := (buildCache{}).measure(units, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		compareArtifacts(t, got, fresh)
+		if extra != "" && stats.matchHits.Load() == 0 {
+			t.Fatal("earlier edit invalidated later function")
+		}
+	}
+}

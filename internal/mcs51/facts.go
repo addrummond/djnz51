@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"slices"
 	"sync"
 
 	"github.com/addrummond/djnz51/internal/ir"
@@ -12,15 +13,15 @@ import (
 // During inlining, intact functions share all their immutable slices
 // with the input. A splice or a spill replaces the affected slices.
 // Identity is only a shortcut within this build of immutable variants.
-// Persistent keys always use the contents of the complete typed function.
+// Persistent keys use typed contents independently of source numbering.
 type functionFacts struct {
-	fn             ir.Func
-	key, boundsKey digest
-	inputs, names  []string
-	outputs        []boundOutput
-	calls          []string
-	returns        bool
-	registers      registerFacts
+	fn                      ir.Func
+	key, boundsKey, sources digest
+	inputs, names           []string
+	outputs                 []boundOutput
+	calls                   []string
+	returns                 bool
+	registers               registerFacts
 }
 type boundOutput struct {
 	name  string
@@ -92,15 +93,41 @@ func (x *functionFacts) matches(f ir.Func) bool {
 		f.Inline == g.Inline && f.Internal == g.Internal && f.SharedFrame == g.SharedFrame && f.HotDisabled == g.HotDisabled
 }
 
-func summarize(f ir.Func) *functionFacts {
-	x := &functionFacts{fn: f, registers: summarizeRegisters(f)}
-	// Stream the complete typed function into its digest. The encoder
-	// owns the temporary encoding, including its terminating newline.
+// Matcher success depends on typed instructions, not their position in
+// the linked source table. Emitters can capture those positions, though.
+// Keep a separate digest for the build-local plan and never modify the
+// caller's shared instruction slice.
+type selectionScratch struct {
+	code []ir.Inst
+	refs []byte
+}
+
+var selectionBuffers = sync.Pool{New: func() any { return new(selectionScratch) }}
+
+func (x *functionFacts) selectionKeys(f ir.Func) {
+	b := selectionBuffers.Get().(*selectionScratch)
+	b.code = append(b.code[:0], f.Code...)
+	b.refs = slices.Grow(b.refs[:0], len(f.Code))
+	for j := range b.code {
+		b.refs = binary.AppendVarint(b.refs, int64(b.code[j].Line))
+		b.code[j].Line = 0
+	}
+	f.Code = b.code
+	x.sources = sha256.Sum256(b.refs)
 	h := sha256.New()
 	if err := json.NewEncoder(h).Encode(f); err != nil {
 		panic(err)
 	}
 	h.Sum(x.key[:0])
+	clear(b.code)
+	if cap(b.code) <= 4096 {
+		selectionBuffers.Put(b)
+	}
+}
+
+func summarize(f ir.Func) *functionFacts {
+	x := &functionFacts{fn: f, registers: summarizeRegisters(f)}
+	x.selectionKeys(f)
 	x.boundsKey = boundProgramKey(f)
 	for _, i := range f.Code {
 		if name := boundInput(f.Name, i); name != "" {
