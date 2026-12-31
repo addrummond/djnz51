@@ -155,7 +155,7 @@ func (l savedLayout) replayOrder(a *Asm, cost *pageCost) (ihex.Image, map[string
 		if best == dst {
 			dst = &buf.asm
 		}
-		best = best.retryLocal(pageSymbols{names: labels}, dst)
+		best = best.retryLocal(pageSymbols{names: labels, pcs: buf.pcs}, dst)
 		if best == nil {
 			return nil, nil, "", false
 		}

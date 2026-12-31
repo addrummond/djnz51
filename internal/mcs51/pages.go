@@ -197,6 +197,12 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 	if packed != nil {
 		a.packPages(&packed.asm)
 		seed.full = a
+		// The original symbol table uses names. Reuse the position
+		// storage for the corresponding PCs of its packed nodes.
+		initial.pcs = resizeScratch(&packed.positions, len(packed.asm.nodes))
+		for i := range packed.asm.nodes {
+			initial.pcs[i] = addresses[packed.asm.nodes[i].ordinal]
+		}
 		a = &packed.asm
 	}
 	seed.original = pageOrder{a, initial, addresses, size}
@@ -206,7 +212,7 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 	// after clustering, so measure it without a size bound.
 	near := memo.assemblyPool().pagesFor(len(a.nodes))
 	defer near.release()
-	if alt := a.nearbyHelpers(labels, &near.asm); alt != nil {
+	if alt := a.nearbyHelpers(initial, &near.asm); alt != nil {
 		seed.near = seed.measure(alt, near, 0)
 	}
 	var save *savedLayout
@@ -447,27 +453,21 @@ func (a *Asm) measureLayout(buf *pageBuffer, limit int, validateAll bool) (pageS
 	if buf != nil && len(buf.positions) > 0 {
 		return pageSymbols{end: end, positions: buf.positions, pcs: pcs}, pcs, size, nil
 	}
-	return pageSymbols{end: end, names: labels}, pcs, size, nil
+	return pageSymbols{end: end, names: labels, pcs: pcs}, pcs, size, nil
 }
 
 // Initial branch expansion can make a long call local again. Retry
 // just those transfers and let Build recheck the new layout.
 func (a *Asm) retryLocal(labels pageSymbols, dst *Asm) *Asm {
 	var alt *Asm
-	pc := 0
-	for i, n := range a.nodes {
-		switch n.kind {
-		case orgNode:
-			pc = n.org
-		case instructionNode:
-			if n.longBranch && (n.op == opCALL || n.op == opJMP) && (pc+2)>>11 == labels.address(&n)>>11 {
-				if alt == nil {
-					alt = dst
-					alt.nodes = append(alt.nodes[:0], a.nodes...)
-				}
-				alt.nodes[i].longBranch = false
+	for i := range a.nodes {
+		n := &a.nodes[i]
+		if n.longBranch && (n.op == opCALL || n.op == opJMP) && (labels.pcs[i]+2)>>11 == labels.address(n)>>11 {
+			if alt == nil {
+				alt = dst
+				alt.nodes = append(alt.nodes[:0], a.nodes...)
 			}
-			pc += instrSize(n)
+			alt.nodes[i].longBranch = false
 		}
 	}
 	return alt
@@ -475,67 +475,75 @@ func (a *Asm) retryLocal(labels pageSymbols, dst *Asm) *Asm {
 
 // Leaf helpers are appended after all tables. Try moving each to a
 // function boundary on the page with the most calls to it.
-func (a *Asm) nearbyHelpers(labels map[string]int, alt *Asm) *Asm {
-	type boundary struct{ index, page int }
+func (a *Asm) nearbyHelpers(labels pageSymbols, alt *Asm) *Asm {
+	// Only the first gap on a page can win. Use one-based indices
+	// since a returning main may leave a gap before the first node.
+	// A return PC can be exactly one past the end of code space.
+	var gaps [33]int
 	var starts []int
-	var gaps []boundary
-	calls := map[string][]int{}
-	pc := 0
-	for i, n := range a.nodes {
+	calls := map[string][]byte{}
+	_, halt := labels.names["@halt"]
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		switch n.kind {
-		case orgNode:
-			pc = n.org
 		case labelNode:
+			page := labels.pcs[i] >> 11
 			if helperLabel(n.label) {
 				starts = append(starts, i)
 			}
-			if strings.HasPrefix(n.label, "@end.") {
-				gaps = append(gaps, boundary{i + 1, pc >> 11})
-			}
-			if n.label == "main" {
-				if _, ok := labels["@halt"]; ok {
-					gaps = append(gaps, boundary{i, pc >> 11})
+			if gaps[page] == 0 {
+				if strings.HasPrefix(n.label, "@end.") {
+					gaps[page] = i + 2
+				} else if halt && n.label == "main" {
+					gaps[page] = i + 1
 				}
 			}
 		case instructionNode:
 			if n.op == opCALL && helperLabel(n.label) {
-				calls[n.label] = append(calls[n.label], pc+2)
+				calls[n.label] = append(calls[n.label], byte((labels.pcs[i]+2)>>11))
 			}
-			pc += instrSize(n)
 		}
 	}
-	if len(starts) == 0 || len(gaps) == 0 {
+	if len(starts) == 0 || gaps == [33]int{} {
 		return nil
 	}
 	insert := map[int][][2]int{}
+	var points []int
 	cut := starts[0]
 	starts = append(starts, len(a.nodes))
 	for j, idx := range starts[:len(starts)-1] {
-		name := a.nodes[idx].label
+		var hits [33]int
 		best, score := cut, 0
-		sites := calls[name]
-		for _, gap := range gaps {
-			hits := 0
-			for _, from := range sites {
-				if from>>11 == gap.page {
-					hits++
-				}
+		for _, page := range calls[a.nodes[idx].label] {
+			at := gaps[page] - 1
+			if at < 0 {
+				continue
 			}
-			if hits > score {
-				best, score = gap.index, hits
+			hits[page]++
+			if hits[page] > score || hits[page] == score && at < best {
+				best, score = at, hits[page]
 			}
 		}
-		insert[best] = append(insert[best], [2]int{idx, starts[j+1]})
+		if best <= cut {
+			if insert[best] == nil {
+				points = append(points, best)
+			}
+			insert[best] = append(insert[best], [2]int{idx, starts[j+1]})
+		}
 	}
+	// The number of distinct insertion points is bounded by the page
+	// count plus the original helper position.
+	slices.Sort(points)
 	alt.nodes = alt.nodes[:0]
-	for i := 0; i <= cut; i++ {
+	start := 0
+	for _, i := range points {
+		alt.nodes = append(alt.nodes, a.nodes[start:i]...)
 		for _, span := range insert[i] {
 			alt.nodes = append(alt.nodes, a.nodes[span[0]:span[1]]...)
 		}
-		if i < cut {
-			alt.nodes = append(alt.nodes, a.nodes[i])
-		}
+		start = i
 	}
+	alt.nodes = append(alt.nodes, a.nodes[start:cut]...)
 	for i := range alt.nodes {
 		alt.nodes[i].longBranch = false
 		alt.nodes[i].pageBranch = false

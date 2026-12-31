@@ -216,10 +216,16 @@ func orderRoutines(order []*routine) bool {
 	return score > 0
 }
 
+type pendingCall struct {
+	from  *routine
+	index int
+}
+
 // A placement search repeatedly rebuilds the graph in different orders.
 // Keep adjacency lists with their slots. Only body and names can retain
 // references to the input assembly after a search.
 type clusterScratch struct {
+	edges []pendingCall
 	names map[string]*routine
 	byID  []*routine
 	slots []*routine
@@ -279,6 +285,7 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 	}
 	routines := b.slots[:0]
 	prefixEnd := 0
+	b.edges = b.edges[:0]
 	b.tail = b.tail[:0]
 
 	for i := 0; i < len(a.nodes); {
@@ -293,7 +300,15 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 			i++
 			continue
 		}
+		if len(routines) == len(b.slots) {
+			b.slots = append(b.slots, new(routine))
+		}
+		routines = b.slots[:len(routines)+1]
+		r := routines[len(routines)-1]
 		start := i
+		begin := labels.pcs[i]
+		*r = routine{addr: begin, calls: r.calls[:0]}
+		bind(n, r)
 		i++
 		for i < len(a.nodes) {
 			m := &a.nodes[i]
@@ -306,49 +321,47 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 					break
 				}
 			}
+			if m.kind == instructionNode && (m.op == opCALL || m.op == opJMP) {
+				b.edges = append(b.edges, pendingCall{r, i})
+			}
+			if tails && m.kind == labelNode && strings.HasPrefix(m.label, "@tail.") {
+				bind(m, r)
+			}
 			i++
 			if !helper && m.kind == labelNode && strings.HasPrefix(m.label, "@end.") && m.label[len("@end."):] == n.label {
 				break
 			}
 		}
-		if len(routines) == len(b.slots) {
-			b.slots = append(b.slots, new(routine))
-		}
-		routines = b.slots[:len(routines)+1]
-		r := routines[len(routines)-1]
-		*r = routine{body: a.nodes[start:i], addr: labels.address(n) + bias, calls: r.calls[:0]}
-		bind(n, r)
-		if tails {
-			for j := range r.body {
-				marker := &r.body[j]
-				if marker.kind == labelNode && strings.HasPrefix(marker.label, "@tail.") {
-					bind(marker, r)
-				}
-			}
+		r.body = a.nodes[start:i]
+		r.size = labels.pcs[i-1] - begin
+		if v := &a.nodes[i-1]; v.kind == instructionNode {
+			r.size += v.width()
 		}
 	}
+	// Compute offsets while every routine still has its measured PC.
+	// The last node of a helper can be an instruction, so its width
+	// was included separately when closing the body above.
+	for _, edge := range b.edges {
+		r := edge.from
+		n := &a.nodes[edge.index]
+		var k *routine
+		if len(byID) > 0 {
+			k = byID[n.symbol]
+		} else {
+			k = names[n.label]
+		}
+		if k != nil && k != r {
+			r.connect(k, labels.pcs[edge.index]-r.addr+2, labels.address(n)-k.addr)
+		}
+	}
+	// Score contiguous routine bodies starting at the biased origin.
+	// Data outside those bodies moves to the tail of the new order.
 	for j, r := range routines {
 		if j > 0 {
 			prev := routines[j-1]
 			r.addr = prev.addr + prev.size
-		}
-		for i := range r.body {
-			n := &r.body[i]
-			if n.kind != instructionNode {
-				continue
-			}
-			if n.op == opCALL || n.op == opJMP {
-				var k *routine
-				if len(byID) > 0 {
-					k = byID[n.symbol]
-				} else {
-					k = names[n.label]
-				}
-				if k != nil && k != r {
-					r.connect(k, r.size+2, labels.address(n)-labels.address(&k.body[0]))
-				}
-			}
-			r.size += n.width()
+		} else {
+			r.addr += bias
 		}
 	}
 	pinned := 0

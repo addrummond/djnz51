@@ -292,3 +292,45 @@ func TestIndexedPageMoves(t *testing.T) {
 		}
 	}
 }
+
+func TestNearbyHelperPageTies(t *testing.T) {
+	var a, alt Asm
+	a.Label("main")
+	a.Jump("CALL", "@outline.1")
+	a.Jump("CALL", "@outline.2")
+	a.Emit("RET")
+	a.Label("@end.main")
+	a.Label("leaf")
+	a.Emit("RET")
+	a.Label("@end.leaf")
+	a.Org(0x900)
+	a.Label("other")
+	a.Jump("CALL", "@outline.1")
+	a.Jump("CALL", "@outline.2")
+	a.Jump("CALL", "@outline.2")
+	a.Emit("RET")
+	a.Label("@end.other")
+	a.Label("table")
+	a.Emit("DB", 42)
+	for _, name := range []string{"@outline.1", "@outline.2", "@outline.3"} {
+		a.Label(name)
+		a.Emit("RET")
+	}
+	labels, _, _, err := a.measureOrder(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.nearbyHelpers(labels, &alt) == nil {
+		t.Fatal("missing helper order")
+	}
+	_, syms, _, err := alt.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A tie picks the first eligible gap. The uncalled helper remains
+	// after the table, while the second helper follows its two callers.
+	if syms["@outline.1"] != syms["@end.main"] || syms["leaf"] != syms["@outline.1"]+1 ||
+		syms["@outline.2"] != syms["@end.other"] || syms["@outline.3"] != syms["table"]+1 {
+		t.Fatalf("unexpected helper order: %v", syms)
+	}
+}

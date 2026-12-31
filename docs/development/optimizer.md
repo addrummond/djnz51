@@ -738,10 +738,12 @@ On a miss, djnz51 parses and links all units before considering reuse.
   once it reaches the best size. Ties keep the incumbent.
 
 Page search scores runs of fixed instructions and untargeted source
-markers by their combined width. The original instructions supply the
-final encoding and listing. The packing buffer holds the validated
-initial addresses until all ordering trials finish. A winning initial
-order copies its labels before the buffer returns to the pool.
+markers by their combined width. Markers immediately before a branch
+travel with that instruction and reappear at its final PC. The original
+instructions supply the final encoding and listing. The packing buffer
+holds the validated initial addresses until all ordering trials finish.
+A winning initial order copies its labels before the buffer returns to
+the pool.
 In packed streams of at most 65,535 nodes,
 the validated starting order gives each label and its references a common
 16-bit ID. Each permutation rebuilds the ID-to-position table while
@@ -749,7 +751,10 @@ computing addresses. Only the binding survives a move. Branch widths,
 detours and page crossings still depend on the current addresses.
 Routine clustering uses the same IDs to find the routine owning each
 call target in the current permutation. Larger streams use the assembler's
-string lookup. Monotone instruction addresses establish disjointness
+string lookup. Clustering, helper placement and short-call retries read
+PCs from the last relaxation. Helper placement counts calls by return
+page and keeps only the earliest eligible gap per page, preserving ties.
+Monotone instruction addresses establish disjointness
 directly. Backward origins require a separate overlap check.
 
 Workers share complete layouts within each build. Shared memo tables
