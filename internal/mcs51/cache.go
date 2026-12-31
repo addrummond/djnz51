@@ -29,6 +29,9 @@ type buildCache struct {
 
 // Include local changes and build flags even for unversioned developer builds.
 var defaultCache = sync.OnceValue(func() buildCache {
+	if os.Getenv("DJNZ51_CACHE") == "off" {
+		return buildCache{}
+	}
 	root, err := os.UserCacheDir()
 	if err != nil || !filepath.IsAbs(root) {
 		return buildCache{}

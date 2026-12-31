@@ -526,10 +526,16 @@ python3 benchmarks/rebuild/measure.py /tmp/djnz51 96 --verify
 
 Each edit starts from a copy of the same cold build cache. Verification
 compares HEX, map and text listing against an empty-cache build. The JSON
-rows include process CPU seconds, elapsed seconds and peak resident bytes.
+rows include process CPU seconds, elapsed seconds, peak resident bytes,
+flash payload bytes and RAM and stack accounting. Add `--html` to include
+HTML generation and comparison. Use `--cache-matrix` to verify each edit
+with warm, empty and disabled persistent caches on identical source files.
+This sets `DJNZ51_CACHE=off` for the disabled runs. Within-process reuse
+remains active. Leave `FRESH_GOMAXPROCS` unset for timing comparisons or
+set it to vary the worker count on fresh and disabled verification runs.
 Set `DJNZ51_STATS=1` on a normal compile to print the compiler counters
 to stderr. Stage durations in milliseconds are cumulative across workers
-and include nested stages. Allocated bytes count all allocations, including
+and include nested stages. Allocated bytes and objects count all allocations, including
 reclaimed storage. Use a Go heap profile for live allocations.
 
 The `layout_keys` and `score_keys` stages measure fingerprint

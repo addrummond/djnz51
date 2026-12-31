@@ -79,6 +79,7 @@ func (s *BuildStats) Write(w io.Writer) error {
 		"layout_reuse":       &s.layoutReuse,
 		"score_reuse":        &s.scoreReuse,
 		"wall_ms":            float64(elapsed) / 1e6,
+		"alloc_objects":      m.Mallocs - s.before.Mallocs,
 		"alloc_bytes":        m.TotalAlloc - s.before.TotalAlloc,
 		"gc_cycles":          m.NumGC - s.before.NumGC,
 		"pause_ms":           float64(m.PauseTotalNs-s.before.PauseTotalNs) / 1e6,

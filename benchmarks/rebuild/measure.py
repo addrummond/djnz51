@@ -1,4 +1,5 @@
 """Measure separate CLI processes with an isolated baseline cache per edit."""
+import argparse
 import hashlib
 import json
 import os
@@ -41,13 +42,21 @@ const unsigned char table[8] = {1,2,3,4,5,6,7,8};
     return [main, *units]
 
 
-def run(binary, root, units, name, home, workers=None):
+def run(binary, root, units, name, home, workers=None, html=False, disabled=False):
     image = root / "image.hex"
     env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / "cache"),
-               DJNZ51_STATS="1")
+               DJNZ51_STATS="1", DJNZ51_CACHE="off" if disabled else "")
     if workers:
         env["GOMAXPROCS"] = workers
-    cmd = [binary, "-target", "efm8ub2", "-o", image, *units]
+    cmd = [binary, "-target", "efm8ub2", "-o", image]
+    extensions = ["", ".map", ".lst"]
+    if html:
+        cmd.append("-html")
+        extensions.append(".html")
+    cmd.extend(units)
+    outputs = [Path(str(image) + ext) for ext in extensions]
+    for path in outputs:
+        path.unlink(missing_ok=True)
     with tempfile.TemporaryFile() as log:
         start = time.monotonic()
         with subprocess.Popen(cmd, env=env, stderr=log) as child:
@@ -68,14 +77,22 @@ def run(binary, root, units, name, home, workers=None):
                  cache_bytes=sum(f.stat().st_size for f in home.rglob("*.cache")),
                  rss_bytes=usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024),
                  sha256=hashlib.sha256(image.read_bytes()).hexdigest())
+    if disabled:
+        assert stats["read_bytes"] == stats["cache_bytes"] == 0, name
+        assert stats["cache_write"]["calls"] == 0, name
+    artifacts = [path.read_bytes() for path in outputs]
+    layout = json.loads(artifacts[1])
+    stats.update(ram=layout["RAM"], stack=layout["Stack"],
+                 flash=sum(int(line[1:3], 16) for line in artifacts[0].splitlines()
+                           if line[7:9] == b"00"))
     print(json.dumps(stats), flush=True)
-    return [Path(str(image) + ext).read_bytes() for ext in ("", ".map", ".lst")]
+    return artifacts
 
 
-def measure(binary, root, count, verify, fresh_workers=None):
+def measure(binary, root, count, verify, fresh_workers=None, html=False, matrix=False):
     units = firmware(root, count)
     seed = root / "baseline"
-    base = run(binary, root, units, "cold", seed)
+    base = run(binary, root, units, "cold", seed, html=html)
     cases = [
         ("unchanged", units[0], "", ""),
         ("lines", units[1], "void channel0", "\nvoid channel0"),
@@ -92,17 +109,29 @@ def measure(binary, root, count, verify, fresh_workers=None):
         path.write_text(source.replace(old, new, 1))
         home = root / name
         shutil.copytree(seed, home)
-        got = run(binary, root, units, name, home)
+        got = run(binary, root, units, name, home, html=html)
         if name == "unchanged":
             assert got == base
-        elif verify:
+        elif verify or matrix:
             assert (got[0] == base[0]) == (name == "lines"), name
-            assert got == run(binary, root, units, name + "-fresh",
-                              root / (name + "-fresh"), fresh_workers), name
+            for suffix in (("-fresh", "-off") if matrix else ("-fresh",)):
+                check = name + suffix
+                expected = run(binary, root, units, check, root / check,
+                               fresh_workers, html, disabled=suffix == "-off")
+                if got != expected:
+                    raise AssertionError(check)
         path.write_text(source)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary")
+    parser.add_argument("count", type=int)
+    parser.add_argument("--verify", action="store_true", help="check against empty cache")
+    parser.add_argument("--cache-matrix", action="store_true",
+                        help="verify each edit with empty and disabled persistent caches")
+    parser.add_argument("--html", action="store_true", help="generate and compare HTML")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        measure(sys.argv[1], Path(tmp), int(sys.argv[2]), "--verify" in sys.argv,
-                os.getenv("FRESH_GOMAXPROCS"))
+        measure(args.binary, Path(tmp), args.count, args.verify,
+                os.getenv("FRESH_GOMAXPROCS"), args.html, args.cache_matrix)
