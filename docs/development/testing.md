@@ -559,6 +559,13 @@ Layout reuse includes size cutoffs. Score reuse counts matching probe scores
 and bounds even when a bound cannot prune the candidate. The `order_search`
 stage measures routine clustering sweeps on layout misses.
 
+For `selection_reuse`, a local hit uses a plan built or being built in
+this process. A previous hit replays instruction windows with new
+emitters and the current source references. The same counts are available
+as `selection_hits` and `selection_replays` respectively. For
+`bound_reuse`, local hits use in-memory function summaries and previous
+hits decode saved summaries (also counted in `bound_reused`).
+
 CI runs the 96-channel comparison with `GOMEMLIMIT=512MiB`. This soft
 runtime limit exercises worker selection and garbage collection. Check
 `rss_bytes` separately for process memory. To test a different degree of

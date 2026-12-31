@@ -98,7 +98,7 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 	key := planKey{sha256.Sum256(buf), x.sources}
 	if cached, ok := owner.plans.Load(key); ok {
 		if m.stats != nil {
-			m.stats.selectionHits.Add(1)
+			m.stats.selectionReuse.local.Add(1)
 		}
 		return cached.(func() plan)()
 	}
@@ -110,7 +110,7 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 			starts = nil
 		}
 		if starts != nil && m.stats != nil {
-			m.stats.matchHits.Add(1)
+			m.stats.selectionReuse.previous.Add(1)
 		}
 		pl := selectWindows(f, loc, vol, starts)
 		pl.deferWordArithmetic = m.deferWordArithmetic
@@ -120,7 +120,10 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 	if !owner.planBudget.admit(&owner.plans, int64(len(f.Code)+1)*512, 192<<20) {
 		return pending()
 	}
-	build, _ := owner.plans.LoadOrStore(key, pending)
+	build, loaded := owner.plans.LoadOrStore(key, pending)
+	if loaded && m.stats != nil {
+		m.stats.selectionReuse.local.Add(1)
+	}
 	return build.(func() plan)()
 }
 func boolValue(v bool) byte {

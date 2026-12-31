@@ -14,8 +14,9 @@ type BuildStats struct {
 	layoutKeys, orderSearch, scoreKeys, registerKeys         stage
 	layoutReuse, scoreReuse, registerReuse                   cacheReuse
 	pressureSkips, roundSkips                                atomic.Int64
-	probes, matchHits                                        atomic.Int64
-	boundHits, boundMisses                                   atomic.Int64
+	probes                                                   atomic.Int64
+	selectionReuse, boundReuse                               cacheReuse
+	boundMisses                                              atomic.Int64
 	rejected                                                 atomic.Int64
 	readBytes, writtenBytes, placed, emitted, failed, pruned atomic.Int64
 
@@ -27,7 +28,7 @@ type BuildStats struct {
 
 	preprocess, parse, search, placement, outline, pages stage
 
-	candidates, layoutHits, skipped, selectionHits, selections atomic.Int64
+	candidates, layoutHits, skipped, selections atomic.Int64
 }
 
 // Count the source actually used. Once promoted into the current memo,
@@ -78,6 +79,8 @@ func (s *BuildStats) Write(w io.Writer) error {
 		"register_keys":      &s.registerKeys,
 		"register_reuse":     &s.registerReuse,
 		"score_keys":         &s.scoreKeys,
+		"selection_reuse":    &s.selectionReuse,
+		"bound_reuse":        &s.boundReuse,
 		"layout_reuse":       &s.layoutReuse,
 		"score_reuse":        &s.scoreReuse,
 		"wall_ms":            float64(elapsed) / 1e6,
@@ -85,7 +88,7 @@ func (s *BuildStats) Write(w io.Writer) error {
 		"alloc_bytes":        m.TotalAlloc - s.before.TotalAlloc,
 		"gc_cycles":          m.NumGC - s.before.NumGC,
 		"pause_ms":           float64(m.PauseTotalNs-s.before.PauseTotalNs) / 1e6,
-		"bound_reused":       s.boundHits.Load(),
+		"bound_reused":       s.boundReuse.previous.Load(),
 		"bound_computed":     s.boundMisses.Load(),
 		"rejected_by_score":  s.rejected.Load(),
 		"probe_hits":         s.probes.Load(),
@@ -94,8 +97,8 @@ func (s *BuildStats) Write(w io.Writer) error {
 		"candidates":         s.candidates.Load(),
 		"layout_hits":        s.layoutHits.Load(),
 		"skipped_layouts":    s.skipped.Load(),
-		"selection_replays":  s.matchHits.Load(),
-		"selection_hits":     s.selectionHits.Load(),
+		"selection_replays":  s.selectionReuse.previous.Load(),
+		"selection_hits":     s.selectionReuse.local.Load(),
 		"selections":         s.selections.Load(),
 		"preprocess":         &s.preprocess,
 		"cache_read":         &s.cacheRead,

@@ -378,7 +378,7 @@ func TestCacheSelectionWindows(t *testing.T) {
 			t.Fatal(err)
 		}
 		compareArtifacts(t, got, fresh)
-		if j == 1 && stats.matchHits.Load() == 0 {
+		if j == 1 && stats.selectionReuse.previous.Load() == 0 {
 			t.Fatal("no replay in unchanged function")
 		}
 	}
@@ -400,7 +400,7 @@ func TestCacheSelectionAcrossEarlierEdit(t *testing.T) {
 			t.Fatal(err)
 		}
 		compareArtifacts(t, got, fresh)
-		if extra != "" && stats.matchHits.Load() == 0 {
+		if extra != "" && stats.selectionReuse.previous.Load() == 0 {
 			t.Fatal("earlier edit invalidated later function")
 		}
 	}

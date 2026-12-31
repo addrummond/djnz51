@@ -37,7 +37,7 @@ void main(void){output=scale(mask(input));}
 		if !maps.Equal(got, want) {
 			t.Fatalf("step %d: got %v want %v", step, got, want)
 		}
-		if step > 0 && m.stats.boundHits.Load() == 0 {
+		if step > 0 && m.stats.boundReuse.previous.Load() == 0 {
 			t.Fatal("lost independent summaries")
 		}
 		if step == 3 && m.stats.boundMisses.Load() != 0 {
@@ -45,6 +45,11 @@ void main(void){output=scale(mask(input));}
 		}
 		if step < 3 && m.stats.boundMisses.Load() == 0 {
 			t.Fatal("changed summary reused")
+		}
+		previous := m.stats.boundReuse.previous.Load()
+		m.analyzeBounds(p, facts)
+		if m.stats.boundReuse.local.Load() == 0 || m.stats.boundReuse.previous.Load() != previous {
+			t.Fatal("repeated analysis should use local summaries")
 		}
 		saved := savedSearch{Facts: m.facts.save()}
 		if !prior.decode(saved.encode(maxEntry)) {
@@ -169,8 +174,12 @@ func TestSelectionReplayShiftedSource(t *testing.T) {
 		f.Code[i].Line += 100
 	}
 	second := m.selection(f, nil, nil)
-	if second.frames == first.frames || m.stats.matchHits.Load() != 1 || len(second.at) != len(first.at) {
+	if second.frames == first.frames || m.stats.selectionReuse.previous.Load() != 1 || len(second.at) != len(first.at) {
 		t.Fatal("shifted instructions should replay windows with new emitters")
+	}
+	m.selection(f, nil, nil)
+	if m.stats.selectionReuse.local.Load() != 1 || m.stats.selectionReuse.previous.Load() != 1 {
+		t.Fatal("repeated selection should use the local plan")
 	}
 }
 

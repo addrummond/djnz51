@@ -265,6 +265,9 @@ func (m *searchMemo) exports(x *functionFacts, ids map[string]int, inputs []int,
 	var key digest = sha256.Sum256(buf)
 	c := &m.facts
 	if v, ok := c.entries.Load(key); ok {
+		if m.stats != nil {
+			m.stats.boundReuse.local.Add(1)
+		}
 		return v.([]bound)
 	}
 	out := make([]bound, len(x.outputs))
@@ -273,7 +276,7 @@ func (m *searchMemo) exports(x *functionFacts, ids map[string]int, inputs []int,
 			out[i] = bound(binary.LittleEndian.Uint64(data[8*i:]))
 		}
 		if m.stats != nil {
-			m.stats.boundHits.Add(1)
+			m.stats.boundReuse.previous.Add(1)
 		}
 	} else {
 		v := x.fn.UnsignedBounds(func(i ir.Inst) (bound, bool) {
