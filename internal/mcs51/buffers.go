@@ -3,6 +3,7 @@ package mcs51
 import (
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 )
 
 // A collection can evict scratch arrays from sync.Pool between trials.
@@ -12,6 +13,7 @@ import (
 type assemblyBuffers struct {
 	mu        sync.Mutex
 	available int
+	peakNodes atomic.Int64
 	nodes     [len(nodeBuffers)][]spareBuffer[[]node]
 	pages     [len(pageBuffers)][]spareBuffer[*pageBuffer]
 	moves     []spareBuffer[*moveScratch]
@@ -83,4 +85,30 @@ func (p *assemblyBuffers) recycleMoves(b *moveScratch) {
 	clear(b.graph)
 	bytes := 32*(cap(b.live)+cap(b.seen)) + 32*cap(b.graph) + cap(b.busy) + cap(b.drop)
 	retainBuffer(p, &p.moves, b, bytes)
+}
+
+// A source marker plus two instructions per IR operation can put a
+// program outside the reusable size classes even when it fits easily.
+// Use the largest complete emission seen in this build to refine the
+// estimate. Clamp it for variants with very different instruction counts.
+// This affects initial capacity only. Emission can always grow the slice.
+func (p *assemblyBuffers) initialNodes(count int) []node {
+	need := 3 * count
+	if p != nil {
+		if n := int(p.peakNodes.Load()); n > 0 && n <= maxPooledNodes {
+			need = min(need, max(2*count, n))
+		}
+	}
+	return p.nodesFor(need)
+}
+
+func (p *assemblyBuffers) observeNodes(n int) {
+	if p == nil {
+		return
+	}
+	for old := p.peakNodes.Load(); old < int64(n); old = p.peakNodes.Load() {
+		if p.peakNodes.CompareAndSwap(old, int64(n)) {
+			return
+		}
+	}
 }

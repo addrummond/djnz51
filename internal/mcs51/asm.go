@@ -120,6 +120,8 @@ type Asm struct {
 // Keep small helper streams from displacing full program buffers.
 var nodeBuffers [8]sync.Pool
 
+const maxPooledNodes = 512 << (len(nodeBuffers) - 1)
+
 func nodeClass(n int) int { return bits.Len(uint(max(n, 1)-1) >> 9) }
 
 func (p *assemblyBuffers) nodesFor(n int) []node {
@@ -137,7 +139,7 @@ func (p *assemblyBuffers) nodesFor(n int) []node {
 }
 func (a *Asm) releaseNodes() {
 	for _, buf := range [][]node{a.nodes, a.spare} {
-		if cap(buf) > 0 && cap(buf) <= 65536 {
+		if cap(buf) > 0 && cap(buf) <= maxPooledNodes {
 			clear(buf[:cap(buf)])
 			if k := nodeClass(cap(buf)); cap(buf) == 512<<k {
 				if a.owner != nil {

@@ -613,7 +613,9 @@ On a miss, djnz51 parses and links all units before considering reuse.
 * [Assembly scratch storage](../../internal/mcs51/buffers.go) belongs to the
   build. Workers return cleared node arrays, page layouts and move graphs
   after their last reader finishes. Size classes separate helper streams
-  from whole programs. The shared free list targets at most 256 MiB of
+  from whole programs. The largest emission so far in a build helps size
+  the initial array for subsequent trials. It only affects capacity.
+  The shared free list targets at most 256 MiB of
   idle storage or one eighth of the Go memory limit, whichever is smaller.
   This estimate excludes active trials and the rest of the Go heap.
 * Each selection shares immutable source label names across trials.

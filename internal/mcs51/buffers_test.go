@@ -49,3 +49,31 @@ func TestReuseAssemblyScratch(t *testing.T) {
 		t.Fatal("stale move graph or unbalanced buffer accounting")
 	}
 }
+
+func TestEmissionCapacity(t *testing.T) {
+	p := newAssemblyBuffers()
+	if n := cap(p.initialNodes(400)); n != 2048 {
+		t.Fatal("first emission", n)
+	}
+	p.observeNodes(800)
+	if n := cap(p.initialNodes(400)); n != 1024 {
+		t.Fatal("expected smaller size class", n)
+	}
+	p.observeNodes(1200)
+	p.observeNodes(800)
+	if n := cap(p.initialNodes(400)); n != 2048 {
+		t.Fatal("lost larger emission", n)
+	}
+	if n := cap(p.initialNodes(1)); n != 512 {
+		t.Fatal("small trial", n)
+	}
+	const count = maxPooledNodes / 2
+	p.observeNodes(maxPooledNodes)
+	if n := cap(p.initialNodes(count)); n != maxPooledNodes {
+		t.Fatal("last reusable class", n)
+	}
+	p.observeNodes(maxPooledNodes + 1)
+	if n := cap(p.initialNodes(count)); n != 3*count {
+		t.Fatal("unpooled trial", n)
+	}
+}
