@@ -1,6 +1,7 @@
 package mcs51
 
 import (
+	"math"
 	"runtime"
 	"sync"
 	"testing"
@@ -8,7 +9,7 @@ import (
 )
 
 func TestSearchBudget(t *testing.T) {
-	if workerCount(100, 16, 2<<30) != 16 || workerCount(100000, 16, 2<<30) != 1 || workerCount(1000, 4, 1) != 1 || workerCount(100, 2, 2<<30) != 2 {
+	if workerCount(100, 16, 2<<30) != 16 || workerCount(200000, 16, 2<<30) != 1 || workerCount(1000, 4, 1) != 1 || workerCount(100, 2, 2<<30) != 2 {
 		t.Fatal("invalid parallelism")
 	}
 	var b memoBudget
@@ -27,8 +28,24 @@ func TestSearchBudget(t *testing.T) {
 
 func TestWorkerBudgetHeadroom(t *testing.T) {
 	// Preserve room for the collector on systems with a small soft heap.
-	if tight, normal := workerCount(16000, 12, 512<<20), workerCount(16000, 12, 2<<30); tight != 1 || normal != 8 {
-		t.Fatalf("tight=%d normal=%d", tight, normal)
+	if tight := workerCount(16000, 12, 512<<20); tight != 1 {
+		t.Fatalf("tight limit admitted %d workers", tight)
+	}
+	for _, n := range []int{100, 16000, 100000} {
+		last := 1
+		for _, mib := range []int64{128, 512, 1024, 1535, 1536, 2048, 4096, 8192} {
+			got := workerCount(n, 64, mib<<20)
+			if got < last || got > 64 {
+				t.Fatalf("%d instructions, %d MiB: %d workers after %d", n, mib, got, last)
+			}
+			last = got
+		}
+	}
+	const n = 100000
+	def := workerCount(n, 64, math.MaxInt64)
+	large := workerCount(n, 64, 4<<30)
+	if def != workerCount(n, 64, 1536<<20) || large <= def || large != workerCount(n, 64, 8<<30) {
+		t.Fatalf("unexpected default or explicit budget: %d, %d", def, large)
 	}
 }
 

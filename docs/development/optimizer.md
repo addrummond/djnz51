@@ -961,8 +961,11 @@ An equal size preserves the greedy result.
 The [worker budget](../../internal/mcs51/budget.go) is shared across a
 build. Go's available parallelism, the program's IR instruction count
 and the runtime memory limit determine how many workers can run together.
-The memory estimate reserves space for shared data and garbage collection.
-It does not enforce a hard limit on process memory.
+With no runtime limit the planner assumes a 1536 MiB working set. A finite
+`GOMEMLIMIT` replaces that estimate up to 4 GiB. Half the estimate is
+reserved for shared data and garbage collection. Limits below 1536 MiB
+increase the per-worker estimate for additional collector headroom.
+The planner does not enforce a hard limit on process memory.
 
 Independent survey variants, inlining choices, calling conventions,
 outlining strategies, page layouts and constant-argument specializations

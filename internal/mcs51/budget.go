@@ -1,6 +1,7 @@
 package mcs51
 
 import (
+	"math"
 	"runtime"
 	"runtime/debug"
 	"sync"
@@ -15,13 +16,19 @@ func searchParallelism(instructions int) int {
 }
 
 func workerCount(instructions, cpus int, memory int64) int {
-	available := min(memory, 1536<<20) / 2
-	// Keep more headroom for collections under tight runtime limits.
-	perInst := int64(5 << 10)
-	if memory < 1536<<20 {
-		perInst = 10 << 10
+	// Do not treat the runtime's unlimited sentinel as available RAM.
+	// An explicit heap limit can fund larger searches, up to 4 GiB.
+	budget := min(memory, 4<<30)
+	if memory == math.MaxInt64 {
+		budget = 1536 << 20
 	}
-	perWorker := int64(8<<20) + int64(instructions)*perInst
+	available := budget / 2
+	// Charge the fixed scratch separately from the compact assembly
+	// and IR arrays. Keep extra collector headroom under tight limits.
+	perWorker := int64(16<<20) + int64(instructions)*(3<<10)
+	if budget < 1536<<20 {
+		perWorker = max(perWorker, 8<<20+int64(instructions)*(10<<10))
+	}
 	return max(1, min(cpus, int(available/perWorker)))
 }
 
