@@ -55,6 +55,7 @@ func (a *Asm) measurePages(memo *searchMemo, limit int) (pageCost, error) {
 // challenger. The two seeds have independent storage because the second
 // seed can still lead to a better order even when it loses itself.
 type pageBuffer struct {
+	owner     *assemblyBuffers
 	asm       Asm
 	labels    map[string]int
 	pcs       []int
@@ -63,15 +64,21 @@ type pageBuffer struct {
 
 var pageBuffers [8]sync.Pool
 
-func borrowPageBuffer(n int) *pageBuffer {
+func borrowPageBuffer(n int) *pageBuffer { return (*assemblyBuffers)(nil).pagesFor(n) }
+
+func (p *assemblyBuffers) pagesFor(n int) *pageBuffer {
 	size := n
 	var b *pageBuffer
 	if k := nodeClass(n); k < len(pageBuffers) {
-		b, _ = pageBuffers[k].Get().(*pageBuffer)
+		if p != nil {
+			b = reuseBuffer(p, &p.pages[k])
+		} else {
+			b, _ = pageBuffers[k].Get().(*pageBuffer)
+		}
 		n = 512 << k
 	}
 	if b == nil {
-		b = &pageBuffer{labels: make(map[string]int, n/3)}
+		b = &pageBuffer{owner: p, labels: make(map[string]int, n/3)}
 	}
 	if cap(b.asm.nodes) < n {
 		b.asm.nodes = make([]node, 0, n)
@@ -86,7 +93,11 @@ func (b *pageBuffer) release() {
 	clear(b.asm.nodes)
 	clear(b.labels)
 	if k := nodeClass(cap(b.asm.nodes)); k < len(pageBuffers) && cap(b.asm.nodes) == 512<<k {
-		pageBuffers[k].Put(b)
+		if b.owner != nil {
+			retainBuffer(b.owner, &b.owner.pages[k], b, (nodeBytes+56)*cap(b.asm.nodes))
+		} else {
+			pageBuffers[k].Put(b)
+		}
 	}
 }
 
@@ -156,7 +167,7 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 	// permutations finish. Only a winning seed publishes its labels.
 	var packed *pageBuffer
 	if memo != nil && len(a.nodes) > 1024 {
-		packed = borrowPageBuffer(len(a.nodes))
+		packed = memo.assemblyPool().pagesFor(len(a.nodes))
 		defer packed.release()
 	}
 	initial, addresses, size, err := a.measureLayout(packed, 0, true)
@@ -193,7 +204,7 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 	// once, then keep its instructions and symbol positions read-only
 	// until every search has finished. A larger seed may still win
 	// after clustering, so measure it without a size bound.
-	near := borrowPageBuffer(len(a.nodes))
+	near := memo.assemblyPool().pagesFor(len(a.nodes))
 	defer near.release()
 	if alt := a.nearbyHelpers(labels, &near.asm); alt != nil {
 		seed.near = seed.measure(alt, near, 0)
@@ -304,8 +315,9 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 	best := seed.original
 	_, halt := best.symbols.names["@halt"]
 	retries := 0
-	scratch := borrowPageBuffer(len(best.asm.nodes))
-	other := borrowPageBuffer(len(best.asm.nodes))
+	buffers := memo.assemblyPool()
+	scratch := buffers.pagesFor(len(best.asm.nodes))
+	other := buffers.pagesFor(len(best.asm.nodes))
 	defer scratch.release()
 	defer other.release()
 	graph := borrowCluster()
@@ -361,7 +373,7 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 		if best.asm == seed.original.asm {
 			return seed.full.encode(maps.Clone(best.symbols.names), best.pcs)
 		}
-		expanded := borrowPageBuffer(len(seed.full.nodes))
+		expanded := buffers.pagesFor(len(seed.full.nodes))
 		defer expanded.release()
 		best.asm.expandPages(seed.full, &expanded.asm)
 		return expanded.asm.Build()

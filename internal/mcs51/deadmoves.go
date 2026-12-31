@@ -198,8 +198,8 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 	labels := borrowLabels()
 	defer releaseLabels(labels)
 	out := a.nodes[:0]
-	scratch := moveBuffers.Get().(*moveScratch)
-	defer scratch.release()
+	scratch := a.owner.borrowMoves()
+	defer a.owner.recycleMoves(scratch)
 	// Only return nodes read this mask. Promotion overwrites the same
 	// bytes with register occupancy after liveness converges.
 	returns := resizeScratch(&scratch.busy, len(a.nodes))

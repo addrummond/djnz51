@@ -610,6 +610,12 @@ On a miss, djnz51 parses and links all units before considering reuse.
   identities, lengths and function attributes. Scheduling trials share
   the worker budget and resolve ties in a fixed order. Each candidate still
   solves placement and stack depth for its own call graph.
+* [Assembly scratch storage](../../internal/mcs51/buffers.go) belongs to the
+  build. Workers return cleared node arrays, page layouts and move graphs
+  after their last reader finishes. Size classes separate helper streams
+  from whole programs. The shared free list targets at most 256 MiB of
+  idle storage or one eighth of the Go memory limit, whichever is smaller.
+  This estimate excludes active trials and the rest of the Go heap.
 * Each selection shares immutable source label names across trials.
   [Register passes](../../internal/mcs51/reglabels.go) bind references
   once per candidate. A branch rewrite can remove an edge or copy an

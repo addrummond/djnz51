@@ -68,6 +68,7 @@ type node struct {
 
 // Asm is a small, zero-value-ready 8051 assembler.
 type Asm struct {
+	owner           *assemblyBuffers
 	foregroundBanks int // PSW select bits that can be live at interrupt entry.
 
 	marks        []*ir.Optimization
@@ -92,9 +93,13 @@ var nodeBuffers [8]sync.Pool
 
 func nodeClass(n int) int { return bits.Len(uint(max(n, 1)-1) >> 9) }
 
-func borrowNodes(n int) []node {
+func (p *assemblyBuffers) nodesFor(n int) []node {
 	if k := nodeClass(n); k < len(nodeBuffers) {
-		if b, _ := nodeBuffers[k].Get().([]node); cap(b) >= n {
+		if p != nil {
+			if b := reuseBuffer(p, &p.nodes[k]); b != nil {
+				return b
+			}
+		} else if b, _ := nodeBuffers[k].Get().([]node); cap(b) >= n {
 			return b[:0]
 		}
 		n = 512 << k
@@ -106,7 +111,11 @@ func (a *Asm) releaseNodes() {
 		if cap(buf) > 0 && cap(buf) <= 65536 {
 			clear(buf[:cap(buf)])
 			if k := nodeClass(cap(buf)); cap(buf) == 512<<k {
-				nodeBuffers[k].Put(buf[:0])
+				if a.owner != nil {
+					retainBuffer(a.owner, &a.owner.nodes[k], buf[:0], nodeBytes*cap(buf))
+				} else {
+					nodeBuffers[k].Put(buf[:0])
+				}
 			}
 		}
 	}
@@ -120,7 +129,7 @@ func (a *Asm) takeBuffer(n int) []node {
 	buf := a.spare
 	a.spare = nil
 	if cap(buf) < n {
-		return borrowNodes(n)
+		return a.owner.nodesFor(n)
 	}
 	return buf[:0]
 }

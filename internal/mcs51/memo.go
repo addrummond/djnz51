@@ -17,6 +17,7 @@ import (
 // Each build owns its memo. Workers share read-only selection plans and
 // permutations. A nil receiver bypasses both caches for differential tests.
 type searchMemo struct {
+	buffers                   *assemblyBuffers
 	reverseSlots              bool // Isolated differential candidates only.
 	skipPeephole, skipOutline bool // Differential probes only.
 	stats                     *BuildStats

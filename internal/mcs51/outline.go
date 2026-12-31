@@ -498,7 +498,7 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 		return img, labels, lst, err
 	}
 	// Clone before starting either pass because both rewrite the stream.
-	plain := Asm{nodes: append(borrowNodes(len(a.nodes)), a.nodes...), multi: a.multi}
+	plain := Asm{owner: a.owner, nodes: append(a.owner.nodesFor(len(a.nodes)), a.nodes...), multi: a.multi}
 	defer plain.releaseNodes()
 	if cost != nil {
 		measure := func(b *Asm, compact bool) (pageCost, error) {
@@ -555,7 +555,7 @@ func (a *Asm) buildThreaded(eligible map[string]bool, hot hotSet, m Map, memo *s
 	if len(eligible) == 0 {
 		return link(a)
 	}
-	other := Asm{nodes: append(borrowNodes(len(a.nodes)), a.nodes...), multi: a.multi}
+	other := Asm{owner: a.owner, nodes: append(a.owner.nodesFor(len(a.nodes)), a.nodes...), multi: a.multi}
 	defer other.releaseNodes()
 	memo.outlineCalls(&other, eligible, 2, false)
 	img, labels, lst, err := link(a)

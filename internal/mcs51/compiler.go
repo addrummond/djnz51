@@ -505,7 +505,9 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	for _, f := range p.Funcs {
 		count += len(f.Code)
 	}
-	a := Asm{sb1: m.Target.EFM8SB1(), skipPeephole: memo != nil && memo.skipPeephole, far: p.FarPointers, extended: m.Device().XDATABytes > 256, nodes: borrowNodes(3 * count), multi: memo != nil && memo.listing}
+	buffers := memo.assemblyPool()
+	a := Asm{sb1: m.Target.EFM8SB1(), skipPeephole: memo != nil && memo.skipPeephole, far: p.FarPointers, extended: m.Device().XDATABytes > 256,
+		owner: buffers, nodes: buffers.nodesFor(3 * count), multi: memo != nil && memo.listing}
 	defer a.releaseNodes()
 	for _, f := range p.Funcs {
 		if f.Hot > 0 || slices.ContainsFunc(f.Code, func(i ir.Inst) bool { return i.Region != nil }) {

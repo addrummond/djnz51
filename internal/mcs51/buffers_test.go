@@ -1,0 +1,51 @@
+package mcs51
+
+import "testing"
+
+func TestAssemblyBufferBudget(t *testing.T) {
+	// Exactly one minimum-size node buffer fits. All child searches draw
+	// from the parent's allowance, but a second build has its own buffers.
+	const allowance = 512 * nodeBytes
+	p := &assemblyBuffers{available: allowance}
+	build := &searchMemo{buffers: p}
+	child := &searchMemo{parent: build}
+	a := Asm{owner: p, nodes: p.nodesFor(10), spare: child.assemblyPool().nodesFor(10)}
+	a.Label("first")
+	a.spare = append(a.spare, node{label: "spare"})
+	a.releaseNodes()
+	if p.available != 0 || len(p.nodes[0]) != 1 || a.nodes != nil || a.spare != nil {
+		t.Fatal("unexpected retained node storage")
+	}
+	b := child.assemblyPool().nodesFor(512)
+	if p.available != allowance || len(b) != 0 || b[:1][0].label != "" {
+		t.Fatal("node storage was not cleared and debited on reuse")
+	}
+	b = append(b, node{label: "owned"})
+	c := p.nodesFor(1)
+	c = append(c, node{label: "concurrent"})
+	if b[0].label != "owned" {
+		t.Fatal("concurrent owners of one buffer")
+	}
+}
+
+func TestReuseAssemblyScratch(t *testing.T) {
+	p := newAssemblyBuffers()
+	// Use a fixed allowance even under a small runtime memory limit.
+	p.available = 1 << 20
+	first := p.pagesFor(301)
+	first.asm.Label("previous")
+	first.labels["previous"] = 7
+	first.positions = append(first.positions, 1)
+	first.release()
+	next := p.pagesFor(510)
+	if next != first || len(next.asm.nodes) != 0 || len(next.pcs) != 510 || len(next.labels) != 0 || len(next.positions) != 0 {
+		t.Fatal("stale placement state")
+	}
+	scratch := p.borrowMoves()
+	scratch.graph = []moveEdges{{count: 1, more: []int{9}}}
+	p.recycleMoves(scratch)
+	other := p.borrowMoves()
+	if other != scratch || other.graph[0].count != 0 || other.graph[0].more != nil || p.available != 1<<20 {
+		t.Fatal("stale move graph or unbalanced buffer accounting")
+	}
+}

@@ -48,6 +48,9 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 			return n
 		}
 		workers := searchParallelism(max(instructions(p), instructions(q)))
+		if memo.assemblyPool() == nil {
+			memo.buffers = newAssemblyBuffers()
+		}
 		memo.slots = make(chan struct{}, workers-1)
 		if cap(memo.outlines) != workers {
 			memo.outlines = make(chan *outlineScratch, workers)

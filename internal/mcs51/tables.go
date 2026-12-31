@@ -47,7 +47,7 @@ func (a *Asm) switchTables() *Asm {
 		}
 		return j
 	}
-	b := new(Asm)
+	b := &Asm{owner:a.owner}
 	start := 0
 	for i, n := range a.nodes {
 		if i < start || n.op != opMOVAR {

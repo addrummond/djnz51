@@ -218,7 +218,7 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 	if len(replace) == 0 {
 		return nil
 	}
-	out := borrowNodes(len(a.nodes))
+	out := a.owner.nodesFor(len(a.nodes))
 	for j, n := range a.nodes {
 		if x, ok := before[j]; ok {
 			out = append(out, x)
@@ -232,5 +232,5 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 			out = append(out, x)
 		}
 	}
-	return &Asm{nodes: out}
+	return &Asm{owner: a.owner, nodes: out}
 }
