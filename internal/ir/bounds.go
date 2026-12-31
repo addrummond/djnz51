@@ -8,7 +8,10 @@ type Bound uint64
 // The caller supplies proven limits for loads, parameters and call results.
 func (f *Func) UnsignedBounds(input func(Inst) (Bound, bool)) []Bound {
 	v := make([]Bound, len(f.Temps))
-	literal := map[int]uint64{}
+	// Only right shifts need literal counts. Zero leaves the bound
+	// unchanged for a variable shift, and all counts at least 64
+	// shift out the entire bound. Keep one byte per temporary.
+	shift := make([]byte, len(f.Temps))
 	for id, t := range f.Temps {
 		v[id] = Bound(t.mask())
 	}
@@ -25,7 +28,7 @@ func (f *Func) UnsignedBounds(input func(Inst) (Bound, bool)) []Bound {
 				n = b
 			}
 		case OpConst:
-			literal[i.Dst] = i.Value
+			shift[i.Dst] = byte(min(i.Value, 64))
 			n = Bound(i.Value)
 		case OpConv:
 			src := f.Temps[i.X]
@@ -51,7 +54,7 @@ func (f *Func) UnsignedBounds(input func(Inst) (Bound, bool)) []Bound {
 			}
 		case OpShr:
 			if !t.Signed() || v[i.X] <= full/2 {
-				n = v[i.X] >> literal[i.Y]
+				n = v[i.X] >> shift[i.Y]
 			}
 		case OpDiv, OpMod:
 			if !t.Signed() || v[i.X] <= full/2 && v[i.Y] <= full/2 {
