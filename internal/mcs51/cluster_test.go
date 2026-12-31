@@ -127,7 +127,7 @@ func TestInsertionScores(t *testing.T) {
 		all := make([]*routine, n)
 		pc := rng.Intn(2048)
 		for i := range all {
-			r := &routine{index: i, size: 2 + rng.Intn(span), addr: pc}
+			r := &routine{size: 2 + rng.Intn(span), addr: pc}
 			all[i] = r
 			pc += r.size
 		}
@@ -145,17 +145,17 @@ func TestInsertionScores(t *testing.T) {
 			a.connect(b, c.after, c.offset)
 			edges = append(edges, c)
 		}
-		addr := make([]int, len(all))
-		addr[0] = all[0].addr
+		addr := make(map[*routine]int, len(all))
+		addr[all[0]] = all[0].addr
 		score := func(order []*routine) int {
 			pc := all[1].addr
 			for _, r := range order {
-				addr[r.index] = pc
+				addr[r] = pc
 				pc += r.size
 			}
 			hits := 0
 			for _, c := range edges {
-				if (addr[c.caller.index]+c.after)>>11 == (addr[c.callee.index]+c.offset)>>11 {
+				if (addr[c.caller]+c.after)>>11 == (addr[c.callee]+c.offset)>>11 {
 					hits++
 				}
 			}
@@ -186,8 +186,8 @@ func TestInsertionScores(t *testing.T) {
 			t.Fatalf("trial %d: incorrect insertion order", trial)
 		}
 		for _, r := range got {
-			if r.addr != addr[r.index] {
-				t.Fatalf("trial %d: stale address for %d", trial, r.index)
+			if r.addr != addr[r] {
+				t.Fatalf("trial %d: stale address for %d", trial, slices.Index(all, r))
 			}
 		}
 	}

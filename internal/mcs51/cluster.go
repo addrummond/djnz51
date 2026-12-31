@@ -9,7 +9,6 @@ import (
 // Keep each routine contiguous, including all local branch targets and
 // source markers. The estimated offsets use the latest assembly's widths.
 type routine struct {
-	index      int
 	position   int // Mutable order during insertion sweeps.
 	body       []node
 	addr, size int
@@ -330,7 +329,18 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 		prefixEnd += len(routines[0].body)
 		pinned = 1
 	}
-	if len(routines)-pinned < 2 || !memo.order(routines, pinned) {
+	if len(routines)-pinned < 2 {
+		return nil
+	}
+	var done func()
+	if memo != nil && memo.stats != nil {
+		done = memo.stats.orderSearch.measure()
+	}
+	changed := orderRoutines(routines[pinned:])
+	if done != nil {
+		done()
+	}
+	if !changed {
 		return nil
 	}
 	out.nodes = append(out.nodes[:0], a.nodes[:prefixEnd]...)

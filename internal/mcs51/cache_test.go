@@ -246,32 +246,6 @@ func TestSelectionMemo(t *testing.T) {
 	}
 }
 
-func TestOrderMemo(t *testing.T) {
-	m := &searchMemo{previous: map[digest][]byte{}}
-	graph := func(after int) []*routine {
-		a, b, c := &routine{size: 8}, &routine{addr: 8, size: 2048}, &routine{addr: 2056, size: 3}
-		a.connect(c, after, 0)
-		return []*routine{a, b, c}
-	}
-	first := graph(2)
-	if !m.order(first, 1) || first[1].size != 3 {
-		t.Fatal("expected a better order")
-	}
-	m.orders.Range(func(k, v any) bool { m.previous[k.(digest)] = v.([]byte); return true })
-	next := graph(2)
-	if !m.order(next, 1) || next[1].size != 3 || next[1].addr != 2056 {
-		t.Fatal("expected replay without moving addresses")
-	}
-	if orderKey(graph(2), 1) == orderKey(graph(3), 1) || orderKey(graph(2), 1) == orderKey(graph(2), 0) {
-		t.Fatal("missing call or pinned routine dependency")
-	}
-	for _, perm := range [][]int{{1, 1}, {0, 2}, {2, 3}, {1}} {
-		if validOrder(perm, 3, 1) {
-			t.Fatal(fmt.Sprint(perm))
-		}
-	}
-}
-
 // Preserve the call graph across a callee edit, then move a page boundary.
 // Both edits must rerun the full search and emit the current instructions.
 func TestIncrementalPageOrder(t *testing.T) {

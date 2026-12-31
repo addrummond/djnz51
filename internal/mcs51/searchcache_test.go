@@ -1,27 +1,17 @@
 package mcs51
 
 import (
-	"encoding/binary"
 	"reflect"
 	"slices"
 	"testing"
 )
 
 func TestSearchCacheRecords(t *testing.T) {
-	// Include a pinned entry point, negative deltas and indices above 127.
-	perm := binary.AppendVarint(nil, 400)
-	for range 399 {
-		perm = binary.AppendVarint(perm, -1)
-	}
-	if p, ok := unpackOrder(perm, 401, 1); !ok || p[0] != 400 || p[399] != 1 {
-		t.Fatal("bad permutation")
-	}
 	s := savedSearch{
 		Paths:   []savedFact{{digest{1}, []byte(`[["main","work"]]`)}},
 		Scores:  []savedScore{{digest{14}, 512}},
 		Facts:   []savedFact{{digest{12}, []byte{1, 2, 3, 4, 5, 6, 7, 8}}},
 		Layouts: []savedLayout{{Key: digest{11}, Size: 65536, Retries: 2, Runs: []byte{2, 2, 0, 2}}},
-		Orders:  []savedOrder{{digest{22}, perm}, {digest{33}, []byte{}}},
 	}
 	cache := buildCache{dir: t.TempDir()}
 	var got savedSearch
@@ -39,8 +29,8 @@ func TestSearchCacheRecords(t *testing.T) {
 		if n > len(b) && partial.decode(full[:n]) {
 			t.Fatalf("accepted truncated record at %d", n)
 		}
-		if len(partial.Orders) > 0 && len(partial.Layouts) == 0 {
-			t.Fatal("dropped layouts before orders")
+		if len(partial.Facts) > 0 && len(partial.Layouts) == 0 {
+			t.Fatal("dropped layouts before function facts")
 		}
 	}
 }
@@ -108,17 +98,24 @@ func TestRefinedLayoutCache(t *testing.T) {
 	}
 }
 
-func TestOrderCacheHitSource(t *testing.T) {
-	all := []*routine{{size: 1}, {addr: 1, size: 1}}
-	key := orderKey(all, 0)
-	m := &searchMemo{stats: NewBuildStats(), previous: map[digest][]byte{key: nil}}
-	for range 2 {
-		if m.order(all, 0) {
-			t.Fatal("unexpected move")
+func TestLayoutCacheHitSource(t *testing.T) {
+	build := func(m *searchMemo) {
+		var a Asm
+		for range 2049 {
+			a.Emit("NOP")
+		}
+		if _, _, _, err := a.buildOrdered(m, 0); err != nil {
+			t.Fatal(err)
 		}
 	}
+	seed := &searchMemo{seeds: map[digest]savedLayout{}}
+	build(seed)
+	m := &searchMemo{seeds: map[digest]savedLayout{}, stats: NewBuildStats()}
+	seed.layouts.Range(func(k, v any) bool { m.seeds[k.(digest)] = v.(savedLayout); return true })
+	build(m)
+	build(m)
 	s := m.stats
-	if s.orderKeys.calls.Load() != 2 || s.orderHits.Load() != 2 || s.orderReuse.previous.Load() != 1 || s.orderReuse.local.Load() != 1 {
+	if s.layoutKeys.calls.Load() != 2 || s.layoutHits.Load() != 2 || s.layoutReuse.previous.Load() != 1 || s.layoutReuse.local.Load() != 1 {
 		t.Fatal("second lookup should use the local copy")
 	}
 }

@@ -31,11 +31,9 @@ type searchMemo struct {
 	listing                   bool
 	layouts                   sync.Map // digest to savedLayout
 	seeds                     map[digest]savedLayout
-	orders                    sync.Map // digest to delta-encoded permutation
-	previous                  map[digest][]byte
 
-	orderBudget, layoutBudget, planBudget memoBudget
-	incomplete                            atomic.Bool
+	layoutBudget, planBudget memoBudget
+	incomplete               atomic.Bool
 
 	summaries      sync.Map // First instruction to immutable function summary.
 	summaryBudget  memoBudget
@@ -57,115 +55,6 @@ type searchMemo struct {
 }
 
 type digest [sha256.Size]byte
-
-// The ordering heuristic only observes the initial addresses, routine
-// lengths and call endpoints. Number routines in input order, including
-// pinned main so that edges into and out of it keep their exact offsets.
-func orderKey(all []*routine, pinned int) digest {
-	buf, _ := layoutBuffers.Get().([]byte)
-	buf = buf[:0]
-	defer func() {
-		if cap(buf) <= 4<<20 {
-			layoutBuffers.Put(buf[:0])
-		}
-	}()
-	put := func(n int) { buf = binary.AppendVarint(buf, int64(n)) }
-	put(-1) // Symmetric endpoint encoding.
-	put(pinned)
-	put(len(all))
-	for i, r := range all {
-		r.index = i
-	}
-	for _, r := range all {
-		put(r.addr)
-		put(r.size)
-		put(len(r.calls))
-		for _, edge := range r.calls {
-			put(edge.other.index)
-			put(edge.local)
-			put(edge.remote)
-		}
-	}
-	return sha256.Sum256(buf)
-}
-
-func (m *searchMemo) order(all []*routine, pinned int) bool {
-	order := all[pinned:]
-	if m == nil || m.previous == nil {
-		return orderRoutines(order)
-	}
-	var done func()
-	if m.stats != nil {
-		done = m.stats.orderKeys.measure()
-	}
-	key := orderKey(all, pinned)
-	if done != nil {
-		done()
-	}
-	packed, ok := m.previous[key]
-	current, local := m.orders.Load(key)
-	if local {
-		packed, ok = current.([]byte), true
-	}
-	if ok {
-		if perm, valid := unpackOrder(packed, len(all), pinned); valid {
-			if m.stats != nil {
-				m.stats.orderHits.Add(1)
-				m.stats.orderReuse.hit(local)
-			}
-			if !local {
-				m.saveOrder(key, packed)
-			}
-			if len(perm) == 0 {
-				return false
-			}
-			src := slices.Clone(all)
-			for i, j := range perm {
-				order[i] = src[j]
-			}
-			return true
-		}
-	}
-	changed := orderRoutines(order)
-	var data []byte
-	if changed {
-		data = make([]byte, 0, len(order))
-		prev := 0
-		for _, r := range order {
-			data = binary.AppendVarint(data, int64(r.index-prev))
-			prev = r.index
-		}
-	}
-	m.saveOrder(key, data)
-	return changed
-}
-
-func (m *searchMemo) saveOrder(key digest, data []byte) {
-	if m.orderBudget.admit(&m.orders, int64(160+len(data)), 48<<20) {
-		m.orders.Store(key, data)
-	}
-}
-
-func unpackOrder(data []byte, n, pinned int) ([]int, bool) {
-	if len(data) == 0 {
-		return nil, true
-	}
-	if len(data) < n-pinned {
-		return nil, false
-	}
-	perm := make([]int, n-pinned)
-	prev := 0
-	for i := range perm {
-		delta, used := binary.Varint(data)
-		if used <= 0 || delta > int64(n) || delta < -int64(n) {
-			return nil, false
-		}
-		prev += int(delta)
-		perm[i] = prev
-		data = data[used:]
-	}
-	return perm, len(data) == 0 && validOrder(perm, n, pinned)
-}
 
 // Selection reads storage and volatility only for named operands in the
 // function. Frame addresses and global bounds are supplied after selection.
@@ -238,24 +127,6 @@ func boolValue(v bool) byte {
 		return 1
 	}
 	return 0
-}
-
-// An empty permutation records that no reordering improved the score.
-func validOrder(perm []int, n, pinned int) bool {
-	if len(perm) == 0 {
-		return true
-	}
-	if len(perm) != n-pinned {
-		return false
-	}
-	seen := make([]bool, n)
-	for _, j := range perm {
-		if j < pinned || j >= n || seen[j] {
-			return false
-		}
-		seen[j] = true
-	}
-	return true
 }
 
 // All candidates sharing a selection use the same names for its IR

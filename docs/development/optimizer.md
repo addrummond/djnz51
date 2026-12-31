@@ -702,9 +702,8 @@ On a miss, djnz51 parses and links all units before considering reuse.
   Within each permutation, branch expansion updates addresses starting
   at the first widened instruction. Transfers with both endpoints before
   that point remain valid unless they use a detour through another jump.
-* On a layout miss, the search can still reuse a routine order when the
-  starting order, pinned prefix, addresses, sizes and scored transfer
-  edges match. The score compares the page of the return PC with the
+* On a layout miss the compiler rebuilds the routine graph. The score
+  compares the page of the return PC with the
   page of the destination. Each routine stores its local offset and
   the other endpoint for each incident transfer. Direction is immaterial
   to this comparison. For routines smaller than one page with many
@@ -737,18 +736,16 @@ call target in the current permutation. Larger streams use the assembler's
 string lookup. Monotone instruction addresses establish disjointness
 directly. Backward origins require a separate overlap check.
 
-Routine permutations stay delta-encoded
-in memory until used. Workers
-also consult layouts and routine orders completed in this build. Shared
-memo tables evict generations on estimated byte budgets. Worker counts
+Workers share complete layouts within each build. Shared memo tables
+evict generations on estimated byte budgets. Worker counts
 depend on program size, GOMAXPROCS and the Go runtime memory limit.
 These are working-set estimates, not a hard bound on resident memory.
 Nested searches always run on their caller. When the worker pool is
 full, a search with unclaimed trials can also take on workers as other
 searches finish. Candidate indices still determine tie order.
 
-The project record stores complete layouts first, then search hints
-and scores, function bounds and finally routine orders. The most recent
+The project record stores complete layouts first, followed by search hints,
+scores and function bounds. The most recent
 build's scores take priority over older scores with distinct keys.
 Retaining these scores lets an edit reuse work even when an intervening
 build took a different search path.

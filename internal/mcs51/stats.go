@@ -11,8 +11,8 @@ import (
 // BuildStats is optional. Worker durations include nested stages and overlap
 // across parallel candidates. Wall time and allocations cover the whole build.
 type BuildStats struct {
-	layoutKeys, orderKeys, scoreKeys                         stage
-	layoutReuse, orderReuse, scoreReuse                      cacheReuse
+	layoutKeys, orderSearch, scoreKeys                       stage
+	layoutReuse, scoreReuse                                  cacheReuse
 	pressureSkips, roundSkips                                atomic.Int64
 	probes, matchHits                                        atomic.Int64
 	boundHits, boundMisses                                   atomic.Int64
@@ -27,7 +27,7 @@ type BuildStats struct {
 
 	preprocess, parse, search, placement, outline, pages stage
 
-	candidates, layoutHits, skipped, orderHits, selectionHits, selections atomic.Int64
+	candidates, layoutHits, skipped, selectionHits, selections atomic.Int64
 }
 
 // Count the source actually used. Once promoted into the current memo,
@@ -74,10 +74,9 @@ func (s *BuildStats) Write(w io.Writer) error {
 	runtime.ReadMemStats(&m)
 	return json.NewEncoder(w).Encode(map[string]any{
 		"layout_keys":        &s.layoutKeys,
-		"order_keys":         &s.orderKeys,
+		"order_search":       &s.orderSearch,
 		"score_keys":         &s.scoreKeys,
 		"layout_reuse":       &s.layoutReuse,
-		"order_reuse":        &s.orderReuse,
 		"score_reuse":        &s.scoreReuse,
 		"wall_ms":            float64(elapsed) / 1e6,
 		"alloc_bytes":        m.TotalAlloc - s.before.TotalAlloc,
@@ -92,7 +91,6 @@ func (s *BuildStats) Write(w io.Writer) error {
 		"candidates":         s.candidates.Load(),
 		"layout_hits":        s.layoutHits.Load(),
 		"skipped_layouts":    s.skipped.Load(),
-		"order_hits":         s.orderHits.Load(),
 		"selection_replays":  s.matchHits.Load(),
 		"selection_hits":     s.selectionHits.Load(),
 		"selections":         s.selections.Load(),

@@ -81,13 +81,7 @@ type savedSearch struct {
 	Paths   []savedFact
 	Scores  []savedScore
 	Facts   []savedFact
-	Orders  []savedOrder
 	Layouts []savedLayout
-}
-
-type savedOrder struct {
-	Key  digest
-	Perm []byte
 }
 
 func (c buildCache) measure(units []ir.Unit, opts Options) (Output, error) {
@@ -278,7 +272,6 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		return out, nil
 	}
 	var saved savedSearch
-	memo.previous = make(map[digest][]byte)
 	memo.seeds = make(map[digest]savedLayout)
 	memo.scores.previous = make(map[digest]int)
 	if c.read(project, &saved) {
@@ -297,9 +290,6 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		}
 		for _, l := range saved.Layouts {
 			memo.seeds[l.Key] = l
-		}
-		for _, r := range saved.Orders {
-			memo.previous[r.Key] = r.Perm
 		}
 	}
 	out, err := memo.measureEvaluated(baseline, evaluated, opts.Trial)
@@ -335,12 +325,8 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		saved.Paths = append(saved.Paths, savedFact{k.(digest), data})
 		return true
 	})
-	memo.orders.Range(func(k, v any) bool {
-		saved.Orders = append(saved.Orders, savedOrder{k.(digest), v.([]byte)})
-		return true
-	})
 	memo.layouts.Range(func(_, v any) bool { saved.Layouts = append(saved.Layouts, v.(savedLayout)); return true })
-	if len(saved.Paths)+len(saved.Orders)+len(saved.Layouts)+len(saved.Facts)+len(saved.Scores) > 0 {
+	if len(saved.Paths)+len(saved.Layouts)+len(saved.Facts)+len(saved.Scores) > 0 {
 		c.write(project, saved)
 	}
 	out.finishDiagnostics(p)
