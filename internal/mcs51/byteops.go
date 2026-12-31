@@ -227,19 +227,23 @@ func carrySum(f ir.Func, e []ir.Inst, sink ir.Inst) emitter {
 	if x.Op == ir.OpConst {
 		return nil
 	}
+	left, right := x.Name, y.Name
+	kind, immediate := y.Op, y.Value
+	target, sinkOp, name := sink.Target, sink.Op, sink.Name
+	ret, typ := f.Ret, f.Temps[sink.X]
 	return func(a *Asm, data map[string]int, label func(int) string) {
-		a.emit(opMOVAD, data[x.Name])
-		if y.Op == ir.OpConst {
-			a.emit(opADDI, int(y.Value))
+		a.emit(opMOVAD, data[left])
+		if kind == ir.OpConst {
+			a.emit(opADDI, int(immediate))
 		} else {
-			a.emit(opADD, data[y.Name])
+			a.emit(opADD, data[right])
 		}
-		if sink.Op == ir.OpJz {
+		if sinkOp == ir.OpJz {
 			branch := opJNC
 			if inverse {
 				branch = opJC
 			}
-			a.jump(branch, label(sink.Target))
+			a.jump(branch, label(target))
 			return
 		}
 		if shift == 0 || shift == 8 {
@@ -262,15 +266,15 @@ func carrySum(f ir.Func, e []ir.Inst, sink ir.Inst) emitter {
 				a.emit(opANLI, 1<<(9-shift)-1)
 			}
 		}
-		dst := data[sink.Name]
-		if sink.Op == ir.OpRet {
-			dst = resultReg(f.Ret)
+		dst := data[name]
+		if sinkOp == ir.OpRet {
+			dst = resultReg(ret)
 		}
 		a.emit(opMOVDA, dst)
-		if width(f.Temps[sink.X]) == 2 {
+		if width(typ) == 2 {
 			a.emit(opMOVDI, dst+1, 0)
 		}
-		if sink.Op == ir.OpRet {
+		if sinkOp == ir.OpRet {
 			a.emit(opRET)
 		}
 	}

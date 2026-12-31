@@ -119,15 +119,16 @@ func laneTransfer(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]bool
 	if volatileRead != "" && v[0].name != volatileRead && (v[1].name != volatileRead || volatile[sink.Name]) {
 		return nil
 	}
+	name, op, size := sink.Name, sink.Op, width(f.Temps[sink.X])
 	return func(a *Asm, data map[string]int, _ func(int) string) {
-		dst := data[sink.Name]
-		if sink.Op == ir.OpRet {
+		dst := data[name]
+		if op == ir.OpRet {
 			dst = 6
 		}
-		for k := range width(f.Temps[sink.X]) {
+		for k := range size {
 			v[k].emit(a, data, dst+k)
 		}
-		if sink.Op == ir.OpRet {
+		if op == ir.OpRet {
 			a.emit(opRET)
 		}
 	}
@@ -151,10 +152,11 @@ func bytePair(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]bool) em
 		return nil
 	}
 	if len(e) == 6 && sink.Op == ir.OpStore && f.Temps[sink.X] == ir.Byte && op.Op == ir.OpAdd && e[5].Op == ir.OpConv && e[5].X == op.Dst && e[5].Dst == sink.X {
+		left, right, dst := x.Name, y.Name, sink.Name
 		return func(a *Asm, data map[string]int, _ func(int) string) {
-			a.emit(opMOVAD, data[x.Name])
-			a.emit(opADD, data[y.Name])
-			a.emit(opMOVDA, data[sink.Name])
+			a.emit(opMOVAD, data[left])
+			a.emit(opADD, data[right])
+			a.emit(opMOVDA, data[dst])
 		}
 	}
 	if len(e) != 5 || sink.Op != ir.OpJz || sink.X != op.Dst {
@@ -163,14 +165,15 @@ func bytePair(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]bool) em
 	var branch opcode
 	switch op.Op {
 	case ir.OpEq, ir.OpNe:
+		left, right, test, target := x.Name, y.Name, op.Op, sink.Target
 		return func(a *Asm, data map[string]int, label func(int) string) {
-			a.emit(opMOVAD, data[x.Name])
-			a.emit(opXRL, data[y.Name])
+			a.emit(opMOVAD, data[left])
+			a.emit(opXRL, data[right])
 			branch := opJZ
-			if op.Op == ir.OpEq {
+			if test == ir.OpEq {
 				branch = opJNZ
 			}
-			a.jump(branch, label(sink.Target))
+			a.jump(branch, label(target))
 		}
 	case ir.OpLt, ir.OpGt:
 		branch = opJNC
@@ -185,11 +188,12 @@ func bytePair(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]bool) em
 		}
 		x, y = y, x
 	}
+	left, right, target := x.Name, y.Name, sink.Target
 	return func(a *Asm, data map[string]int, label func(int) string) {
 		a.emit(opCLR)
-		a.emit(opMOVAD, data[x.Name])
-		a.emit(opSUBB, data[y.Name])
-		a.jump(branch, label(sink.Target))
+		a.emit(opMOVAD, data[left])
+		a.emit(opSUBB, data[right])
+		a.jump(branch, label(target))
 	}
 }
 
@@ -211,8 +215,9 @@ func wordImmediate(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]boo
 		return nil
 	}
 	if sink.Op == ir.OpStore && sink.Name == x.Name && op.Op == ir.OpAdd && c.Value == 1 && !volatile[x.Name] {
+		name := x.Name
 		return func(a *Asm, data map[string]int, label func(int) string) {
-			addr := data[x.Name]
+			addr := data[name]
 			done := label(pc) + ".inc"
 			a.emit(opINC, addr)
 			a.emit(opMOVAD, addr)
@@ -226,15 +231,16 @@ func wordImmediate(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]boo
 	}
 	if c.Value == 0 && (op.Op == ir.OpEq || op.Op == ir.OpNe || op.Op == ir.OpGt || op.Op == ir.OpLe) ||
 		c.Value == 1 && (op.Op == ir.OpGe || op.Op == ir.OpLt) {
+		name, test, target := x.Name, op.Op, sink.Target
 		return func(a *Asm, data map[string]int, label func(int) string) {
-			addr := data[x.Name]
+			addr := data[name]
 			a.emit(opMOVAD, addr)
 			a.emit(opORL, addr+1)
 			branch := opJZ
-			if op.Op == ir.OpEq || op.Op == ir.OpLe || op.Op == ir.OpLt {
+			if test == ir.OpEq || test == ir.OpLe || test == ir.OpLt {
 				branch = opJNZ
 			}
-			a.jump(branch, label(sink.Target))
+			a.jump(branch, label(target))
 		}
 	}
 	n := int(c.Value)
@@ -253,14 +259,15 @@ func wordImmediate(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]boo
 	default:
 		return nil
 	}
+	name, target := x.Name, sink.Target
 	return func(a *Asm, data map[string]int, label func(int) string) {
-		addr := data[x.Name]
+		addr := data[name]
 		a.emit(opCLR)
 		a.emit(opMOVAD, addr)
 		a.emit(opSUBBI, n&255)
 		a.emit(opMOVAD, addr+1)
 		a.emit(opSUBBI, n>>8)
-		a.jump(branch, label(sink.Target))
+		a.jump(branch, label(target))
 	}
 }
 
@@ -276,14 +283,15 @@ func narrowRight(f ir.Func, e []ir.Inst, sink ir.Inst, pc int) emitter {
 	if shift.FastShift {
 		return unrolledShift(pc, x.Name, sink.Name, int(c.Value))
 	}
+	name, dst, amount := x.Name, sink.Name, int(c.Value)
 	return func(a *Asm, data map[string]int, label func(int) string) {
 		loop := label(pc) + ".right"
-		addr := data[x.Name]
+		addr := data[name]
 		a.emit(opMOVRD, 6, addr)
 		a.emit(opMOVRD, 7, addr+1)
-		a.emit(opMOVRI, 0, int(c.Value))
+		a.emit(opMOVRI, 0, amount)
 		if a.shiftCounts != nil {
-			a.shiftCounts[loop] = int(c.Value)
+			a.shiftCounts[loop] = amount
 		}
 		a.Label(loop)
 		a.emit(opMOVAR, 7)
@@ -294,7 +302,7 @@ func narrowRight(f ir.Func, e []ir.Inst, sink ir.Inst, pc int) emitter {
 		a.emit(opRRC)
 		a.emit(opMOVRA, 6)
 		a.jump(opDJNZR0, loop)
-		a.emit(opMOVDR, data[sink.Name], 6)
+		a.emit(opMOVDR, data[dst], 6)
 	}
 }
 

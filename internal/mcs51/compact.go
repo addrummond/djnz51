@@ -205,23 +205,24 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 			}
 		}
 		if lhs != "" && left.Dst == e[0].Dst && (rhs != "" || right.Op == ir.OpConst && right.Value <= 255) {
+			name, rhsOp, immediate, operation := s.Name, right.Op, right.Value, x.Op
 			return func(a *Asm, data map[string]int, _ func(int) string) {
 				a.emit(opMOVAD, data[lhs])
-				if x.Op == ir.OpMod && right.Op == ir.OpConst && right.Value != 0 && right.Value&(right.Value-1) == 0 {
-					a.emit(opANLI, int(right.Value-1))
-					a.emit(opMOVDA, data[s.Name])
+				if operation == ir.OpMod && rhsOp == ir.OpConst && immediate != 0 && immediate&(immediate-1) == 0 {
+					a.emit(opANLI, int(immediate-1))
+					a.emit(opMOVDA, data[name])
 					return
 				}
 				if rhs != "" {
 					a.emit(opMOVDD, 0xf0, data[rhs])
 				} else {
-					a.emit(opMOVDI, 0xf0, int(right.Value))
+					a.emit(opMOVDI, 0xf0, int(immediate))
 				}
 				a.emit(opDIVAB)
-				if x.Op == ir.OpDiv {
-					a.emit(opMOVDA, data[s.Name])
+				if operation == ir.OpDiv {
+					a.emit(opMOVDA, data[name])
 				} else {
-					a.emit(opMOVDD, data[s.Name], 0xf0)
+					a.emit(opMOVDD, data[name], 0xf0)
 				}
 			}
 		}
@@ -232,18 +233,19 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		left, right := unconv(x.X), unconv(x.Y)
 		lhs, rhs := source(left), source(right)
 		if lhs != "" && left.Dst == e[0].Dst && (rhs != "" || right.Op == ir.OpConst) {
+			name, immediate, operation := s.Name, right.Value, x.Op
 			return func(a *Asm, data map[string]int, _ func(int) string) {
 				a.emit(opMOVAD, data[lhs])
 				op := opORL
-				if x.Op == ir.OpXor {
+				if operation == ir.OpXor {
 					op = opXRL
 				}
 				if rhs != "" {
 					a.emit(op, data[rhs])
 				} else {
-					a.emit(instructions[op].immediate, int(byte(right.Value)))
+					a.emit(instructions[op].immediate, int(byte(immediate)))
 				}
-				a.emit(opMOVDA, data[s.Name])
+				a.emit(opMOVDA, data[name])
 			}
 		}
 	}
@@ -253,42 +255,46 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		e[2].Op == ir.OpConst && e[2].Value <= 255 && e[3].Op == ir.OpConv && e[3].X == e[1].Dst &&
 		e[4].Op == ir.OpAdd && e[4].X == e[3].Dst && e[4].Y == e[2].Dst &&
 		e[5].Op == ir.OpConv && e[5].X == e[0].Dst && x.X == e[5].Dst && x.Y == e[4].Dst {
+		target, left, right := s.Target, source(e[0]), source(e[1])
 		return func(a *Asm, data map[string]int, label func(int) string) {
-			a.emit(opMOVAD, data[source(e[0])])
+			a.emit(opMOVAD, data[left])
 			a.emit(opCLR)
-			a.emit(opSUBB, data[source(e[1])])
-			a.jump(opJC, label(s.Target))
+			a.emit(opSUBB, data[right])
+			a.jump(opJC, label(target))
 			a.emit(opXRLI, int(e[2].Value))
-			a.jump(opJNZ, label(s.Target))
+			a.jump(opJNZ, label(target))
 		}
 	}
 	if s.Op == ir.OpJz && (len(e) == 3 || len(e) == 4 && e[2].Op == ir.OpConv) && e[0].Op == ir.OpLoad && f.Temps[e[0].Dst] == ir.Ulong && e[1].Op == ir.OpConst && e[1].Value == 0 && x.Op == ir.OpEq && x.X == e[0].Dst && unconv(x.Y).Dst == e[1].Dst {
+		target := s.Target
 		return func(a *Asm, data map[string]int, label func(int) string) {
 			base := data[e[0].Name]
 			a.emit(opMOVAD, base)
 			for k := 1; k < 4; k++ {
 				a.emit(opORL, base+k)
 			}
-			a.jump(opJNZ, label(s.Target))
+			a.jump(opJNZ, label(target))
 		}
 	}
 	if s.Op == ir.OpStore && len(e) == 6 && e[0].Op == ir.OpLoad && e[0].Name == s.Name && f.Temps[e[0].Dst] == ir.Ulong && e[1].Op == ir.OpConst && e[1].Value == 8 && e[2].Op == ir.OpShl && e[2].X == e[0].Dst && e[2].Y == e[1].Dst && e[3].Op == ir.OpParam && e[4].Op == ir.OpConv && e[4].X == e[3].Dst && x.Op == ir.OpAdd && x.X == e[2].Dst && x.Y == e[4].Dst {
+		name, src := s.Name, source(e[3])
 		return func(a *Asm, data map[string]int, _ func(int) string) {
-			base := data[s.Name]
+			base := data[name]
 			for k := 3; k > 0; k-- {
 				a.emit(opMOVDD, base+k, base+k-1)
 			}
-			a.emit(opMOVDD, base, data[source(e[3])])
+			a.emit(opMOVDD, base, data[src])
 		}
 	}
 	if s.Op == ir.OpJz && (len(e) == 1 && x.Op == ir.OpParam || len(e) == 4 && x.Op == ir.OpEq && e[0].Op == ir.OpParam && e[1].Op == ir.OpConst && e[1].Value < 256 && e[2].Op == ir.OpConv && e[2].X == e[0].Dst && x.X == e[2].Dst && x.Y == e[1].Dst) {
+		target, src := s.Target, source(e[0])
 		return func(a *Asm, data map[string]int, label func(int) string) {
-			a.emit(opMOVAD, data[source(e[0])])
+			a.emit(opMOVAD, data[src])
 			if len(e) == 1 {
-				a.jump(opJZ, label(s.Target))
+				a.jump(opJZ, label(target))
 			} else {
 				a.emit(opXRLI, int(e[1].Value))
-				a.jump(opJNZ, label(s.Target))
+				a.jump(opJNZ, label(target))
 			}
 		}
 	}
@@ -296,8 +302,9 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		idx := unconv(s.Y)
 		index := source(idx)
 		if idx.Op == ir.OpConst && idx.Value <= 255 && x.Op == ir.OpConst {
+			name, constant, offset := s.Name, x.Value, idx.Value
 			return func(a *Asm, data map[string]int, _ func(int) string) {
-				a.emit(opMOVDI, data[s.Name]+int(idx.Value), int(byte(x.Value)))
+				a.emit(opMOVDI, data[name]+int(offset), int(byte(constant)))
 			}
 		}
 		if index == "" || idx.Dst != e[0].Dst {
@@ -306,13 +313,15 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		var value func(*Asm, map[string]int)
 		switch {
 		case x.Op == ir.OpConst:
-			value = func(a *Asm, _ map[string]int) { a.emit(opMOVAI, int(byte(x.Value))) }
+			immediate := int(byte(x.Value))
+			value = func(a *Asm, _ map[string]int) { a.emit(opMOVAI, immediate) }
 		case source(x) != "":
-			value = func(a *Asm, data map[string]int) { a.emit(opMOVAD, data[source(x)]) }
+			src := source(x)
+			value = func(a *Asm, data map[string]int) { a.emit(opMOVAD, data[src]) }
 		case x.Op == ir.OpALoad && source(unconv(x.X)) != "":
-			subscript := source(unconv(x.X))
+			array, subscript := x.Name, source(unconv(x.X))
 			value = func(a *Asm, data map[string]int) {
-				arrayAddress(a, data[x.Name], data[subscript])
+				arrayAddress(a, data[array], data[subscript])
 				a.emit(opMOVAAtR0)
 			}
 		case x.Op == ir.OpAdd && def(x.X).Op == ir.OpConst && def(x.Y).Op == ir.OpMul:
@@ -331,29 +340,31 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		default:
 			return nil
 		}
+		name, operation := s.Name, x.Op
 		return func(a *Asm, data map[string]int, _ func(int) string) {
-			arrayAddress(a, data[s.Name], data[index])
-			if x.Op == ir.OpALoad {
+			arrayAddress(a, data[name], data[index])
+			if operation == ir.OpALoad {
 				a.emit(opMOVAR, 0)
 				a.emit(opMOVRA, 1)
 			}
 			value(a, data)
-			if x.Op == ir.OpALoad {
+			if operation == ir.OpALoad {
 				a.emit(opMOVDD, 0, 1)
 			}
 			a.emit(opMOVAtR0A)
 		}
 	}
 	if x.Op == ir.OpALoad && source(unconv(x.X)) != "" && (s.Op == ir.OpJz || s.Op == ir.OpStore && f.Temps[s.X] == ir.Byte || s.Op == ir.OpRet && f.Ret == ir.Byte) {
-		subscript := source(unconv(x.X))
+		array, subscript := x.Name, source(unconv(x.X))
+		name, target, sink := s.Name, s.Target, s.Op
 		return func(a *Asm, data map[string]int, label func(int) string) {
-			arrayAddress(a, data[x.Name], data[subscript])
+			arrayAddress(a, data[array], data[subscript])
 			a.emit(opMOVAAtR0)
-			switch s.Op {
+			switch sink {
 			case ir.OpJz:
-				a.jump(opJZ, label(s.Target))
+				a.jump(opJZ, label(target))
 			case ir.OpStore:
-				a.emit(opMOVDA, data[s.Name])
+				a.emit(opMOVDA, data[name])
 			case ir.OpRet:
 				a.emit(opMOVR6A)
 				a.emit(opRET)

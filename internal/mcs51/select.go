@@ -223,6 +223,8 @@ func registerAccess(f ir.Func, pc int, leaders []bool, uses []int, loc map[strin
 	return 0, nil
 }
 
+// Capture just the operands needed by a successful match. Capturing a
+// whole Inst or Func can cause heap allocations even on failed matches.
 type emitter func(*Asm, map[string]int, func(int) string)
 
 func match(f ir.Func, code []ir.Inst, pc int, leaf bool, volatile map[string]bool) emitter {
@@ -280,6 +282,7 @@ func match(f ir.Func, code []ir.Inst, pc int, leaf bool, volatile map[string]boo
 	if last.Op == ir.OpJz || returning {
 		name, value, equal, ok := byteTest(f, expr, last.X)
 		if ok {
+			target := last.Target
 			return func(a *Asm, data map[string]int, label func(int) string) {
 				a.emit(opMOVAD, data[name])
 				if value != 0 {
@@ -297,7 +300,7 @@ func match(f ir.Func, code []ir.Inst, pc int, leaf bool, volatile map[string]boo
 					a.Label(end)
 					a.emit(opRET)
 				} else {
-					a.jump(branch, label(last.Target))
+					a.jump(branch, label(target))
 				}
 			}
 		}
@@ -310,8 +313,9 @@ func match(f ir.Func, code []ir.Inst, pc int, leaf bool, volatile map[string]boo
 func byteStore(e []ir.Inst, store ir.Inst) emitter {
 	first := e[0]
 	if len(e) == 1 && first.Dst == store.X && first.Op == ir.OpLoad {
+		src, dst := first.Name, store.Name
 		return func(a *Asm, data map[string]int, _ func(int) string) {
-			a.emit(opMOVDD, data[store.Name], data[first.Name])
+			a.emit(opMOVDD, data[dst], data[src])
 		}
 	}
 	narrow := e[len(e)-1]
@@ -319,19 +323,21 @@ func byteStore(e []ir.Inst, store ir.Inst) emitter {
 		return nil
 	}
 	if len(e) == 2 && first.Op == ir.OpConst && narrow.X == first.Dst {
+		dst, value := store.Name, first.Value
 		return func(a *Asm, data map[string]int, _ func(int) string) {
-			a.emit(opMOVDI, data[store.Name], int(byte(first.Value)))
+			a.emit(opMOVDI, data[dst], int(byte(value)))
 		}
 	}
 	if len(e) == 5 && first.Op == ir.OpLoad && first.Name == store.Name &&
 		e[1].Op == ir.OpConst && e[1].Value == 1 && e[2].Op == ir.OpConv && e[2].X == first.Dst &&
 		(e[3].Op == ir.OpAdd || e[3].Op == ir.OpSub) && e[3].X == e[2].Dst && e[3].Y == e[1].Dst && narrow.X == e[3].Dst {
+		dst, operation := store.Name, e[3].Op
 		return func(a *Asm, data map[string]int, _ func(int) string) {
 			op := opINC
-			if e[3].Op == ir.OpSub {
+			if operation == ir.OpSub {
 				op = opDEC
 			}
-			a.emit(op, data[store.Name])
+			a.emit(op, data[dst])
 		}
 	}
 	return nil

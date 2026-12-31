@@ -47,16 +47,17 @@ func comparisonShift(f ir.Func, e []ir.Inst, s ir.Inst, vol map[string]bool) emi
 	default:
 		return nil
 	}
+	left, right, test, name := x.Name, y.Name, cmp.Op, s.Name
 	return func(a *Asm, data map[string]int, label func(int) string) {
 		a.emit(opCLR)
 		for k := range width(t) {
-			a.emit(opMOVAD, data[x.Name]+k)
-			a.emit(opSUBB, data[y.Name]+k)
+			a.emit(opMOVAD, data[left]+k)
+			a.emit(opSUBB, data[right]+k)
 		}
-		if cmp.Op == ir.OpGe || cmp.Op == ir.OpLe {
+		if test == ir.OpGe || test == ir.OpLe {
 			a.emit(opCPLC)
 		}
-		shiftInCarry(a, data[s.Name], width(q))
+		shiftInCarry(a, data[name], width(q))
 	}
 }
 
