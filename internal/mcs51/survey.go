@@ -82,13 +82,21 @@ func (best Output) considerAlternate(other Output) {
 
 func (m *searchMemo) finishSurvey(out Output, trial bool) Output {
 	winner := out.finalist
-	best := m.finishSearch(out, trial)
+	var best Output
 	if f := out.finalist; f != nil && f.alternate != nil {
-		other := m.finishSearch(*f.alternate, trial)
+		// Neither search uses the other's incumbent. Share the worker
+		// budget and immutable roots, then keep the survey winner on a tie.
+		m.prepareRoots(f.p, f.alternate.finalist.p)
+		var other Output
+		m.pair(func() { best = m.finishSearch(out, trial) },
+			func() { other = m.finishSearch(*f.alternate, trial) })
+		m.roots = nil
 		if other.Image != nil && compareImages(other, best) < 0 {
 			winner = f.alternate.finalist
 			best = other
 		}
+	} else {
+		best = m.finishSearch(out, trial)
 	}
 	if r := m.regions; r != nil && winner != nil && !r.reduced {
 		r.family = winner.family

@@ -883,8 +883,11 @@ For large programs, [staged search](../../internal/mcs51/survey.go)
 compares linked probes of whole-program rewrites before doing the
 expensive inlining and storage search. The best probe and at most one
 runner-up within 32 occupied bytes with the same flash fit receive the
-full search. Each gets independent inlining, placement and scheduling
-choices. A tie after scheduling keeps the initial winner. This applies
+full search. The two searches can run concurrently on the same worker
+pool. They share a read-only index of function summaries, checking the
+original instruction slices and function attributes before reuse. Each
+chooses its own inlining, placement and scheduling. A tie after
+scheduling keeps the initial winner. This applies
 from 2,048 IR instructions and 16 single-site parameterless void helpers,
 excluding recursive and speed-directed programs. A register allocation
 probe on the unexpanded program supplies the DATA budget for loop

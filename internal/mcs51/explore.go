@@ -23,11 +23,10 @@ func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot
 	var cache spliceCache
 	if memo != nil {
 		cache = make(spliceCache)
-		memo.roots = make(map[string]*functionFacts, len(p.Funcs))
-		for _, f := range p.Funcs {
-			memo.roots[f.Name] = summarize(f)
+		if memo.roots == nil {
+			memo.prepareRoots(p)
+			defer func() { memo.roots = nil }()
 		}
-		defer func() { memo.roots = nil }()
 	}
 	all, allPC := inlineWith(p, cache, cache != nil, hot...)
 	keep := slices.Clone(hot)

@@ -31,10 +31,26 @@ type boundOutput struct {
 func sameSlice[T any](a, b []T) bool { return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0]) }
 
 func (m *searchMemo) factsFor(f ir.Func) *functionFacts {
-	if x := m.roots[f.Name]; x != nil && x.matches(f) {
-		return x
+	if len(f.Code) != 0 {
+		if x := m.roots[&f.Code[0]]; x != nil && x.matches(f) {
+			return x
+		}
 	}
 	return summarize(f)
+}
+
+// Finalists can have different bodies for the same function name.
+// Build one read-only index before starting any exclusion workers.
+// As in placementSummary, shared code alone doesn't prove a match.
+func (m *searchMemo) prepareRoots(programs ...*ir.Program) {
+	m.roots = make(map[*ir.Inst]*functionFacts)
+	for _, p := range programs {
+		for _, f := range p.Funcs {
+			if len(f.Code) != 0 {
+				m.roots[&f.Code[0]] = m.factsFor(f)
+			}
+		}
+	}
 }
 
 // Share only within passes that operate on immutable program variants.

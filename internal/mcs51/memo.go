@@ -38,7 +38,7 @@ type searchMemo struct {
 
 	summaries      sync.Map // First instruction to immutable function summary.
 	summaryBudget  memoBudget
-	roots          map[string]*functionFacts
+	roots          map[*ir.Inst]*functionFacts
 	facts          boundCache
 	scores         scoreBook
 	pressure       sync.Map // spill stage to pressurePaths

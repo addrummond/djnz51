@@ -209,6 +209,50 @@ func TestSurveyAlternate(t *testing.T) {
 	}
 }
 
+func TestParallelSurveyFinalists(t *testing.T) {
+	// Both variants have the same function names. Equal-sized stores must
+	// retain the first image, even when the other search finishes first.
+	program := func(body string) *ir.Program {
+		t.Helper()
+		p, err := ir.Parse([]byte("volatile unsigned char sink; void send(void){" + body + "} void main(void){send();}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first, tied, larger := program("sink=42;"), program("sink=43;"), program("sink=44; sink=45;")
+	build := func(workers int, a, b *ir.Program) Output {
+		t.Helper()
+		m := &searchMemo{survey: true, listing: true, slots: make(chan struct{}, workers-1)}
+		measure := func(p *ir.Program) Output {
+			t.Helper()
+			out, err := m.measureVariant(p, false, nil, nil)
+			if err != nil || out.finalist == nil {
+				t.Fatalf("missing finalist: %v", err)
+			}
+			return out
+		}
+		out := measure(a)
+		if b != nil {
+			out.considerAlternate(measure(b))
+			if out.finalist.alternate == nil {
+				t.Fatal("missing challenger")
+			}
+		}
+		m.survey = false
+		got := m.finishSurvey(out, false)
+		if len(got.Image) == 0 || m.roots != nil {
+			t.Fatal("incomplete search or retained roots")
+		}
+		return got
+	}
+	want := build(1, first, nil)
+	for _, workers := range []int{1, 2, 4} {
+		compareArtifacts(t, build(workers, first, tied), want)
+		compareArtifacts(t, build(workers, larger, first), want)
+	}
+}
+
 func TestStagedRegionBudget(t *testing.T) {
 	for _, budget := range []int{0, 32} {
 		units := surveyUnits(5)
