@@ -216,7 +216,7 @@ type scheduleOp struct {
 // Only implicit ACC and flag accesses are movable among the SFRs.
 // Treat all arithmetic flags as one resource. Parity follows ACC.
 func scheduleEffects(n node, safe byteSet) (r, w byteSet) {
-	if n.kind != instructionNode || n.label != "" || n.inline != nil || n.trap != "" {
+	if n.kind != instructionNode || n.label != "" || n.inline() != nil || n.trap() != "" {
 		return
 	}
 	for _, x := range n.args[:directArgs(n)] {

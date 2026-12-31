@@ -9,7 +9,7 @@ func liveBefore(n node, live byte) byte {
 	reg := func(i int) byte { return (1 << n.args[i]) & 0xfc }
 	switch n.op {
 	case opINLINE:
-		return live | byte(n.inline.reads[0])&0xfc
+		return live | byte(n.inline().reads[0])&0xfc
 	case opLCALL, opCALL:
 		if n.preservesRegisters {
 			return live

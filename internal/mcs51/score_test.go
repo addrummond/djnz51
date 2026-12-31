@@ -197,7 +197,7 @@ func TestScorePhysicalOperands(t *testing.T) {
 	a.Jump("LCALL", "fn")
 	a.Label("fn")
 	a.Emit("PUSH", 0xd0)
-	a.nodes = append(a.nodes, node{op: opINLINE, inline: &inlineCode{data: []byte{0x04}}})
+	a.nodes = append(a.nodes, node{op: opINLINE, extra: &nodeExtra{inline: &inlineCode{data: []byte{0x04}}}})
 	a.Emit("RETI")
 	key, ok := a.scoreKey(map[string]bool{"fn": true})
 	if !ok {
@@ -212,10 +212,10 @@ func TestScorePhysicalOperands(t *testing.T) {
 		func(ns []node) { ns[4].op = opJMP },
 		func(ns []node) { ns[4].caseTest = true },
 		func(ns []node) { ns[4].bitTest = true },
-		func(ns []node) { ns[4].trap = "break" },
-		func(ns []node) { ns[4].inline = &inlineCode{} },
+		func(ns []node) { ns[4].extra = &nodeExtra{trap: "break"} },
+		func(ns []node) { ns[4].extra = &nodeExtra{inline: &inlineCode{}} },
 		func(ns []node) { ns[6].args = []int{0xe0} },
-		func(ns []node) { ns[7].inline = &inlineCode{data: []byte{0x14}} },
+		func(ns []node) { ns[7].extra = &nodeExtra{inline: &inlineCode{data: []byte{0x14}}} },
 	} {
 		b := Asm{nodes: slices.Clone(a.nodes)}
 		edit(b.nodes)

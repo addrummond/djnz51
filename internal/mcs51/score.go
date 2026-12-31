@@ -150,17 +150,17 @@ func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 			buf = binary.AppendVarint(buf, int64(n.org))
 			continue
 		}
-		flags := boolValue(n.trap != "") | boolValue(n.caseTest)<<1 | boolValue(n.bitTest)<<2 |
-			boolValue(n.fixup != nil)<<3 | boolValue(n.inline != nil)<<4
+		flags := boolValue(n.trap() != "") | boolValue(n.caseTest)<<1 | boolValue(n.bitTest)<<2 |
+			boolValue(n.fixup() != nil)<<3 | boolValue(n.inline() != nil)<<4
 		buf = append(buf, byte(n.op), flags)
-		if n.fixup != nil {
-			put(n.fixup.base)
-			buf = binary.AppendVarint(buf, int64(n.fixup.addend))
-			buf = binary.AppendVarint(buf, int64(n.fixup.shift))
+		if fix := n.fixup(); fix != nil {
+			put(fix.base)
+			buf = binary.AppendVarint(buf, int64(fix.addend))
+			buf = binary.AppendVarint(buf, int64(fix.shift))
 		}
-		if n.inline != nil {
-			buf = binary.AppendUvarint(buf, uint64(len(n.inline.data)))
-			buf = append(buf, n.inline.data...)
+		if code := n.inline(); code != nil {
+			buf = binary.AppendUvarint(buf, uint64(len(code.data)))
+			buf = append(buf, code.data...)
 		}
 		buf = binary.AppendUvarint(buf, uint64(len(n.args)))
 		group := -1

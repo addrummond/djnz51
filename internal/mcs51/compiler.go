@@ -951,7 +951,11 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 	for pc := 0; pc < len(f.Code); pc++ {
 		i := f.Code[pc]
 		a.Line(i.Line)
-		a.origin = i.Origin
+		if i.Origin != "" {
+			// The input code is immutable through assembly. Borrow only
+			// nonempty origins, with Line resetting the previous one.
+			a.origin = &f.Code[pc].Origin
+		}
 		if a.multi && i.Optimization != nil {
 			if n := len(a.marks); n == 0 || a.marks[n-1] != i.Optimization {
 				a.marks = append(a.marks, i.Optimization)
@@ -1198,7 +1202,9 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 			}
 			a.jump(opJMP, label(i.Target))
 			a.nodes[len(a.nodes)-1].caseFirst = i.CaseFirst
-			a.nodes[len(a.nodes)-1].trap = i.Trap
+			if i.Trap != "" {
+				a.nodes[len(a.nodes)-1].extra = &nodeExtra{trap: i.Trap}
+			}
 		case ir.OpJz:
 			a.emit(opMOVAD, x)
 			for k := 1; k < demand.need[i.X]; k++ {

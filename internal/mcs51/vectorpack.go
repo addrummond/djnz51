@@ -86,7 +86,7 @@ func (a *Asm) fixTablePointers(entries []ir.AddressInit, m Map) {
 			if page := ramPage(loc.Space); page != 0 {
 				n.args[0] = (a.ramBase(loc) + r.Addend) >> (8 * k) & 255
 			} else {
-				n.fixup = &codeFixup{r.Base, r.Addend, 8 * k}
+				n.extra = &nodeExtra{fixup: &codeFixup{r.Base, r.Addend, 8 * k}}
 			}
 		}
 	}

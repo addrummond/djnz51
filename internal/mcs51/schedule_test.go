@@ -81,7 +81,7 @@ func TestScheduleBarriers(t *testing.T) {
 		{op: opMOVAtR0A}, {op: opMOVXAtDPTRA}, {op: opMOVC},
 		{op: opMOVBITC, args: []int{7}}, {op: opMOVCBIT, args: []int{0xd7}},
 		{op: opNOP}, {op: opPUSH, args: []int{3}}, {op: opINLINE}, {op: opNone},
-		{op: opCLR_A, trap: "assert"}, {op: opJMP, label: "foo"},
+		{op: opCLR_A, extra: &nodeExtra{trap: "assert"}}, {op: opJMP, label: "foo"},
 	} {
 		if _, w := scheduleEffects(op, safe); w != (byteSet{}) {
 			t.Errorf("movable barrier %v", op)

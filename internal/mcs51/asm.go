@@ -35,23 +35,22 @@ const (
 )
 
 type node struct {
-	inline     *inlineCode
-	fixup      *codeFixup
-	kind       nodeKind
-	marker     bool   // Untargeted IR position during register optimization.
-	symbol     uint16 // One-based label ID in a packed page search.
-	ordinal    uint32 // Register-pass symbol ID, then input position during page search.
-	args       []int
-	label      string
-	line       int
-	also       *sourceID
-	origin     string
-	op         opcode
-	localCode  bool   // Keep this statement out of shared helpers and tails.
-	hotReg     bool   // Prioritize promotion inside the selected statement.
-	callLive   byte   // Additional registers live at this call or return.
-	mark       uint32 // One-based optimization ID in the listing sidecar.
-	trap       string
+	extra     *nodeExtra
+	kind      nodeKind
+	marker    bool   // Untargeted IR position during register optimization.
+	symbol    uint16 // One-based label ID in a packed page search.
+	ordinal   uint32 // Register-pass symbol ID, then input position during page search.
+	args      []int
+	label     string
+	line      int
+	also      *sourceID
+	origin    *string
+	op        opcode
+	localCode bool   // Keep this statement out of shared helpers and tails.
+	hotReg    bool   // Prioritize promotion inside the selected statement.
+	callLive  byte   // Additional registers live at this call or return.
+	mark      uint32 // One-based optimization ID in the listing sidecar.
+
 	caseFirst  bool
 	carryLoad  bool
 	shiftMask  byte // Nonzero for synthesized doubling and carry masks.
@@ -64,6 +63,35 @@ type node struct {
 
 	pageEntry          bool // A packed function label with a matching @end marker.
 	preservesRegisters bool // Call restores bank registers, ACC and carry on return.
+}
+
+// Keep uncommon assembler payloads out of every instruction and label.
+// Each payload is immutable after emission and survives copies of the node.
+type nodeExtra struct {
+	inline *inlineCode
+	fixup  *codeFixup
+	trap   string
+}
+
+func (n *node) inline() *inlineCode {
+	if n.extra == nil {
+		return nil
+	}
+	return n.extra.inline
+}
+
+func (n *node) fixup() *codeFixup {
+	if n.extra == nil {
+		return nil
+	}
+	return n.extra.fixup
+}
+
+func (n *node) trap() string {
+	if n.extra == nil {
+		return ""
+	}
+	return n.extra.trap
 }
 
 // Asm is a small, zero-value-ready 8051 assembler.
@@ -83,7 +111,7 @@ type Asm struct {
 	spare        []node
 	currentLine  int
 	multi        bool
-	origin       string
+	origin       *string
 }
 
 // Only a completed emission can release its two alternating arrays.
@@ -176,7 +204,7 @@ func (a *Asm) jump(op opcode, label string, args ...int) {
 func (a *Asm) Line(n int) {
 	a.mark = 0
 	a.currentLine = n
-	a.origin = ""
+	a.origin = nil
 }
 
 func instrSize(n node) int { return n.width() }
@@ -191,8 +219,8 @@ func (n *node) width() int {
 	if n.op == pageSpan {
 		return n.org
 	}
-	if n.inline != nil {
-		return len(n.inline.data)
+	if code := n.inline(); code != nil {
+		return len(code.data)
 	}
 	size := int(instructions[n.op].width)
 	if n.registerDJNZ() {
@@ -290,7 +318,7 @@ func (a *Asm) layoutInto(labels map[string]int, addresses []int, plan *relaxPlan
 					plan.branches = append(plan.branches, branchEdge{from: i})
 				}
 			}
-			if size == 0 && n.inline == nil {
+			if size == 0 && n.inline() == nil {
 				return 0, fmt.Errorf("line %d: unsupported instruction %q", n.line, n.label)
 			}
 			addresses[i] = pc
@@ -494,7 +522,7 @@ func (a *Asm) encode(labels map[string]int, addresses []int) (ihex.Image, map[st
 			continue
 		}
 		addr := addresses[i]
-		if r := n.fixup; r != nil {
+		if r := n.fixup(); r != nil {
 			base, ok := labels[r.base]
 			if !ok {
 				return nil, nil, "", fmt.Errorf("unresolved CODE initializer %s", r.base)
@@ -516,9 +544,9 @@ func (a *Asm) encode(labels map[string]int, addresses []int) (ihex.Image, map[st
 			}
 			image[uint32(at)] = b
 		}
-		if n.inline != nil {
+		if code := n.inline(); code != nil {
 			start := 0
-			for _, end := range n.inline.ends {
+			for _, end := range code.ends {
 				writeRow(&listing, n, addr+start, data[start:end])
 				start = end
 			}
@@ -547,7 +575,7 @@ func writeRow(listing *strings.Builder, n node, addr int, data []byte) {
 		listing.WriteByte(' ')
 	}
 	listingOp := n.op.String()
-	if n.inline != nil {
+	if n.inline() != nil {
 		listingOp = "INLINE " + asm51.Format(data, addr)
 	}
 	if n.op == opCJNEA || n.op == opCJNER {
@@ -594,13 +622,13 @@ func writeRow(listing *strings.Builder, n node, addr int, data []byte) {
 		}
 		listing.WriteByte(']')
 	}
-	if n.origin != "" {
-		fmt.Fprintf(listing, "  ; inlined from %q", n.origin)
+	if n.origin != nil {
+		fmt.Fprintf(listing, "  ; inlined from %q", *n.origin)
 	}
-	if n.trap == ir.HaltTrap {
-		listing.WriteString("  ; " + n.trap)
-	} else if n.trap != "" {
-		listing.WriteString("  ; Trap: " + n.trap)
+	if trap := n.trap(); trap == ir.HaltTrap {
+		listing.WriteString("  ; " + trap)
+	} else if trap != "" {
+		listing.WriteString("  ; Trap: " + trap)
 	}
 	if n.carryLoad {
 		switch n.op {
@@ -642,8 +670,8 @@ func (buf *instructionBuffer) encode(n node, addr int, labels map[string]int) ([
 }
 
 func (buf *instructionBuffer) encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
-	if n.inline != nil {
-		return n.inline.data, nil
+	if code := n.inline(); code != nil {
+		return code.data, nil
 	}
 	badArgs := func(want string) ([]byte, error) {
 		return nil, fmt.Errorf("line %d: %s expects %s", n.line, n.op, want)

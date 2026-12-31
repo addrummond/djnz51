@@ -20,7 +20,7 @@ type assemblyBuffers struct {
 // Estimate space on a 64-bit host, including alignment. Page orders also
 // own address, symbol and label storage. The allowance covers idle buffers
 // only. An active trial's memory is accounted for in workerCount.
-const nodeBytes = 144
+const nodeBytes = 112
 
 func newAssemblyBuffers() *assemblyBuffers {
 	return &assemblyBuffers{available: int(min(256<<20, debug.SetMemoryLimit(-1)/8))}

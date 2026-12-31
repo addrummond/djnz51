@@ -90,7 +90,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 		}
 		switch n.op {
 		case opINLINE:
-			busy[i] |= byte(n.inline.touched[0])
+			busy[i] |= byte(n.inline().touched[0])
 		case opMOVR0A:
 			busy[i] |= 1
 		case opMOVR6A, opXCHR6:
@@ -198,7 +198,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 				}
 				switch v.op {
 				case opINLINE:
-					if v.inline.reads.has(x) {
+					if v.inline().reads.has(x) {
 						free = 0
 					}
 				case opANLDI, opORLDI, opXRLDI:

@@ -17,8 +17,8 @@ func (a *Asm) packPages(dst *Asm) {
 		if n.kind == labelNode && strings.HasPrefix(n.label, "@end.") {
 			targets[n.label[5:]] |= 2
 		}
-		if n.fixup != nil {
-			targets[n.fixup.base] |= 1
+		if fix := n.fixup(); fix != nil {
+			targets[fix.base] |= 1
 		}
 	}
 	dst.nodes = dst.nodes[:0]

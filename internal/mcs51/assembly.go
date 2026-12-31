@@ -72,7 +72,7 @@ func emitAssembly(a *Asm, i ir.Inst, results []ir.Inst, scratch int, slot func(i
 		code.ends = append(code.ends, len(code.data))
 	}
 	a.emit(opINLINE)
-	a.nodes[len(a.nodes)-1].inline = code
+	a.nodes[len(a.nodes)-1].extra = &nodeExtra{inline: code}
 	for _, kind := range []string{"a", "c", "bit", "r", "p", "b", "d"} {
 		for _, v := range block.Bindings {
 			if v.Output < 0 || v.Kind != kind {

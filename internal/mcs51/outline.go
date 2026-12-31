@@ -267,7 +267,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		// Preserve distinct trap addresses for source-level diagnostics.
 		var buf instructionBuffer
 		var encoded []byte
-		if end != "" && n.trap == "" && !n.localCode {
+		if end != "" && n.trap() == "" && !n.localCode {
 			switch n.op {
 			case opLCALL, opJC, opJNC, opJZ, opJNZ, opDJNZR0, opDJNZ, opCJNEA, opCJNER, opJMP, opSJMP, opCJNE:
 				dest, ok := idx[n.label]

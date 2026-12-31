@@ -31,7 +31,7 @@ func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []
 	pinned[0], pinned[1], pinned[255], pinned[0x81] = true, true, true, true
 	for j := range a.nodes {
 		n := &a.nodes[j]
-		if n.localCode || n.fixup != nil || n.longBranch || n.pageBranch || n.via != 0 {
+		if n.localCode || n.fixup() != nil || n.longBranch || n.pageBranch || n.via != 0 {
 			return digest{}, false
 		}
 		switch n.op {
@@ -97,15 +97,15 @@ func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []
 	var next [2]byte
 	for j := range a.nodes {
 		n := &a.nodes[j]
-		flags := boolValue(n.marker) | boolValue(n.trap != "")<<1 | boolValue(n.caseFirst)<<2 |
+		flags := boolValue(n.marker) | boolValue(n.trap() != "")<<1 | boolValue(n.caseFirst)<<2 |
 			boolValue(n.carryLoad)<<3 | boolValue(n.caseTest)<<4 | boolValue(n.bitTest)<<5 |
-			boolValue(n.preservesRegisters)<<6 | boolValue(n.inline != nil)<<7
+			boolValue(n.preservesRegisters)<<6 | boolValue(n.inline() != nil)<<7
 		b = append(b, byte(n.kind), byte(n.op), n.callLive, n.shiftMask, flags)
-		if n.inline != nil {
-			mask(n.inline.reads)
-			mask(n.inline.touched)
-			num(len(n.inline.data))
-			b = append(b, n.inline.data...)
+		if code := n.inline(); code != nil {
+			mask(code.reads)
+			mask(code.touched)
+			num(len(code.data))
+			b = append(b, code.data...)
 		}
 		put(n.label)
 		if n.kind == orgNode {

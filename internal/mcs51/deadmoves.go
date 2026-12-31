@@ -325,7 +325,7 @@ func beforeMove(n node, v, safe byteSet, m Map) (byteSet, bool) {
 	case opINLINE:
 		// Reads include every declared input, even on a conditional path.
 		// Never assume an output is written on every path.
-		v = v.union(n.inline.reads)
+		v = v.union(n.inline().reads)
 	case opLCALL, opCALL:
 		// Byte arguments use R3..R5. Protect all possible incoming
 		// parameter slots and propagate live caller storage across calls.

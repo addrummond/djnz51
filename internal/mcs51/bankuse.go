@@ -60,7 +60,7 @@ func occupiedRegisters(n node) byte {
 	case opCJNER:
 		mask |= 1 << uint(n.args[0])
 	case opINLINE:
-		mask |= byte(n.inline.touched[0] | n.inline.reads[0])
+		mask |= byte(n.inline().touched[0] | n.inline().reads[0])
 	}
 	return mask
 }
@@ -83,7 +83,7 @@ func bankBusy(owners map[string]int, variants ...*Asm) [4]byte {
 func bankOperand(n node) int {
 	switch n.op {
 	case opMOVAD, opMOVDA, opMOVDI, opADD, opADDC, opSUBB, opANL, opORL, opXRL, opINC, opDEC, opDJNZ:
-		if n.fixup == nil {
+		if n.fixup() == nil {
 			return n.args[0]
 		}
 	}
@@ -145,7 +145,7 @@ func storeRun(nodes []node, start, base int) (end, count int) {
 		if n.kind == labelNode && n.marker && n.ordinal == 0 {
 			continue
 		}
-		if n.kind != instructionNode || n.fixup != nil || n.trap != "" || n.op != opMOVDI && n.op != opMOVDA || n.args[0] < base || n.args[0] >= base+8 {
+		if n.kind != instructionNode || n.fixup() != nil || n.trap() != "" || n.op != opMOVDI && n.op != opMOVDA || n.args[0] < base || n.args[0] >= base+8 {
 			break
 		}
 		count++

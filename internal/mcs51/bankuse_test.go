@@ -182,7 +182,7 @@ func TestBankStoreBoundaries(t *testing.T) {
 	if _, n := storeRun(a.nodes, 0, 24); n != 4 {
 		t.Fatalf("crossed branch target: %d stores", n)
 	}
-	a.nodes[1].fixup = &codeFixup{}
+	a.nodes[1].extra = &nodeExtra{fixup: &codeFixup{}}
 	if _, n := storeRun(a.nodes, 0, 24); n != 1 {
 		t.Fatal("crossed code relocation")
 	}

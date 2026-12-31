@@ -37,7 +37,7 @@ func interruptWrites(nodes []node, labels map[string]int, handler string) byteSe
 			}
 			switch n.op {
 			case opINLINE:
-				writes = writes.union(n.inline.touched)
+				writes = writes.union(n.inline().touched)
 			case opRET, opRETI:
 				goto done
 			case opLCALL, opCALL, opJMP, opLJMP, opSJMP, opJZ, opJNZ, opJC, opJNC, opJB, opJNB, opCJNE, opDJNZR0, opDJNZ, opCJNEA, opCJNER:

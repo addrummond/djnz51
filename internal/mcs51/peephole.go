@@ -289,7 +289,7 @@ func reuseDPTR(a *Asm, targets []bool) {
 		n := &a.nodes[i]
 		switch {
 		case n.kind == labelNode && !targets[n.ordinal]:
-		case n.kind != instructionNode || n.inline != nil:
+		case n.kind != instructionNode || n.inline() != nil:
 			known = -1
 		case n.op == opMOVDPTR && n.label == "" && len(n.args) == 1:
 			addr := n.args[0]
