@@ -107,3 +107,18 @@ func TestRefinedLayoutCache(t *testing.T) {
 		compareArtifacts(t, got, want)
 	}
 }
+
+func TestOrderCacheHitSource(t *testing.T) {
+	all := []*routine{{size: 1}, {addr: 1, size: 1}}
+	key := orderKey(all, 0)
+	m := &searchMemo{stats: NewBuildStats(), previous: map[digest][]byte{key: nil}}
+	for range 2 {
+		if m.order(all, 0) {
+			t.Fatal("unexpected move")
+		}
+	}
+	s := m.stats
+	if s.orderKeys.calls.Load() != 2 || s.orderHits.Load() != 2 || s.orderReuse.previous.Load() != 1 || s.orderReuse.local.Load() != 1 {
+		t.Fatal("second lookup should use the local copy")
+	}
+}

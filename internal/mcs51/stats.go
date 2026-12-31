@@ -11,6 +11,8 @@ import (
 // BuildStats is optional. Worker durations include nested stages and overlap
 // across parallel candidates. Wall time and allocations cover the whole build.
 type BuildStats struct {
+	layoutKeys, orderKeys, scoreKeys                         stage
+	layoutReuse, orderReuse, scoreReuse                      cacheReuse
 	pressureSkips, roundSkips                                atomic.Int64
 	probes, matchHits                                        atomic.Int64
 	boundHits, boundMisses                                   atomic.Int64
@@ -26,6 +28,22 @@ type BuildStats struct {
 	preprocess, parse, search, placement, outline, pages stage
 
 	candidates, layoutHits, skipped, orderHits, selectionHits, selections atomic.Int64
+}
+
+// Count the source actually used. Once promoted into the current memo,
+// a repeated lookup of a previous result is a local hit.
+type cacheReuse struct{ local, previous atomic.Int64 }
+
+func (r *cacheReuse) hit(local bool) {
+	if local {
+		r.local.Add(1)
+	} else {
+		r.previous.Add(1)
+	}
+}
+
+func (r *cacheReuse) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string]int64{"local": r.local.Load(), "previous": r.previous.Load()})
 }
 
 type stage struct{ calls, ns atomic.Int64 }
@@ -55,6 +73,12 @@ func (s *BuildStats) Write(w io.Writer) error {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	return json.NewEncoder(w).Encode(map[string]any{
+		"layout_keys":        &s.layoutKeys,
+		"order_keys":         &s.orderKeys,
+		"score_keys":         &s.scoreKeys,
+		"layout_reuse":       &s.layoutReuse,
+		"order_reuse":        &s.orderReuse,
+		"score_reuse":        &s.scoreReuse,
 		"wall_ms":            float64(elapsed) / 1e6,
 		"alloc_bytes":        m.TotalAlloc - s.before.TotalAlloc,
 		"gc_cycles":          m.NumGC - s.before.NumGC,

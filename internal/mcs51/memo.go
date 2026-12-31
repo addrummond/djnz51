@@ -94,7 +94,14 @@ func (m *searchMemo) order(all []*routine, pinned int) bool {
 	if m == nil || m.previous == nil {
 		return orderRoutines(order)
 	}
+	var done func()
+	if m.stats != nil {
+		done = m.stats.orderKeys.measure()
+	}
 	key := orderKey(all, pinned)
+	if done != nil {
+		done()
+	}
 	packed, ok := m.previous[key]
 	current, local := m.orders.Load(key)
 	if local {
@@ -104,6 +111,7 @@ func (m *searchMemo) order(all []*routine, pinned int) bool {
 		if perm, valid := unpackOrder(packed, len(all), pinned); valid {
 			if m.stats != nil {
 				m.stats.orderHits.Add(1)
+				m.stats.orderReuse.hit(local)
 			}
 			if !local {
 				m.saveOrder(key, packed)

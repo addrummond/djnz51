@@ -532,6 +532,13 @@ to stderr. Stage durations in milliseconds are cumulative across workers
 and include nested stages. Allocated bytes count all allocations, including
 reclaimed storage. Use a Go heap profile for live allocations.
 
+The `layout_keys`, `order_keys` and `score_keys` stages measure fingerprint
+construction. The corresponding `*_reuse` counters distinguish results
+read from the project record (`previous`) from results already available
+in this process (`local`). A promoted record counts as local on later hits.
+Layout reuse includes size cutoffs. Score reuse counts matching probe scores
+and bounds even when a bound cannot prune the candidate.
+
 CI runs the 96-channel comparison with `GOMEMLIMIT=512MiB`. This soft
 runtime limit exercises worker selection and garbage collection. Check
 `rss_bytes` separately for process memory. To test a different degree of

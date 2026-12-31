@@ -22,10 +22,22 @@ type savedScore struct {
 
 // Region trials can encounter the same candidate within one build.
 func (b *scoreBook) lookup(k digest) int {
-	if v, ok := b.current.Load(k); ok {
-		return v.(int)
+	return b.lookupScore(k, nil)
+}
+
+// Count matching scores even when the incumbent is too large to prune.
+func (b *scoreBook) lookupScore(k digest, stats *BuildStats) int {
+	v, local := b.current.Load(k)
+	var n int
+	if local {
+		n = v.(int)
+	} else {
+		n = b.previous[k]
 	}
-	return b.previous[k]
+	if stats != nil && n != 0 {
+		stats.scoreReuse.hit(local)
+	}
+	return n
 }
 
 func (b *scoreBook) record(k digest, n int) {
@@ -78,6 +90,16 @@ func (c *immediateClasses) class(group, v int) byte {
 }
 
 var classPool = sync.Pool{New: func() any { return new(immediateClasses) }}
+
+func (m *searchMemo) assemblyKey(a *Asm, eligible map[string]bool, probe *Map) (digest, bool) {
+	if m.stats != nil {
+		defer m.stats.scoreKeys.measure()()
+	}
+	if probe != nil {
+		return a.probeKey(eligible, *probe)
+	}
+	return a.scoreKey(eligible)
+}
 
 func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 	c := classPool.Get().(*immediateClasses)

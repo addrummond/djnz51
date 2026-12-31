@@ -109,14 +109,22 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 		cache = memo.parent
 	}
 	if cache != nil && cache.seeds != nil && len(a.nodes) > 2048/3 {
+		var done func()
+		if cache.stats != nil {
+			done = cache.stats.layoutKeys.measure()
+		}
 		key, cacheable = a.layoutKey()
+		if done != nil {
+			done()
+		}
 		// A refined order is valid only for the same search budget
 		// and size gate. Never use it to score a normal inlining trial.
 		if memo.refineSize != 0 {
 			key = sha256.Sum256(binary.AppendUvarint(append(key[:], boolValue(memo.schedule)), uint64(memo.refineSize)))
 		}
 		plan, ok := cache.seeds[key]
-		if current, hit := cache.layouts.Load(key); hit {
+		current, local := cache.layouts.Load(key)
+		if local {
 			plan, ok = current.(savedLayout), true
 		}
 		if cacheable && ok {
@@ -126,6 +134,7 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 			if cost == nil && limit > 0 && plan.Size >= limit {
 				if cache.stats != nil {
 					cache.stats.skipped.Add(1)
+					cache.stats.layoutReuse.hit(local)
 				}
 				cache.saveLayout(plan)
 				return nil, nil, "", errNoGain
@@ -133,6 +142,7 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 			if img, syms, lst, ok := plan.replayOrder(a, cost); ok {
 				if cache.stats != nil {
 					cache.stats.layoutHits.Add(1)
+					cache.stats.layoutReuse.hit(local)
 				}
 				cache.saveLayout(plan)
 				if cost != nil && limit > 0 && cost.size >= limit {

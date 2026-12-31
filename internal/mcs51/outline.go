@@ -472,11 +472,11 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 		if limit == 0 || memo == nil || memo.scores.previous == nil || len(hot) != 0 || memo.schedule || memo.refineSize != 0 {
 			return build(a, true)
 		}
-		key, ok := a.scoreKey(eligible)
+		key, ok := memo.assemblyKey(a, eligible, nil)
 		if !ok {
 			return build(a, true)
 		}
-		if floor := memo.scores.lookup(key); floor >= limit {
+		if floor := memo.scores.lookupScore(key, memo.stats); floor >= limit {
 			memo.scores.record(key, floor)
 			if memo.stats != nil {
 				memo.stats.rejected.Add(1)

@@ -704,8 +704,8 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 			cost = new(pageCost)
 		}
 		if memo != nil && memo.survey && memo.scores.previous != nil && !registers && extra == 0 && len(hot) == 0 {
-			if key, ok := a.probeKey(eligible, m); ok {
-				if score := memo.scores.lookup(key); score >= 2 {
+			if key, ok := memo.assemblyKey(&a, eligible, &m); ok {
+				if score := memo.scores.lookupScore(key, memo.stats); score >= 2 {
 					memo.scores.record(key, score)
 					hit := &probe{size: score >> 1, overflow: score&1 != 0, rebuild: func() (Output, error) {
 						return memo.emitArguments(original, trial, fixed, hot, upper, borrowed)
@@ -715,7 +715,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 				// A validated loss can answer a tighter stack comparison.
 				// It cannot supply an exact score for an unrestricted probe.
 				floorKey := stackBoundKey(key)
-				if cost != nil && limit > 0 && memo.scores.lookup(floorKey) >= limit {
+				if cost != nil && limit > 0 && memo.scores.lookupScore(floorKey, memo.stats) >= limit {
 					return Output{Map: m}, errNoGain
 				}
 				defer func() {
