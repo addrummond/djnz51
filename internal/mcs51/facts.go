@@ -98,31 +98,69 @@ func (x *functionFacts) matches(f ir.Func) bool {
 // Keep a separate digest for the build-local plan and never modify the
 // caller's shared instruction slice.
 type selectionScratch struct {
-	code []ir.Inst
-	refs []byte
+	code, refs []byte
 }
 
 var selectionBuffers = sync.Pool{New: func() any { return new(selectionScratch) }}
 
 func (x *functionFacts) selectionKeys(f ir.Func) {
 	b := selectionBuffers.Get().(*selectionScratch)
-	b.code = append(b.code[:0], f.Code...)
-	b.refs = slices.Grow(b.refs[:0], len(f.Code))
-	for j := range b.code {
-		b.refs = binary.AppendVarint(b.refs, int64(b.code[j].Line))
-		b.code[j].Line = 0
+	b.code = slices.Grow(b.code[:0], len(f.Code)*16)
+	b.refs = slices.Grow(b.refs[:0], len(f.Code)*2)
+	for j := range f.Code {
+		i := &f.Code[j]
+		b.refs = binary.AppendVarint(b.refs, int64(i.Line))
+		b.code = appendSelectionInst(b.code, i)
 	}
-	f.Code = b.code
 	x.sources = sha256.Sum256(b.refs)
+	// The header still uses the complete typed JSON representation. Its
+	// terminating newline separates it from the instruction sequence.
+	f.Code = nil
 	h := sha256.New()
 	if err := json.NewEncoder(h).Encode(f); err != nil {
 		panic(err)
 	}
+	h.Write(b.code)
 	h.Sum(x.key[:0])
-	clear(b.code)
-	if cap(b.code) <= 4096 {
+	if cap(b.code)+cap(b.refs) <= 4<<20 {
 		selectionBuffers.Put(b)
 	}
+}
+
+// Encode the common instruction fields without reflection or a copy of
+// the whole IR. Length prefixes make names and operands self-delimiting.
+// Uncommon instructions retain the full encoding, except for the source ID.
+func appendSelectionInst(buf []byte, i *ir.Inst) []byte {
+	if i.Region != nil || i.Assembly != nil || i.Atomic != nil || i.Label != nil || i.AssertionMessage != "" || i.Trap != "" || i.Bases != nil {
+		v := *i
+		v.Line = 0
+		data, err := json.Marshal(v)
+		if err != nil {
+			panic(err)
+		}
+		buf = binary.AppendUvarint(append(buf, 0xff), uint64(len(data)))
+		return append(buf, data...)
+	}
+	flags := boolValue(i.VAArg) | boolValue(i.Volatile)<<1 | boolValue(i.IntToPtr)<<2 | boolValue(i.WideIndex)<<3 | boolValue(i.FastShift)<<4 | boolValue(i.DepthLimit)<<5 | boolValue(i.CaseFirst)<<6
+	buf = append(buf, flags, byte(i.Op))
+	buf = binary.AppendVarint(buf, int64(i.Dst))
+	buf = binary.AppendVarint(buf, int64(i.X))
+	buf = binary.AppendVarint(buf, int64(i.Y))
+	buf = binary.AppendUvarint(buf, i.Value)
+	buf = binary.AppendVarint(buf, int64(i.Target))
+	buf = binary.AppendVarint(buf, int64(i.Trips))
+	buf = binary.AppendUvarint(buf, uint64(len(i.Name)))
+	buf = append(buf, i.Name...)
+	buf = binary.AppendUvarint(buf, uint64(len(i.Origin)))
+	buf = append(buf, i.Origin...)
+	if i.Args == nil {
+		return append(buf, 0)
+	}
+	buf = binary.AppendUvarint(buf, uint64(len(i.Args))+1)
+	for _, arg := range i.Args {
+		buf = binary.AppendVarint(buf, int64(arg))
+	}
+	return buf
 }
 
 func summarize(f ir.Func) *functionFacts {

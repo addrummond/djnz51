@@ -1,8 +1,10 @@
 package mcs51
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -188,5 +190,50 @@ func TestClosedSelectionWindow(t *testing.T) {
 	call.Args[0] = call.Args[1]
 	if closed(code) {
 		t.Fatal("duplicated use")
+	}
+}
+
+// Every field used by the previous typed JSON fingerprint must still
+// distinguish instructions. Adding a field should force a key audit.
+func TestSelectionInstructionFields(t *testing.T) {
+	base := ir.Inst{Op: ir.OpConst}
+	before := appendSelectionInst(nil, &base)
+	typ := reflect.TypeOf(base)
+	for j := range typ.NumField() {
+		field := typ.Field(j)
+		if !field.IsExported() || field.Tag.Get("json") == "-" {
+			continue
+		}
+		v := base
+		f := reflect.ValueOf(&v).Elem().Field(j)
+		switch f.Kind() {
+		case reflect.Pointer:
+			f.Set(reflect.New(f.Type().Elem()))
+		case reflect.Slice:
+			f.Set(reflect.MakeSlice(f.Type(), 1, 1))
+		case reflect.String:
+			f.SetString("x")
+		case reflect.Int:
+			f.SetInt(-1)
+		case reflect.Uint8, reflect.Uint64:
+			f.SetUint(2)
+		case reflect.Bool:
+			f.SetBool(true)
+		default:
+			t.Fatalf("unrecognized instruction field %s", field.Name)
+		}
+		if bytes.Equal(before, appendSelectionInst(nil, &v)) != (field.Name == "Line") {
+			t.Errorf("wrong key dependency on %s", field.Name)
+		}
+	}
+	v := ir.Inst{Op: ir.OpCall, Name: "f", Args: []int{42}, Bases: []string{"array"}}
+	key := appendSelectionInst(nil, &v)
+	v.Line++
+	if !bytes.Equal(key, appendSelectionInst(nil, &v)) {
+		t.Error("source number included in fallback")
+	}
+	v.Args[0]++
+	if bytes.Equal(key, appendSelectionInst(nil, &v)) {
+		t.Error("argument lost in fallback")
 	}
 }
