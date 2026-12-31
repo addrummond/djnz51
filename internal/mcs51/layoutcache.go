@@ -63,10 +63,9 @@ func (a *Asm) layoutKey() (digest, bool) {
 		flush()
 		buf = append(buf, byte(n.kind))
 		buf = binary.AppendVarint(buf, int64(n.org))
-		for _, s := range []string{op.String(), n.label} {
-			buf = binary.AppendUvarint(buf, uint64(len(s)))
-			buf = append(buf, s...)
-		}
+		buf = append(buf, byte(op))
+		buf = binary.AppendUvarint(buf, uint64(len(n.label)))
+		buf = append(buf, n.label...)
 	}
 	flush()
 	return sha256.Sum256(buf), true

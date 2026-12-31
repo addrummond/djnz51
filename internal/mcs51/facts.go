@@ -94,12 +94,13 @@ func (x *functionFacts) matches(f ir.Func) bool {
 
 func summarize(f ir.Func) *functionFacts {
 	x := &functionFacts{fn: f, registers: summarizeRegisters(f)}
-	// Func contains only JSON-encodable types.
-	data, err := json.Marshal(f)
-	if err != nil {
+	// Stream the complete typed function into its digest. The encoder
+	// owns the temporary encoding, including its terminating newline.
+	h := sha256.New()
+	if err := json.NewEncoder(h).Encode(f); err != nil {
 		panic(err)
 	}
-	x.key = sha256.Sum256(data)
+	h.Sum(x.key[:0])
 	x.boundsKey = boundProgramKey(f)
 	for _, i := range f.Code {
 		if name := boundInput(f.Name, i); name != "" {
@@ -215,7 +216,7 @@ type savedFact struct {
 // wiring. Source IDs can all move when a preceding function grows.
 func boundProgramKey(f ir.Func) digest {
 	var scratch [1024]byte
-	buf := scratch[:0]
+	buf := append(scratch[:0], "bounds-v2"...)
 	put := func(n int) { buf = binary.AppendVarint(buf, int64(n)) }
 	name := func(s string) { put(len(s)); buf = append(buf, s...) }
 	name(f.Name)
@@ -224,7 +225,7 @@ func boundProgramKey(f ir.Func) digest {
 		buf = append(buf, byte(t))
 	}
 	for _, i := range f.Code {
-		name(i.Op.String())
+		buf = append(buf, byte(i.Op))
 		name(i.Name)
 		put(i.Dst)
 		put(i.X)

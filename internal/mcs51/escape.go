@@ -106,7 +106,7 @@ func (o overlays) descendantUses(f ir.Func, uses map[string]*lifetime, c *captur
 		if v == nil || v.owner == f.Name {
 			continue
 		}
-		sites := o.graph.sites[v.owner][f.Name]
+		sites := o.graph.sitesFor(v.owner)[f.Name]
 		if len(sites) == 0 || i.Op == ir.OpAddr && c.summary(f.Name).temps[i.Dst] {
 			v.exposed = true
 			continue

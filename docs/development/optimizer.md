@@ -656,7 +656,10 @@ On a miss, djnz51 parses and links all units before considering reuse.
 * The initial inlining pass caches substitutions within a budget equal
   to the input program's IR instruction count. A worker can reuse a
   substitution when the call site and callee body both match the cached
-  versions. Once a worker makes a private copy of a caller it can splice
+  versions. A single-site helper remembers the index of its caller.
+  If that caller is inlined, the index chain leads to its current owner.
+  Function indices stay stable until the final compaction.
+  Once a worker makes a private copy of a caller it can splice
   more helpers into that copy. Each alternative builds its own source
   mapping.
 * For images above 2 KiB the page optimizer tries permutations to make
@@ -853,6 +856,24 @@ excluding recursive and speed-directed programs. A register allocation
 probe on the unexpanded program supplies the DATA budget for loop
 expansion. The winner must still satisfy any pointer narrowing assumptions.
 
+For several statement-level speed choices, the initial survey prices
+every applicable rewrite. Subsequent trials defer rewrites more than
+128 occupied bytes behind that baseline. New rewrites, failed probes and
+table specializations stay in contention. The compiler restores the full
+survey if the best probe moves by more than 32 bytes, fails to link or
+overflows flash, or if the finished image fails to fit. This heuristic
+can miss a rewrite whose relative cost improves sharply while the leading
+probe stays close. The shortlist lasts for one region search.
+
+Before trying a sequence of changes with a limited first region, the
+compiler checks that first estimate with scheduled code and ranked
+register promotion. It reapplies the winning program and loop rewrites
+to the edited IR, using the baseline DATA limit, surviving functions and
+stack choices. A predicted budget overrun triggers a new ranking.
+Only fully linked images determine the actual speed gain and budget
+charge. These links recompute placement, pointer width and register
+allocation for the current program.
+
 Region trials share assembly cost bounds and survey results within a
 build. The compiler checks completed trials first, then the saved project
 record. Survey links can compare validated page layouts using the byte
@@ -940,8 +961,12 @@ call graph and local declarations even when placement lifts locals out
 of DATA frames. Within a placement candidate, each spill adds whole
 objects. The planner recomputes lifetimes for the function gaining
 objects and reuses the others, including the calls through which a
-descendant may run while each object is live.
-Scalar frame slots retain their block-level sharing.
+descendant may run while each object is live. The call graph stores
+direct edges. The planner computes descendant call sites only for owners
+that need them and counts each site once even if several paths reach the
+same descendant. An indexed load following an indexed store can trigger
+whole-program write analysis. Scalar frame slots retain their block-level
+sharing.
 
 If the call path still exceeds direct RAM after ordinary spills, the
 [allocator](../../internal/mcs51/pressure.go) moves private scalar

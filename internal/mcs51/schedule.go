@@ -374,7 +374,7 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 				end = "@end." + n.label
 			} else if n.label == end {
 				end = ""
-			} else if sourceMarker(n, targets, eligible) {
+			} else if sourceMarker(n.label, targets, eligible) {
 				continue
 			}
 		}

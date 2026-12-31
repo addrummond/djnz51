@@ -47,32 +47,38 @@ func forwardRegisters(a *Asm) {
 	live := registerLiveness(a, refs.positions, nil)
 	out := a.nodes[:0]
 	older, prev := -1, -1
-	for i, n := range a.nodes {
+	// Until the first deletion the output already occupies its final
+	// position. Avoid copying the entire node on unchanged sweeps.
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.kind != instructionNode {
 			if n.kind != labelNode || refs.targets[n.ordinal] {
 				older, prev = -1, -1
 			}
-			out = append(out, n)
-			continue
-		}
-		if older >= 0 && foldRegisterSetup(out[older], out[prev], &n, live[i+1], a.multi) {
-			out = append(out[:older], out[older+1:]...)
-			prev--
-			if n.op == opADDI {
-				out = append(out[:prev], out[prev+1:]...)
-				prev = -1
+		} else {
+			if older >= 0 && foldRegisterSetup(&out[older], &out[prev], n, live[i+1], a.multi) {
+				out = append(out[:older], out[older+1:]...)
+				prev--
+				if n.op == opADDI {
+					out = append(out[:prev], out[prev+1:]...)
+					prev = -1
+				}
+				older = -1
 			}
-			older = -1
-		}
-		if prev >= 0 && foldRegisterMove(&out[prev], n, live[i+1]) {
-			if out[prev].op == opNone {
-				out = append(out[:prev], out[prev+1:]...)
-				older, prev = -1, -1
+			if prev >= 0 && foldRegisterMove(&out[prev], n, live[i+1]) {
+				if out[prev].op == opNone {
+					out = append(out[:prev], out[prev+1:]...)
+					older, prev = -1, -1
+				}
+				continue
 			}
-			continue
+			older, prev = prev, len(out)
 		}
-		older, prev = prev, len(out)
-		out = append(out, n)
+		if len(out) == i {
+			out = a.nodes[:i+1]
+		} else {
+			out = append(out, *n)
+		}
 	}
 	a.nodes = out
 }
@@ -80,7 +86,7 @@ func forwardRegisters(a *Asm) {
 // Normalize inputs before matching shared sequences. A register copied
 // just for a single read can be bypassed across independent setup. When
 // an immediate and A are added, let ADD consume the immediate directly.
-func foldRegisterSetup(first, setup node, read *node, live byte, multi bool) bool {
+func foldRegisterSetup(first, setup, read *node, live byte, multi bool) bool {
 	if first.op != opMOVRD && first.op != opMOVRA {
 		return false
 	}
@@ -109,13 +115,13 @@ func foldRegisterSetup(first, setup node, read *node, live byte, multi bool) boo
 			read.args = []int{0}
 		}
 		if multi {
-			read.mergeSources(setup)
+			read.mergeSources(*setup)
 		}
 	default:
 		return false
 	}
 	if multi {
-		read.mergeSources(first)
+		read.mergeSources(*first)
 	}
 	return true
 }
@@ -123,7 +129,7 @@ func foldRegisterSetup(first, setup node, read *node, live byte, multi bool) boo
 // Fold two moves through one register, preserving the source read and
 // destination write. A store followed by an accumulator reload needs
 // neither instruction when the register dies at the reload.
-func foldRegisterMove(p *node, n node, live byte) bool {
+func foldRegisterMove(p, n *node, live byte) bool {
 	if p.op != opMOVRA && p.op != opMOVRD && p.op != opMOVRI {
 		return false
 	}

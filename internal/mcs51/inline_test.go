@@ -310,3 +310,34 @@ func TestRepairAssemblyOutputs(t *testing.T) {
 	}
 	runStorage(t, src, out, inputs, want)
 }
+
+func TestInlineMovedCaller(t *testing.T) {
+	p, err := ir.Parse([]byte(`
+	volatile unsigned char v;
+	void leaf(){v=1;}
+	void inner(){leaf();v=2;}
+	void outer(){inner();v=3;}
+	void main(){outer();v=4;}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Merge inner into outer and then outer into main before visiting leaf.
+	byName := map[string]ir.Func{}
+	for _, f := range p.Funcs {
+		byName[f.Name] = f
+	}
+	p.Funcs = []ir.Func{byName["inner"], byName["outer"], byName["leaf"], byName["main"]}
+	q, pcs := inlineOnce(p)
+	if len(q.Funcs) != 1 || q.Funcs[0].Name != "main" || len(pcs) != len(byName["main"].Code) {
+		t.Fatal("nested splice lost the caller or main PC mapping")
+	}
+	var values []uint64
+	for _, i := range q.Funcs[0].Code {
+		if i.Op == ir.OpConst {
+			values = append(values, i.Value)
+		}
+	}
+	if !reflect.DeepEqual(values, []uint64{1, 2, 3, 4}) {
+		t.Fatalf("inlined constants: %v", values)
+	}
+}

@@ -120,8 +120,12 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 	if err != nil {
 		return Map{}, nil, nil, err
 	}
-	widths := map[string]int{}
-	volatile := map[string]bool{}
+	locals := 0
+	for j := range p.Funcs {
+		locals += len(p.Funcs[j].Locals)
+	}
+	widths := make(map[string]int, len(p.Globals))
+	volatile := make(map[string]bool, len(p.Globals)+locals)
 	for _, g := range p.Globals {
 		widths[g.Name] = width(g.Type)
 		volatile[g.Name] = g.Volatile
@@ -196,7 +200,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 			return Map{}, nil, nil, fmt.Errorf("%w: %w", errPlacement, err)
 		}
 		over.expand(r)
-		locations := map[string]place.Location{}
+		locations := make(map[string]place.Location, len(p.Registers)+len(p.Globals)+locals)
 		for name, reg := range p.Registers {
 			space := place.SFR
 			if reg.Bit {
@@ -213,7 +217,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 				}
 			}
 		}
-		plans := map[string]plan{}
+		plans := make(map[string]plan, len(p.Funcs))
 		for _, f := range p.Funcs {
 			// Local addresses depend on frame sizes, but their access
 			// instructions are known before assigning frame bases.
@@ -351,7 +355,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 		if err := over.check(objects, r); err != nil {
 			return Map{}, nil, nil, err
 		}
-		if err := checkStorage(p, m, all); err != nil {
+		if err := checkStorageFrames(p, m, all, frames); err != nil {
 			return Map{}, nil, nil, err
 		}
 		return m, frames, plans, nil
@@ -361,6 +365,10 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 
 // Independently audit physical aliases and call edges before emitting code.
 func checkStorage(p *ir.Program, m Map, objects []place.Object) error {
+	return checkStorageFrames(p, m, objects, nil)
+}
+
+func checkStorageFrames(p *ir.Program, m Map, objects []place.Object, frames map[string]frame) error {
 	used := make([]byte, 256+m.Device().AllocatableXDATA())
 	for _, irq := range m.Interrupts {
 		if irq.Bank < 0 || irq.Bank > 3 || 8*(irq.Bank+1) > m.Placement.DirectEnd {
@@ -416,7 +424,15 @@ func checkStorage(p *ir.Program, m Map, objects []place.Object) error {
 			return fmt.Errorf("unsafe frame for %s", f.Name)
 		}
 		last := m.FrameBase[f.Name]
-		parts := frameParts(f)
+		// Block liveness depends only on the function. Check actual
+		// addresses against the same immutable local group requirements.
+		var parts map[string]localPart
+		if len(f.Locals) > 0 {
+			parts = frames[f.Name].parts
+			if parts == nil {
+				parts = frameParts(f)
+			}
+		}
 		for _, l := range f.Locals {
 			loc := m.Locations[l.Name]
 			part := parts[l.Name]

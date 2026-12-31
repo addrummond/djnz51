@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/addrummond/djnz51/internal/ir"
@@ -312,4 +313,42 @@ func TestSurveyStackEligibility(t *testing.T) {
 	if err != nil || canRaiseStack(out.Map) || out.size() <= 1 {
 		t.Fatalf("unspilled lower stack must survive cutoff: size %d, %v", out.size(), err)
 	}
+}
+
+func TestRegionSurveyReuse(t *testing.T) {
+	// Distinct programs let the test change the order and membership of
+	// the survey independently of which IR rewrites happen to fire.
+	far, near, winner, newcomer := &ir.Program{}, &ir.Program{}, &ir.Program{}, &ir.Program{}
+	variants := []programVariant{{"far", far}, {"near", near}, {"winner", winner}}
+	m := &searchMemo{survey: true, regions: new(regionSurvey)}
+	var calls atomic.Int32
+	sizes := map[*ir.Program]int{far: 1129, near: 1128, winner: 1000, newcomer: 1010}
+	run := func(want string, n int32) {
+		t.Helper()
+		calls.Store(0)
+		best, err := m.compareVariants(variants, Output{}, Output{}, func(p *ir.Program) (Output, error) {
+			calls.Add(1)
+			size := sizes[p]
+			if size == 0 {
+				return Output{}, errPlacement
+			}
+			return Output{probe: &probe{size: size, overflow: size > 8192}, finalist: &finalist{p: p}}, nil
+		})
+		if err != nil || best.finalist == nil || best.finalist.family != want || calls.Load() != n {
+			t.Fatalf("got %+v, %v in %d probes, want %s in %d", best.finalist, err, calls.Load(), want, n)
+		}
+	}
+	run("winner", 3)
+	variants = []programVariant{{"new", newcomer}, {"far", far}, {"winner", winner}, {"near", near}}
+	sizes[winner] = 1032
+	run("new", 3)
+	// A large shift, a flash overflow or failed placement must restore
+	// the deferred contender, retaining input order on a tie.
+	sizes[newcomer] = 1100
+	sizes[winner], sizes[far] = 1033, 1033
+	run("far", 4)
+	sizes[newcomer], sizes[winner], sizes[near] = 8200, 8200, 8200
+	run("far", 4)
+	sizes[newcomer], sizes[winner], sizes[near] = 0, 0, 0
+	run("far", 4)
 }

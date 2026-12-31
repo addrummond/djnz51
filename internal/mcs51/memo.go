@@ -22,6 +22,7 @@ type searchMemo struct {
 	stats                     *BuildStats
 	deferWordArithmetic       bool // Price word arithmetic separately on the winning graph.
 	upperFirst                atomic.Bool
+	regions                   *regionSurvey
 	survey                    bool // Compare probes before optimizing the winning program.
 	slots                     chan struct{}
 	exactRAM                  bool // Only set for the placement failure retry.

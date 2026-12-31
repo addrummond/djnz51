@@ -30,70 +30,94 @@ func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (
 	// Retaining every intermediate version of a growing caller can
 	// consume quadratic space. Budget cached splices by input IR size.
 	budget := 0
-	count := map[string]int{}
-	for _, f := range p.Funcs {
-		budget += len(f.Code)
-		for _, i := range f.Code {
-			if i.Op == ir.OpCall {
-				count[i.Name]++
+	// A splice moves each nested call into its caller without changing
+	// its multiplicity. Keep stable indices until the final compaction
+	// and follow merged callers instead of rescanning the whole program.
+	callers := make(map[string]int, len(p.Funcs)) // index+1, or -1 for multiple sites
+	owner := make([]int, len(p.Funcs))
+	for j := range p.Funcs {
+		owner[j] = j
+		code := p.Funcs[j].Code
+		budget += len(code)
+		for k := range code {
+			if code[k].Op == ir.OpCall {
+				name := code[k].Name
+				if callers[name] == 0 {
+					callers[name] = j + 1
+				} else {
+					callers[name] = -1
+				}
 			}
 		}
 	}
-	// Each splice preserves the number of references to every other
-	// function, including calls inside the transplanted body.
 	q := *p
 	q.Funcs = slices.Clone(p.Funcs)
-	private := map[string]bool{}
-	for _, original := range p.Funcs {
-		if semihostFunction(original, "__c2_trap") || slices.Contains(keep, original.Name) || original.Name == "main" || count[original.Name] != 1 ||
+	type spliceState struct{ changed, private bool }
+	edits := make([]spliceState, len(p.Funcs))
+	changed := false
+	for idx, original := range p.Funcs {
+		site := callers[original.Name]
+		if site <= 0 || semihostFunction(original, "__c2_trap") || slices.Contains(keep, original.Name) || original.Name == "main" ||
 			original.Ret != ir.Void || len(original.Params) != 0 {
 			continue
 		}
-		idx := slices.IndexFunc(q.Funcs, func(f ir.Func) bool { return f.Name == original.Name })
-		callee := q.Funcs[idx]
-		for j, caller := range q.Funcs {
-			pc := slices.IndexFunc(caller.Code, func(i ir.Inst) bool {
-				return i.Op == ir.OpCall && i.Name == callee.Name
-			})
-			if pc < 0 || idx == j {
-				continue
-			}
-			key := spliceKey{&caller.Code[pc], &callee.Code[0]}
-			result, hit := cache[key]
-			if !hit {
-				result = spliceVoid(caller, pc, callee, private[caller.Name])
-				if record && len(result.Code) <= budget {
-					budget -= len(result.Code)
-					cache[key] = result
-				}
-			}
-			private[caller.Name] = !record && !hit
-			q.Funcs[j] = result
-			if caller.Name == "main" {
-				if mainPC == nil {
-					mainPC = make([]int, len(caller.Code))
-					for k := range mainPC {
-						mainPC[k] = k
-					}
-				}
-				for k, old := range mainPC {
-					if old > pc {
-						mainPC[k] += len(q.Funcs[j].Code) - len(caller.Code)
-					}
-				}
-			}
-			q.Funcs = slices.Delete(q.Funcs, idx, idx+1)
-			break
+		j := site - 1
+		for owner[j] != j {
+			owner[j] = owner[owner[j]]
+			j = owner[j]
 		}
+		if j == idx {
+			continue
+		}
+		caller, callee := q.Funcs[j], q.Funcs[idx]
+		pc := slices.IndexFunc(caller.Code, func(i ir.Inst) bool { return i.Op == ir.OpCall && i.Name == callee.Name })
+		if pc < 0 {
+			continue
+		}
+		key := spliceKey{&caller.Code[pc], &callee.Code[0]}
+		result, hit := cache[key]
+		if !hit {
+			result = spliceVoid(caller, pc, callee, edits[j].private)
+			if record && len(result.Code) <= budget {
+				budget -= len(result.Code)
+				cache[key] = result
+			}
+		}
+		changed = true
+		edits[j] = spliceState{true, !record && !hit}
+		q.Funcs[j] = result
+		if caller.Name == "main" {
+			if mainPC == nil {
+				mainPC = make([]int, len(caller.Code))
+				for k := range mainPC {
+					mainPC[k] = k
+				}
+			}
+			for k, old := range mainPC {
+				if old > pc {
+					mainPC[k] += len(q.Funcs[j].Code) - len(caller.Code)
+				}
+			}
+		}
+		owner[idx] = j
 	}
-	if len(private) == 0 {
+	if !changed {
 		return p, nil
 	}
+	kept := q.Funcs[:0]
+	for i := range q.Funcs {
+		if owner[i] == i {
+			edits[len(kept)] = edits[i]
+			kept = append(kept, q.Funcs[i])
+		}
+	}
+	clear(q.Funcs[len(kept):])
+	q.Funcs = kept
 	// Repair only the final splices. Intermediate bodies in the cache
 	// stay immutable and a nested expansion can share one spill pool.
 	for j := range q.Funcs {
 		f := &q.Funcs[j]
-		if _, changed := private[f.Name]; !changed {
+		if !edits[j].changed {
 			continue
 		}
 		if mapping := f.RepairLifetimes(); mapping != nil && f.Name == "main" {

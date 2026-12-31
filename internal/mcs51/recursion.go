@@ -2,6 +2,7 @@ package mcs51
 
 import (
 	"errors"
+
 	"github.com/addrummond/djnz51/internal/ir"
 )
 
@@ -57,11 +58,18 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 		// change the greedy inlining path. Compare both forms on the
 		// same graph once inlining is complete.
 		memo.deferWordArithmetic = true
-		memo.survey = true
-		out, err := memo.comparePrograms(p, q, trial)
-		memo.survey = false
-		if err == nil {
-			staged = memo.finishSurvey(out, trial)
+		for {
+			memo.survey = true
+			out, err := memo.comparePrograms(p, q, trial)
+			memo.survey = false
+			if err == nil {
+				staged = memo.finishSurvey(out, trial)
+			}
+			if staged.Image != nil && fitsFlash(staged) || memo.regions == nil || !memo.regions.reduced {
+				break
+			}
+			// Retry the complete staged search before falling back to full searches.
+			memo.regions = nil
 		}
 		memo.deferWordArithmetic = false
 		if staged.Image != nil && fitsFlash(staged) {
@@ -114,69 +122,59 @@ func (memo *searchMemo) comparePrograms(p, q *ir.Program, trial bool) (Output, e
 	}
 	// Survey variants share the same placement budget. Full searches
 	// also own mutable inlining summaries and run one variant at a time.
-	variants := []*ir.Program{q}
-	if shared := q.ShareDefinitions(); shared != q {
-		if err := shared.Verify(); err != nil {
-			return Output{}, err
-		}
-		variants = append(variants, shared)
-	}
-	variants = append(variants, memo.tableVariants(q, trial)...)
-	if compact := bits.ByteArguments(); compact != bits {
-		variants = append(variants, compact)
-	}
-	if fields, err := bits.FoldFields(); err != nil {
+	variants, err := memo.programVariants(q, bits, trial)
+	if err != nil {
 		return Output{}, err
-	} else if fields != bits {
-		variants = append(variants, fields)
 	}
-	if loops := bits.OptimizeLoopValues(); loops != bits {
-		variants = append(variants, loops)
-	}
-	if bits != q {
-		variants = append(variants, bits)
-	}
-	if dispatch, err := bits.OptimizeDispatch(); err != nil {
-		return Output{}, err
-	} else if dispatch != bits {
-		variants = append(variants, dispatch)
-	}
-	if fused := bits.FuseDivMod(); fused != bits {
-		variants = append(variants, fused)
-		if joined := fused.InlineValues(); joined != fused {
-			variants = append(variants, joined)
-		}
-	}
-	if joined := bits.InlineValues(); joined != bits {
-		variants = append(variants, joined)
-	}
-	// Prove independence within each definition before copying its body.
-	// Price the extra live values both with and without helper inlining.
-	if reuse := q.ReuseRestrictedLoads(); reuse != q {
-		variants = append(variants, reuse)
-		if joined := reuse.InlineValues(); joined != reuse {
-			variants = append(variants, joined)
-		}
-	}
+	return memo.compareVariants(variants, base, budget, build)
+}
+
+func (memo *searchMemo) compareVariants(variants []programVariant, base, budget Output, build func(*ir.Program) (Output, error)) (Output, error) {
+	var plan *regionSurvey
 	limit := 1
 	if memo != nil && memo.survey {
 		limit = len(variants)
+		plan = memo.regions
 	}
 	results := make([]Output, len(variants))
 	failures := make([]error, len(variants))
-	memo.parallel(len(variants), limit, func(i int) {
-		results[i], failures[i] = buildCandidate(variants[i], budget, build)
-	})
-	best, err := results[0], failures[0]
-	for i := 1; i < len(results); i++ {
-		if failures[i] == nil && (err != nil || compareImages(results[i], best) < 0) {
-			best, err = results[i], nil
+	var err error
+	var best Output
+	var pending, deferred []int
+	for i, v := range variants {
+		if plan != nil && plan.skip[v.family] {
+			deferred = append(deferred, i)
+			failures[i] = errNoGain
+		} else {
+			pending = append(pending, i)
 		}
 	}
-	if (base.Image != nil || base.probe != nil) && (err != nil || compareImages(base, best) < 0) {
-		best, err = base, nil
+	run := func(indices []int) {
+		memo.parallel(len(indices), limit, func(j int) {
+			i := indices[j]
+			results[i], failures[i] = buildCandidate(variants[i].p, budget, build)
+			if f := results[i].finalist; f != nil {
+				f.family = variants[i].family
+			}
+		})
+		best, err = results[0], failures[0]
+		for i := 1; i < len(results); i++ {
+			if failures[i] == nil && (err != nil || compareImages(results[i], best) < 0) {
+				best, err = results[i], nil
+			}
+		}
+		if (base.Image != nil || base.probe != nil) && (err != nil || compareImages(base, best) < 0) {
+			best, err = base, nil
+		}
 	}
-
+	run(pending)
+	if plan != nil {
+		plan.reduced = len(deferred) > 0
+		if plan.reduced && (err != nil || !plan.close(best)) {
+			run(deferred)
+			plan.reduced = false
+		}
+	}
 	if err == nil && memo != nil && memo.survey && best.finalist != nil {
 		for i, other := range results {
 			if failures[i] == nil {
@@ -184,6 +182,15 @@ func (memo *searchMemo) comparePrograms(p, q *ir.Program, trial bool) (Output, e
 			}
 		}
 		best.considerAlternate(base)
+		if plan != nil && plan.skip == nil && fitsFlash(best) {
+			plan.size = best.size()
+			plan.skip = make(map[string]bool)
+			for i, v := range variants {
+				if v.family != "table" && failures[i] == nil && results[i].size() > plan.size+4*surveyWindow {
+					plan.skip[v.family] = true
+				}
+			}
+		}
 	}
 	return best, err
 }
@@ -249,4 +256,60 @@ func reportDepth(p *ir.Program, build func(*ir.Program) (Output, error)) (Output
 		}
 	}
 	return out, err
+}
+
+type programVariant struct {
+	family string
+	p      *ir.Program
+}
+
+func (memo *searchMemo) programVariants(q, bits *ir.Program, trial bool) ([]programVariant, error) {
+	variants := []programVariant{{"evaluated", q}}
+	add := func(name string, p *ir.Program) { variants = append(variants, programVariant{name, p}) }
+	if shared := q.ShareDefinitions(); shared != q {
+		if err := shared.Verify(); err != nil {
+			return nil, err
+		}
+		add("shared", shared)
+	}
+	for _, t := range memo.tableVariants(q, trial) {
+		add("table", t)
+	}
+	if compact := bits.ByteArguments(); compact != bits {
+		add("compact", compact)
+	}
+	if fields, err := bits.FoldFields(); err != nil {
+		return nil, err
+	} else if fields != bits {
+		add("fields", fields)
+	}
+	if loops := bits.OptimizeLoopValues(); loops != bits {
+		add("loops", loops)
+	}
+	if bits != q {
+		add("bits", bits)
+	}
+	if dispatch, err := bits.OptimizeDispatch(); err != nil {
+		return nil, err
+	} else if dispatch != bits {
+		add("dispatch", dispatch)
+	}
+	if fused := bits.FuseDivMod(); fused != bits {
+		add("fused", fused)
+		if joined := fused.InlineValues(); joined != fused {
+			add("fusedValues", joined)
+		}
+	}
+	if joined := bits.InlineValues(); joined != bits {
+		add("values", joined)
+	}
+	// Prove independence within each definition before copying its body.
+	// Price the extra live values both with and without helper inlining.
+	if reuse := q.ReuseRestrictedLoads(); reuse != q {
+		add("reuse", reuse)
+		if joined := reuse.InlineValues(); joined != reuse {
+			add("reuseValues", joined)
+		}
+	}
+	return variants, nil
 }

@@ -3,6 +3,7 @@ package mcs51
 import (
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 
@@ -365,5 +366,30 @@ func TestOverlaySpillLifetimes(t *testing.T) {
 	}
 	if next.aliases["b"] != "a" || next.aliases["c"] != "a" {
 		t.Fatalf("unused locals should share storage: %v", next.aliases)
+	}
+}
+
+func TestOverlayDescendantSites(t *testing.T) {
+	call := func(name string) ir.Inst { return ir.Inst{Op: ir.OpCall, Name: name} }
+	p := &ir.Program{Funcs: []ir.Func{
+		{Name: "main", Code: []ir.Inst{call("diamond"), call("leaf"), call("diamond")}},
+		{Name: "diamond", Code: []ir.Inst{call("left"), call("right")}},
+		{Name: "left", Code: []ir.Inst{call("leaf")}},
+		{Name: "right", Code: []ir.Inst{call("leaf")}},
+		{Name: "leaf"},
+		{Name: "irq", Code: []ir.Inst{call("right")}},
+	}, Interrupts: map[int]string{0: "irq"}}
+	g := callLifetimes(p)
+	if g["left"].level != g["main"].level || g["right"].level != -1 || g["leaf"].level != -1 {
+		t.Fatal("shared priority did not propagate to descendants")
+	}
+	if got := g.sitesFor("main")["leaf"]; !slices.Equal(got, []int{0, 1, 2}) {
+		t.Fatalf("caller sites through diamond: %v", got)
+	}
+	if g["diamond"].sites != nil {
+		t.Fatal("computed sites for an unrelated owner")
+	}
+	if got := g.sitesFor("diamond")["leaf"]; !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("diamond sites: %v", got)
 	}
 }

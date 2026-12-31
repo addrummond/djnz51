@@ -60,8 +60,16 @@ func (p *Program) volatileNames() map[string]bool {
 func foldFunction(f *Func, volatile map[string]bool, identities *bool) []int {
 	known := make([]bool, len(f.Temps))
 	vals := make([]int64, len(f.Temps))
-	code := slices.Clone(f.Code)
+	// Most functions are unchanged. Keep their input slices shared
+	// until a rewrite needs private instructions.
+	code := f.Code
 	changed := false
+	edit := func() {
+		if !changed {
+			code = slices.Clone(code)
+			changed = true
+		}
+	}
 	// Aliases are local to the defining basic block, like the temporaries
 	// they replace. Never rewrite a shared call or asm argument slice.
 	aliases := map[int]int{}
@@ -77,11 +85,9 @@ func foldFunction(f *Func, volatile map[string]bool, identities *bool) []int {
 			}
 		}
 	}
-	for pc, i := range code {
-		if i.definesTemp() {
-			def[i.Dst] = pc
-		}
+	for pc := range code {
 		if len(aliases) > 0 {
+			i := &code[pc]
 			if len(i.Args) > 0 {
 				i.Args = slices.Clone(i.Args)
 			}
@@ -90,14 +96,18 @@ func foldFunction(f *Func, volatile map[string]bool, identities *bool) []int {
 					*id = x
 				}
 			})
-			code[pc] = i
+		}
+		i := code[pc]
+		if i.definesTemp() {
+			def[i.Dst] = pc
 		}
 		switch i.Op {
 		case OpStore:
 			if identities != nil && !volatile[i.Name] && forwardsRemainder(f, pc, targets) {
+				edit()
 				aliases[code[pc+1].Dst] = i.X
 				drop[pc] = true
-				*identities, changed = true, true
+				*identities = true
 			}
 			continue
 		case OpConst:
@@ -117,21 +127,23 @@ func foldFunction(f *Func, volatile map[string]bool, identities *bool) []int {
 				}
 				switch {
 				case (i.Op == OpDiv || i.Op == OpMul) && known[y] && vals[y] == 1:
+					edit()
 					aliases[i.Dst] = x
 				case i.Op == OpMul && known[y] && uint64(vals[y])&t.mask() == t.mask():
 					// Negation is subtraction in the promoted type. The
 					// all-ones multiplier works for unsigned types too.
+					edit()
 					negate[pc] = true
 					code[pc].Op, code[pc].Y = OpSub, x
 				case i.Op == OpMod && known[y] && vals[y] == 1,
 					(i.Op == OpSub || i.Op == OpXor) && sameInteger(code, f.Temps, def, x, y, volatile):
+					edit()
 					code[pc] = Inst{Op: OpConst, Dst: i.Dst, Line: i.Line, Origin: i.Origin, Optimization: i.Optimization}
 					known[i.Dst] = true
 				default:
 					continue
 				}
 				*identities = true
-				changed = true
 				continue
 			}
 		default:
@@ -151,7 +163,7 @@ func foldFunction(f *Func, volatile map[string]bool, identities *bool) []int {
 		}
 		known[i.Dst], vals[i.Dst] = true, v
 		if i.Op != OpConst {
-			changed = true
+			edit()
 			code[pc] = Inst{Op: OpConst, Dst: i.Dst, Value: uint64(v) & (1<<(8*scalarSize(t)) - 1), Line: i.Line, Origin: i.Origin, Optimization: i.Optimization}
 		}
 	}
@@ -174,7 +186,7 @@ func foldFunction(f *Func, volatile map[string]bool, identities *bool) []int {
 			used[i.Y] = true
 			continue
 		}
-		i.operands(func(x *int) { used[*x] = true })
+		code[pc].operands(func(x *int) { used[*x] = true })
 	}
 	if len(negate) == 0 {
 		return f.filterCode(code, func(pc int, _ Inst) bool { return !drop[pc] })

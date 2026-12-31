@@ -209,6 +209,11 @@ func TestScorePhysicalOperands(t *testing.T) {
 		func(ns []node) { ns[2].args = []int{10} },
 		func(ns []node) { ns[3].args = []int{3} },
 		func(ns []node) { ns[4].label = "other" },
+		func(ns []node) { ns[4].op = opJMP },
+		func(ns []node) { ns[4].caseTest = true },
+		func(ns []node) { ns[4].bitTest = true },
+		func(ns []node) { ns[4].trap = "break" },
+		func(ns []node) { ns[4].inline = &inlineCode{} },
 		func(ns []node) { ns[6].args = []int{0xe0} },
 		func(ns []node) { ns[7].inline = &inlineCode{data: []byte{0x14}} },
 	} {

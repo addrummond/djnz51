@@ -1,8 +1,7 @@
 package mcs51
 
 // opcode identifies an instruction form before final branch relaxation.
-// Its numeric value is private to the optimizer. Listings and persistent
-// cache keys use the mnemonic.
+// Its numeric value is local to a compiler build. Listings use the mnemonic.
 type opcode uint8
 
 const (

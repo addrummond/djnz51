@@ -13,6 +13,7 @@ type frame struct {
 	literals   []byte
 	immediate  map[int]int
 	locals     map[string]int
+	parts      map[string]localPart
 	scratch    int
 	slots      []int
 	params     []int
@@ -114,10 +115,10 @@ func computeFrame(f ir.Func, p plan, base int, leaf bool) (frame, int) {
 	// Locals keep a stable address throughout each activation. Place
 	// them after saved parameters and before the reusable temporaries.
 	if len(f.Locals) > 0 {
-		fr.locals = map[string]int{}
-		parts := frameParts(f)
+		fr.locals = make(map[string]int, len(f.Locals))
+		fr.parts = frameParts(f)
 		for _, l := range f.Locals {
-			part := parts[l.Name]
+			part := fr.parts[l.Name]
 			if part.first == l.Name {
 				fr.locals[l.Name] = base + fixed
 				fixed += part.size

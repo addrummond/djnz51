@@ -27,25 +27,30 @@ func (v *lifetime) at(pc int) bool { return v.exposed || v.live[pc] }
 // Reserve the paths between accesses and subsequent reads, including
 // loop back edges. Only a write of the same field, offset and width can
 // end a known read's lifetime. Unknown indices may alias any element.
-func liveObjects(f ir.Func, objects map[string]*lifetime, c *captures, values *ir.MemoryValues) {
+func (p *overlayPlanner) liveObjects(f ir.Func, objects map[string]*lifetime) {
 	if len(objects) == 0 {
 		return
 	}
 	n := len(f.Code)
-	indexed := values.IndexedStores(f)
+	var indexed map[int]int
+	var stored bool
 	constants := map[int]uint64{}
 	pointers := map[int]*lifetime{}
-	next, prev := make([][]int, n), make([][]int, n)
-	edge := func(a, b int) { next[a] = append(next[a], b); prev[b] = append(prev[b], a) }
+	// Most PCs have just one predecessor. Only joins need more storage.
+	prev := make([][]int, n)
+	edges := make([]int, n)
+	for pc := range prev {
+		prev[pc] = edges[pc : pc : pc+1]
+	}
 	for pc, i := range f.Code {
 		if i.Op == ir.OpConst {
 			constants[i.Dst] = i.Value
 		}
 		if i.Op == ir.OpJmp || i.Op == ir.OpJz {
-			edge(pc, i.Target)
+			prev[i.Target] = append(prev[i.Target], pc)
 		}
 		if i.Op != ir.OpJmp && i.Op != ir.OpRet && pc+1 < n {
-			edge(pc, pc+1)
+			prev[pc+1] = append(prev[pc+1], pc)
 		}
 		// Accessing a nested array member can form a transient address.
 		// Follow it through offset calculations to its dereference. IR
@@ -61,7 +66,7 @@ func liveObjects(f ir.Func, objects map[string]*lifetime, c *captures, values *i
 				pointers[i.Dst] = v
 			case i.Op == ir.OpCall:
 				for k, arg := range i.Args {
-					if arg == id && c.retains(i.Name, k) {
+					if arg == id && p.captures.retains(i.Name, k) {
 						v.exposed = true
 					}
 				}
@@ -82,6 +87,17 @@ func liveObjects(f ir.Func, objects map[string]*lifetime, c *captures, values *i
 			case ir.OpAddr:
 				pointers[i.Dst] = v
 			case ir.OpALoad, ir.OpAStore, ir.OpLoad, ir.OpStore:
+				// IndexedStores can only match a preceding indexed store.
+				// Scalar-only overlays need no whole-program write analysis.
+				if i.Op == ir.OpAStore {
+					stored = true
+				}
+				if i.Op == ir.OpALoad && stored && indexed == nil {
+					if p.values == nil {
+						p.values = p.original.MemoryValues()
+					}
+					indexed = p.values.IndexedStores(f)
+				}
 				v.touches = append(v.touches, pc)
 			default:
 				v.exposed = true
@@ -135,7 +151,13 @@ func liveObjects(f ir.Func, objects map[string]*lifetime, c *captures, values *i
 				continue
 			}
 			reachable[pc] = true
-			work = append(work, next[pc]...)
+			i := &f.Code[pc]
+			if i.Op == ir.OpJmp || i.Op == ir.OpJz {
+				work = append(work, i.Target)
+			}
+			if i.Op != ir.OpJmp && i.Op != ir.OpRet && pc+1 < n {
+				work = append(work, pc+1)
+			}
 		}
 		clear(needed)
 		clear(masks)
@@ -175,52 +197,95 @@ func liveObjects(f ir.Func, objects map[string]*lifetime, c *captures, values *i
 	}
 }
 
-type activations struct {
-	level map[string]int
-	// For each caller, the call sites through which a descendant may run.
-	sites map[string]map[string][]int
+type activation struct {
+	name  string
+	level int // Zero is unreachable, negative means multiple priorities.
+	calls []activationCall
+	sites map[string][]int
 }
 
+type activationCall struct {
+	callee *activation
+	pc     int
+}
+
+type activations map[string]*activation
+
 func callLifetimes(p *ir.Program) activations {
-	g := activations{map[string]int{}, map[string]map[string][]int{}}
-	funcs := map[string]ir.Func{}
-	for _, f := range p.Funcs {
-		funcs[f.Name] = f
+	g := make(activations, len(p.Funcs))
+	nodes := make([]activation, len(p.Funcs))
+	for j := range p.Funcs {
+		f := &p.Funcs[j]
+		nodes[j].name = f.Name
+		g[f.Name] = &nodes[j]
 	}
-	// Recursive functions have already been expanded into distinct instances.
-	var visit func(string, int)
-	visit = func(name string, level int) {
-		if old, ok := g.level[name]; ok {
-			if old != level {
-				g.level[name] = -1
-				for child := range g.sites[name] {
-					g.level[child] = -1
-				}
+	resolve := func(name string) *activation {
+		if g[name] == nil {
+			g[name] = &activation{name: name}
+		}
+		return g[name]
+	}
+	for j := range p.Funcs {
+		v := &nodes[j]
+		for pc := range p.Funcs[j].Code {
+			i := &p.Funcs[j].Code[pc]
+			if i.Op == ir.OpCall {
+				v.calls = append(v.calls, activationCall{resolve(i.Name), pc})
 			}
+		}
+	}
+	// Each function is visited once at its first priority and at most
+	// once more if another priority reaches it. Ambiguity propagates to
+	// all callees, independently of which owners need lifetime analysis.
+	var visit func(*activation, int)
+	visit = func(v *activation, level int) {
+		if v.level == level || v.level == -1 {
 			return
 		}
-		g.level[name] = level
-		sites := map[string][]int{}
-		g.sites[name] = sites
-		for pc, i := range funcs[name].Code {
-			if i.Op != ir.OpCall {
-				continue
-			}
-			visit(i.Name, level)
-			sites[i.Name] = append(sites[i.Name], pc)
-			for child := range g.sites[i.Name] {
-				sites[child] = append(sites[child], pc)
-			}
+		if v.level != 0 {
+			level = -1
+		}
+		v.level = level
+		for _, call := range v.calls {
+			visit(call.callee, level)
 		}
 	}
-	visit("main", 0)
+	visit(resolve("main"), 1)
 	for j, root := range p.ThreadRoots {
-		visit(root, 10+j)
+		visit(resolve(root), 11+j)
 	}
 	for vector, handler := range p.Interrupts {
-		visit(handler, 1+p.IRQPriorities[vector])
+		visit(resolve(handler), 2+p.IRQPriorities[vector])
 	}
 	return g
+}
+
+// Only owners of overlay candidates need descendant call sites. A
+// diamond contributes one touch per caller PC, regardless of path count.
+func (g activations) sitesFor(owner string) map[string][]int {
+	v := g[owner]
+	if v == nil || v.level == 0 || len(v.calls) == 0 {
+		return nil
+	}
+	if v.sites != nil {
+		return v.sites
+	}
+	v.sites = make(map[string][]int)
+	var add func(*activation, int)
+	add = func(child *activation, pc int) {
+		sites := v.sites[child.name]
+		if len(sites) > 0 && sites[len(sites)-1] == pc {
+			return
+		}
+		v.sites[child.name] = append(sites, pc)
+		for _, call := range child.calls {
+			add(call.callee, pc)
+		}
+	}
+	for _, call := range v.calls {
+		add(call.callee, call.pc)
+	}
+	return v.sites
 }
 
 // Summarize the calls that overlap this lifetime once for all siblings
@@ -230,11 +295,11 @@ func (g activations) prepare(v *lifetime) {
 		return
 	}
 	v.prepared = true
-	var ok bool
-	if v.level, ok = g.level[v.owner]; !ok {
-		v.level = -1
+	v.level = -1
+	if owner := g[v.owner]; owner != nil && owner.level != 0 {
+		v.level = owner.level
 	}
-	for child, sites := range g.sites[v.owner] {
+	for child, sites := range g.sitesFor(v.owner) {
 		for _, pc := range sites {
 			if v.at(pc) {
 				if v.blocked == nil {
@@ -323,7 +388,6 @@ func (p *overlayPlanner) plan(objects []place.Object, members map[string][]strin
 	if p.life == nil {
 		p.graph = callLifetimes(p.original)
 		p.captures = pointerCaptures(p.original)
-		p.values = p.original.MemoryValues()
 	}
 	o.graph = p.graph
 	uses := map[string]*lifetime{}
@@ -349,7 +413,7 @@ func (p *overlayPlanner) plan(objects []place.Object, members map[string][]strin
 			o.descendantUses(f, uses, p.captures)
 		}
 		for _, f := range p.original.Funcs {
-			liveObjects(f, byFunc[f.Name], p.captures, p.values)
+			p.liveObjects(f, byFunc[f.Name])
 		}
 	}
 	p.life = o.life
@@ -493,7 +557,7 @@ func sharedAggregates(p *ir.Program) *ir.Program {
 	selected := map[int]map[string]bool{}
 	for name, root := range o.aliases {
 		a, b := o.life[name].owner, o.life[root].owner
-		if a != b && len(o.graph.sites[a][b]) == 0 && len(o.graph.sites[b][a]) == 0 {
+		if a != b && len(o.graph.sitesFor(a)[b]) == 0 && len(o.graph.sitesFor(b)[a]) == 0 {
 			continue
 		}
 		for _, key := range []string{name, root} {

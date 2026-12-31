@@ -251,7 +251,7 @@ func TestOutlineBucketCollisions(t *testing.T) {
 	for i, name := range []string{"a", "b", "a", "a", "a", "b"} {
 		b.nodes[2*i+1] = node{op: opLCALL, label: name}
 	}
-	const data = "abcdabce"
+	data := []byte("abcdabce")
 	for i, offset := range []int{0, 0, 4, 0, 4, 0} {
 		b.record(data, offset, 4, 2*i, 2, 2)
 	}

@@ -145,7 +145,7 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 			if _, taken := b.replace[j]; j >= 0 && !taken {
 				n := a.nodes[j]
 				move := node{op: opMOVRA, args: []int{r}, line: n.line, origin: n.origin}
-				if foldRegisterMove(&move, n, live[j+1]) {
+				if foldRegisterMove(&move, &n, live[j+1]) {
 					b.rewrite(j, n, move)
 					continue
 				}

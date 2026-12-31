@@ -18,7 +18,8 @@ func simplifyBranches(a *Asm) {
 	}
 	entry := resizeScratch(&refs.entry, len(next))
 	clear(entry)
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.kind == instructionNode && n.label != "" {
 			entry[refs.positions[n.ordinal]] = true
 		}
@@ -36,7 +37,8 @@ func simplifyBranches(a *Asm) {
 		start = i + 1
 	}
 	skip := -1
-	for i, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if i == skip {
 			remove(i)
 			continue
@@ -60,12 +62,14 @@ func simplifyBranches(a *Asm) {
 				continue
 			}
 			if inv != opNone && j < len(a.nodes) && !entry[j] && a.nodes[j].op == opJMP && next[j+1] == dst {
+				n := *n
 				n.op, n.label, n.ordinal = inv, a.nodes[j].label, a.nodes[j].ordinal
 				n.caseTest = false // The new target has different accumulator liveness.
 				skip = j
 				remove(i)
 				out = append(out, n)
 			} else if n.op == opJMP && dst < len(a.nodes) && a.nodes[dst].op == opRET {
+				n := *n
 				n.op, n.label, n.ordinal = opRET, "", 0
 				n.callLive = a.nodes[dst].callLive
 				remove(i)

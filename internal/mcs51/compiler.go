@@ -172,13 +172,16 @@ func (memo *searchMemo) chooseProgram(p, q *ir.Program, build func(*ir.Program) 
 // Changes in placement or code sharing can outweigh cheaper loop control.
 func (memo *searchMemo) measureVariant(p *ir.Program, trial bool, fixed map[string]string, hot hotSet) (Output, error) {
 	base, err := memo.measurePointerSlots(p, trial, fixed, hot)
-	for _, rewrite := range []func() (*ir.Program, []int){p.Countdowns, p.ReduceInduction} {
-		q, pcs := rewrite()
+	for _, rewrite := range []loopRewrite{(*ir.Program).Countdowns, (*ir.Program).ReduceInduction} {
+		q, pcs := rewrite(p)
 		if q == p {
 			continue
 		}
 		out, fail := memo.measurePointerSlots(q, trial, fixed, hot)
 		if fail == nil && (err != nil || compareImages(out, base) < 0) {
+			if out.finalist != nil {
+				out.finalist.loop = rewrite
+			}
 			remapMain(out, pcs)
 			base, err = out, nil
 		}

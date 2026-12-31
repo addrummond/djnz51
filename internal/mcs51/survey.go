@@ -2,6 +2,26 @@ package mcs51
 
 import "github.com/addrummond/djnz51/internal/ir"
 
+const surveyWindow = 32
+
+type loopRewrite func(*ir.Program) (*ir.Program, []int)
+
+// Region edits usually leave the relative costs of whole-program rewrites
+// close to the baseline. Keep four runner-up windows and widen the search
+// if the best probe moves by more than one window.
+type regionSurvey struct {
+	size    int
+	skip    map[string]bool
+	reduced bool
+	family  string
+	loop    loopRewrite
+	direct  int
+}
+
+func (r *regionSurvey) close(out Output) bool {
+	return fitsFlash(out) && out.size() >= r.size-surveyWindow && out.size() <= r.size+surveyWindow
+}
+
 // Large size searches compare several whole-program rewrites. First
 // compare complete images with and without single-site inlining.
 // Reserve the full exclusion search for at most two linked probes.
@@ -28,6 +48,8 @@ func stageSearch(p *ir.Program) bool {
 }
 
 type finalist struct {
+	family    string
+	loop      loopRewrite
 	alternate *Output
 	p         *ir.Program
 	mappings  [][]int
@@ -50,7 +72,7 @@ func (m *searchMemo) registerBudget(base Output, trial bool) int {
 // Bound the extra work to one challenger within 32 bytes, in input order.
 func (best Output) considerAlternate(other Output) {
 	f := best.finalist
-	if other.finalist == nil || other.finalist == f || fitsFlash(other) != fitsFlash(best) || other.size() > best.size()+32 {
+	if other.finalist == nil || other.finalist == f || fitsFlash(other) != fitsFlash(best) || other.size() > best.size()+surveyWindow {
 		return
 	}
 	if f.alternate == nil || compareImages(other, *f.alternate) < 0 {
@@ -59,12 +81,19 @@ func (best Output) considerAlternate(other Output) {
 }
 
 func (m *searchMemo) finishSurvey(out Output, trial bool) Output {
+	winner := out.finalist
 	best := m.finishSearch(out, trial)
 	if f := out.finalist; f != nil && f.alternate != nil {
 		other := m.finishSearch(*f.alternate, trial)
 		if other.Image != nil && compareImages(other, best) < 0 {
-			return other
+			winner = f.alternate.finalist
+			best = other
 		}
+	}
+	if r := m.regions; r != nil && winner != nil && !r.reduced {
+		r.family = winner.family
+		r.loop = winner.loop
+		r.direct = winner.p.DirectLimit
 	}
 	return best
 }

@@ -1,6 +1,7 @@
 package mcs51
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/binary"
 	"fmt"
@@ -96,7 +97,8 @@ type outlineScratch struct {
 	candidates       []outlineCandidate
 	nodes            []node
 	positions        []int
-	encoded          [][]byte
+	stream           []byte
+	lengths          []int
 	left, right, pcs []int
 	layout           relaxPlan
 	prefixes         [1 << 16]byte
@@ -117,7 +119,6 @@ func resizeScratch[T any](buf *[]T, n int) []T {
 func (b *outlineScratch) release() {
 	clear(b.nodes)
 	clear(b.groups)
-	clear(b.encoded)
 	clear(b.prefixes[:])
 	clear(b.targets)
 	clear(b.calls)
@@ -128,15 +129,15 @@ func (b *outlineScratch) release() {
 // Bucket chains use one-based indices so growing candidates cannot
 // invalidate them. Compare the complete encoding and final call target
 // on every hit. Only insertion order determines the order of candidates.
-func (b *outlineScratch) record(data string, start, size, site, count, callSize int) {
+func (b *outlineScratch) record(data []byte, start, size, site, count, callSize int) {
 	body := data[start : start+size]
-	key := (int(maphash.String(outlineSeed, body)) ^ count) & (len(b.groups) - 1)
+	key := (int(maphash.Bytes(outlineSeed, body)) ^ count) & (len(b.groups) - 1)
 	end := &b.nodes[site+count-1]
 	tail := end.op == opLCALL
 	for link := b.groups[key]; link != 0; {
 		c := &b.candidates[link-1]
 		link = c.next
-		if c.count != count || c.bytes != size || c.tail != tail || data[c.start:c.start+size] != body {
+		if c.count != count || c.bytes != size || c.tail != tail || !bytes.Equal(data[c.start:c.start+size], body) {
 			continue
 		}
 		if tail && b.nodes[c.sites[0]+count-1].label != end.label {
@@ -162,15 +163,15 @@ func (b *outlineScratch) record(data string, start, size, site, count, callSize 
 
 // Source positions are transparent to matching only when no transfer
 // enters at the marker. Keep every other label as a scheduling barrier.
-func sourceMarker(n node, targets, eligible map[string]bool) bool {
-	if n.kind != labelNode || targets[n.label] {
+func sourceMarker(label string, targets, eligible map[string]bool) bool {
+	if targets[label] {
 		return false
 	}
-	j := strings.LastIndexByte(n.label, '.')
-	if j < 0 || !eligible[n.label[:j]] {
+	j := strings.LastIndexByte(label, '.')
+	if j < 0 || !eligible[label[:j]] {
 		return false
 	}
-	_, err := strconv.Atoi(n.label[j+1:])
+	_, err := strconv.Atoi(label[j+1:])
 	return err == nil
 }
 
@@ -200,11 +201,12 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	defer scratch.release()
 	scratch.nodes = slices.Grow(scratch.nodes[:0], len(a.nodes))
 	scratch.positions = slices.Grow(scratch.positions[:0], len(a.nodes))
-	for i, n := range a.nodes {
-		if sourceMarker(n, targets, eligible) {
+	for i := range a.nodes {
+		n := &a.nodes[i]
+		if n.kind == labelNode && sourceMarker(n.label, targets, eligible) {
 			continue
 		}
-		scratch.nodes = append(scratch.nodes, n)
+		scratch.nodes = append(scratch.nodes, *n)
 		scratch.positions = append(scratch.positions, i)
 	}
 	nodes := scratch.nodes
@@ -212,7 +214,6 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	// Each branch and its destination must move together. At a label,
 	// include every incoming branch, even those outside eligible functions.
 	// A call target is always an entry point and cannot move.
-	encoded := resizeScratch(&scratch.encoded, len(nodes))
 	local := Asm{nodes: nodes}
 	// Keep definition indices so both edge analysis and encoding
 	// can use a single binding. The PC array supplies byte addresses.
@@ -240,6 +241,10 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		}
 	}
 
+	// Each candidate is a slice of a single byte stream. A negative
+	// length stops matching, while a local branch label occupies zero bytes.
+	lengths := resizeScratch(&scratch.lengths, len(nodes))
+	data := slices.Grow(scratch.stream[:0], len(nodes)*2)
 	end := ""
 	for i := range nodes {
 		n := &nodes[i]
@@ -255,42 +260,43 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 			}
 		}
 		// Preserve distinct trap addresses for source-level diagnostics.
+		var encoded []byte
 		if end != "" && n.trap == "" && !n.localCode {
 			switch n.op {
 			case opLCALL, opJC, opJNC, opJZ, opJNZ, opDJNZR0, opDJNZ, opCJNEA, opCJNER, opJMP, opSJMP, opCJNE:
 				dest, ok := idx[n.label]
-				encoded[i], _ = encodeTarget(*n, pcs[i], pcs[dest], ok)
+				encoded, _ = encodeTarget(*n, pcs[i], pcs[dest], ok)
 			default:
 				if n.kind == labelNode && targets[n.label] && !eligible[n.label] && !calls[n.label] {
-					encoded[i] = []byte{}
+					encoded = []byte{}
 				} else {
-					encoded[i] = outlineBytes(*n)
+					encoded = outlineBytes(*n)
 				}
 			}
 		}
+		lengths[i] = -1
+		if encoded != nil {
+			lengths[i] = len(encoded)
+			data = append(data, encoded...)
+		}
 	}
-
+	scratch.stream = data
 	// Index only complete instructions. Bound the search at each start
 	// to keep the number of candidate strings linear in image size.
 	const limit = 48
-	// Slice keys from one encoding. The scan still stops at each nil
-	// entry, even though it occupies no space in the byte stream.
-	var stream strings.Builder
-	stream.Grow(len(nodes) * 2)
-	for _, b := range encoded {
-		stream.Write(b)
-	}
-	data := stream.String()
 	// Count four- and eight-byte prefixes in a saturating index. A
 	// collision or reading past a barrier only produces extra probes.
 	// Bits 0..1 count four-byte starts and bits 2..3 count eight-byte starts.
 	// Full signatures still decide equality and ordering.
 	hash := func(pos int) uint16 {
-		return uint16((binary.LittleEndian.Uint32([]byte(data[pos:pos+4])) * 0x9e3779b1) >> 16)
+		return uint16((binary.LittleEndian.Uint32(data[pos:pos+4]) * 0x9e3779b1) >> 16)
 	}
 	var offset int
-	for _, b := range encoded {
-		if b != nil && offset+4 <= len(data) {
+	for _, size := range lengths {
+		if size < 0 {
+			continue
+		}
+		if offset+4 <= len(data) {
 			k := hash(offset)
 			if scratch.prefixes[k]&3 < 2 {
 				scratch.prefixes[k]++
@@ -302,17 +308,20 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 				}
 			}
 		}
-		offset += len(b)
+		offset += size
 	}
 	offset = 0
 	// Allow several candidate lengths per starting instruction. Grow
 	// with the stream so bucket chains stay short even for large images.
 	resizeScratch(&scratch.groups, 1<<bits.Len(uint(len(nodes)*4)))
 	scratch.candidates = scratch.candidates[:0]
-	for i, bytes := range encoded {
+	for i, length := range lengths {
+		if length < 0 {
+			continue
+		}
 		start := offset
-		offset += len(bytes)
-		if bytes == nil || start+4 > len(data) {
+		offset += length
+		if start+4 > len(data) {
 			continue
 		}
 		k := hash(start)
@@ -324,15 +333,15 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 			maxSize = 7
 		}
 		size, required := 0, i
-		for j := i; j < len(encoded); j++ {
+		for j := i; j < len(lengths); j++ {
 			if !nested && j > i && nodes[j-1].op == opLCALL {
 				break
 			}
-			b := encoded[j]
-			if b == nil || left[j] < i || size+len(b) > maxSize {
+			b := lengths[j]
+			if b < 0 || left[j] < i || size+b > maxSize {
 				break
 			}
-			size += len(b)
+			size += b
 			required = max(required, right[j])
 			if size <= 3 || j < required {
 				continue

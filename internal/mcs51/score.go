@@ -88,11 +88,14 @@ func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 			layoutBuffers.Put(buf[:0])
 		}
 	}()
-	// Serialize directly into one buffer, including the opcode names.
-	buf = slices.Grow(buf, len(a.nodes)*16)
+	// Opcode numbers are scoped to the compiler build by the cache namespace.
+	buf = slices.Grow(buf, len(a.nodes)*8)
 	buf = append(buf, "outline"...)
 	for i := range a.nodes {
 		n := &a.nodes[i]
+		if n.localCode || n.longBranch || n.pageBranch || n.via != 0 {
+			return digest{}, false
+		}
 		if n.op == opMOVRI {
 			if len(n.args) != 2 || uint(n.args[0]) > 7 || uint(n.args[1]) > 255 {
 				return digest{}, false
@@ -107,9 +110,6 @@ func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 	put := func(s string) { buf = binary.AppendUvarint(buf, uint64(len(s))); buf = append(buf, s...) }
 	for i := range a.nodes {
 		n := &a.nodes[i]
-		if n.localCode || n.longBranch || n.pageBranch || n.via != 0 {
-			return digest{}, false
-		}
 		buf = append(buf, byte(n.kind))
 		put(n.label)
 		if n.kind == labelNode {
@@ -120,21 +120,17 @@ func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 			buf = binary.AppendVarint(buf, int64(n.org))
 			continue
 		}
-		put(n.op.String())
+		flags := boolValue(n.trap != "") | boolValue(n.caseTest)<<1 | boolValue(n.bitTest)<<2 |
+			boolValue(n.fixup != nil)<<3 | boolValue(n.inline != nil)<<4
+		buf = append(buf, byte(n.op), flags)
 		if n.fixup != nil {
-			buf = append(buf, 1)
 			put(n.fixup.base)
 			buf = binary.AppendVarint(buf, int64(n.fixup.addend))
 			buf = binary.AppendVarint(buf, int64(n.fixup.shift))
-		} else {
-			buf = append(buf, 0)
 		}
-		buf = append(buf, boolValue(n.trap != ""), boolValue(n.caseTest), boolValue(n.bitTest))
 		if n.inline != nil {
-			buf = binary.AppendUvarint(buf, uint64(len(n.inline.data)+1))
+			buf = binary.AppendUvarint(buf, uint64(len(n.inline.data)))
 			buf = append(buf, n.inline.data...)
-		} else {
-			buf = append(buf, 0)
 		}
 		buf = binary.AppendUvarint(buf, uint64(len(n.args)))
 		group := -1
@@ -191,8 +187,15 @@ func (a *Asm) probeKey(eligible map[string]bool, m Map) (digest, bool) {
 	if !ok {
 		return digest{}, false
 	}
-	b, _ := json.Marshal([]any{m.Device().FlashBytes, m.FixedCode})
-	return sha256.Sum256(append(append([]byte("probe"), k[:]...), b...)), true
+	var key [5 + sha256.Size + 8]byte
+	copy(key[:], "probe")
+	copy(key[5:], k[:])
+	binary.LittleEndian.PutUint64(key[5+sha256.Size:], uint64(m.Device().FlashBytes))
+	if len(m.FixedCode) == 0 {
+		return sha256.Sum256(key[:]), true
+	}
+	b, _ := json.Marshal(m.FixedCode)
+	return sha256.Sum256(append(key[:], b...)), true
 }
 
 // A two-byte MOV Rn,#imm needs at least two more bytes to participate
