@@ -189,7 +189,7 @@ The table gives the archive name suffixes.
 | macOS | — | `darwin-arm64.tar.gz` |
 
 The optional `djnz51-<version>-plugins.zip` contains standalone
-[WASM peripheral plugins](docs/simulator.md#peripheral-plugins) for all platforms.
+[WASM peripheral plugins](docs/simulator.md#peripheral-plugins).
 The SB1 and BB3 models are already built into djnz51.
 
 If you use [mise](https://mise.jdx.dev/), you can install the binary with its ubi backend:
