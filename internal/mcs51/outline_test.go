@@ -2,6 +2,7 @@ package mcs51
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -247,7 +248,10 @@ func TestOutlinePrefixCollision(t *testing.T) {
 func TestOutlineBucketCollisions(t *testing.T) {
 	// Force every signature into the same bucket, including calls to
 	// distinct labels with identical encoded addresses.
-	b := outlineScratch{groups: make([]uint32, 1), nodes: make([]node, 12)}
+	b := outlineScratch{groups: make([]uint32, 1), nodes: make([]node, 12), positions: make([]int, 12)}
+	for j := range b.positions {
+		b.positions[j] = j
+	}
 	for i, name := range []string{"a", "b", "a", "a", "a", "b"} {
 		b.nodes[2*i+1] = node{op: opLCALL, label: name}
 	}
@@ -262,5 +266,69 @@ func TestOutlineBucketCollisions(t *testing.T) {
 		if got := b.candidates[i].sites; !slices.Equal(got, want) {
 			t.Fatalf("group %d: got %v, want %v", i, got, want)
 		}
+	}
+}
+
+func TestOutlineInvalidIndex(t *testing.T) {
+	eligible := map[string]bool{"f": true}
+	var scratch outlineScratch
+	for _, invalid := range []func(*Asm){
+		func(a *Asm) { a.Label("f") },
+		func(a *Asm) { a.Label("") },
+		func(a *Asm) { a.Org(-1) },
+		func(a *Asm) { a.Org(0xffff); a.Emit("MOVDI", 8, 2) },
+		func(a *Asm) { a.Jump("JZ", "missing") },
+	} {
+		var a Asm
+		a.Label("f")
+		for range 3 {
+			a.Emit("MOVDI", 8, 1)
+			a.Emit("MOVDI", 9, 2)
+			a.Emit("MOVDI", 10, 3)
+		}
+		a.Label("@end.f")
+		invalid(&a)
+		if scratch.outlinePass(&a, eligible, 0, 3, false) {
+			t.Fatal("outlined invalid input")
+		}
+		if scratch.nodes != nil || len(scratch.symbols) != 0 {
+			t.Fatal("index retained after failure")
+		}
+		if _, _, _, err := a.Build(); err == nil {
+			t.Fatal("missing assembly diagnostic")
+		}
+	}
+}
+
+// Source markers outnumber branch targets in a large inlined function.
+// Repeated runs are separated by instructions which cannot be outlined.
+func BenchmarkOutlineMarkers(b *testing.B) {
+	for _, n := range []int{64, 512} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			var program Asm
+			program.Label("f")
+			for i := range n {
+				program.Line(i + 1)
+				program.sourceLabel(fmt.Sprintf("f.%d", 2*i))
+				program.emit(opMOVAD, 0x24)
+				program.emit(opADDI, 5+i%8)
+				program.sourceLabel(fmt.Sprintf("f.%d", 2*i+1))
+				program.emit(opMOVDA, 0x25)
+				program.emit(opMOVDI, 0x26, 1)
+				program.emit(opNOP)
+			}
+			program.emit(opRET)
+			program.Label("@end.f")
+			eligible := map[string]bool{"f": true}
+			var a Asm
+			var scratch outlineScratch
+			b.ReportAllocs()
+			for b.Loop() {
+				a.nodes = append(a.nodes[:0], program.nodes...)
+				if !scratch.outlinePass(&a, eligible, 0, 3, false) {
+					b.Fatal("no shared helper")
+				}
+			}
+		})
 	}
 }

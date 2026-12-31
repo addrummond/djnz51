@@ -105,14 +105,23 @@ type outlineScratch struct {
 	stream           []byte
 	lengths          []int
 	left, right, pcs []int
-	layout           relaxPlan
-	prefixes         [1 << 16]byte
-	targets, calls   map[string]bool
-	helpers          []node
-	profitable       []*outlineCandidate
-	used             []bool
-	starts           []int
+
+	prefixes   [1 << 16]byte
+	symbols    map[string]outlineSymbol
+	helpers    []node
+	profitable []*outlineCandidate
+	used       []bool
+	starts     []outlineReplacement
 }
+
+// A single binding records the incoming transfers and the one-based
+// position in the compact stream. Calls always make a label a barrier.
+type outlineSymbol struct {
+	position     int
+	target, call bool
+}
+
+type outlineReplacement struct{ count, helper int }
 
 var outlineSeed = maphash.MakeSeed()
 
@@ -122,11 +131,10 @@ func resizeScratch[T any](buf *[]T, n int) []T {
 }
 
 func (b *outlineScratch) release() {
-	clear(b.nodes)
+	b.nodes = nil
 	clear(b.groups)
 	clear(b.prefixes[:])
-	clear(b.targets)
-	clear(b.calls)
+	clear(b.symbols)
 	clear(b.helpers)
 	clear(b.profitable)
 }
@@ -137,7 +145,7 @@ func (b *outlineScratch) release() {
 func (b *outlineScratch) record(data []byte, start, size, site, count, callSize int) {
 	body := data[start : start+size]
 	key := (int(maphash.Bytes(outlineSeed, body)) ^ count) & (len(b.groups) - 1)
-	end := &b.nodes[site+count-1]
+	end := &b.nodes[b.positions[site+count-1]]
 	tail := end.op == opLCALL
 	for link := b.groups[key]; link != 0; {
 		c := &b.candidates[link-1]
@@ -145,7 +153,7 @@ func (b *outlineScratch) record(data []byte, start, size, site, count, callSize 
 		if c.count != count || c.bytes != size || c.tail != tail || !bytes.Equal(data[c.start:c.start+size], body) {
 			continue
 		}
-		if tail && b.nodes[c.sites[0]+count-1].label != end.label {
+		if tail && b.nodes[b.positions[c.sites[0]+count-1]].label != end.label {
 			continue
 		}
 		if c.sites[len(c.sites)-1]+count <= site {
@@ -169,9 +177,10 @@ func (b *outlineScratch) record(data []byte, start, size, site, count, callSize 
 // Source positions are transparent to matching only when no transfer
 // enters at the marker. Keep every other label as a scheduling barrier.
 func sourceMarker(label string, targets, eligible map[string]bool) bool {
-	if targets[label] {
-		return false
-	}
+	return !targets[label] && eligibleMarker(label, eligible)
+}
+
+func eligibleMarker(label string, eligible map[string]bool) bool {
 	j := strings.LastIndexByte(label, '.')
 	if j < 0 || !eligible[label[:j]] {
 		return false
@@ -180,65 +189,84 @@ func sourceMarker(label string, targets, eligible map[string]bool) bool {
 	return err == nil
 }
 
+// Index the input without cloning its instructions. Compute the same
+// unrelaxed PCs as layoutInto, omitting only transparent labels. The
+// assembler will diagnose malformed input if this optional pass fails.
+func (scratch *outlineScratch) index(a *Asm, eligible map[string]bool) bool {
+	// Consecutive IR instructions have numeric PC labels. An untargeted
+	// PC is a source marker only. Attach these markers to the shared call
+	// at their own site, as for a fused instruction selection.
+	if scratch.symbols == nil {
+		scratch.symbols = make(map[string]outlineSymbol)
+	}
+
+	idx := scratch.symbols
+	for i := range a.nodes {
+		n := &a.nodes[i]
+		if n.kind == instructionNode && n.label != "" {
+			x := idx[n.label]
+			x.target = true
+			x.call = x.call || n.op == opLCALL
+			idx[n.label] = x
+		}
+	}
+	scratch.nodes = a.nodes
+	pos := slices.Grow(scratch.positions[:0], len(a.nodes))
+	pcs := resizeScratch(&scratch.pcs, len(a.nodes))
+	pc := 0
+	for i := range a.nodes {
+		n := &a.nodes[i]
+		switch n.kind {
+		case labelNode:
+			x := idx[n.label]
+			if !x.target && eligibleMarker(n.label, eligible) {
+				continue
+			}
+			if x.position != 0 || n.label == "" || pc > 0xffff {
+				return false
+			}
+			x.position = len(pos) + 1
+			idx[n.label] = x
+		case orgNode:
+			if n.org < 0 || n.org > 0xffff {
+				return false
+			}
+			pc = n.org
+		}
+		pcs[len(pos)] = pc
+		pos = append(pos, i)
+		if n.kind == instructionNode {
+			size := n.width()
+			pc += size
+			if pc > 0x10000 || size == 0 && n.inline() == nil {
+				return false
+			}
+		}
+	}
+	scratch.positions = pos
+	return true
+}
+
 func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pass, callSize int, nested bool) bool {
 	if len(eligible) == 0 {
 		return false
 	}
-	// Consecutive IR instructions have numeric PC labels. An untargeted
-	// PC is a source marker only. Attach these markers to the shared call
-	// at their own site, as for a fused instruction selection.
-	if scratch.targets == nil {
-		scratch.targets = make(map[string]bool)
-		scratch.calls = make(map[string]bool)
-	}
-	targets := scratch.targets
-	calls := scratch.calls
-	for i := range a.nodes {
-		n := &a.nodes[i]
-		if n.kind == instructionNode && n.label != "" {
-			targets[n.label] = true
-			if n.op == opLCALL {
-				calls[n.label] = true
-			}
-		}
-	}
-
 	defer scratch.release()
-	scratch.nodes = slices.Grow(scratch.nodes[:0], len(a.nodes))
-	scratch.positions = slices.Grow(scratch.positions[:0], len(a.nodes))
-	for i := range a.nodes {
-		n := &a.nodes[i]
-		if n.kind == labelNode && sourceMarker(n.label, targets, eligible) {
-			continue
-		}
-		scratch.nodes = append(scratch.nodes, *n)
-		scratch.positions = append(scratch.positions, i)
-	}
-	nodes := scratch.nodes
-	pos := scratch.positions
-	// Each branch and its destination must move together. At a label,
-	// include every incoming branch, even those outside eligible functions.
-	// A call target is always an entry point and cannot move.
-	local := Asm{nodes: nodes}
-	// Keep definition indices so both edge analysis and encoding
-	// can use a single binding. The PC array supplies byte addresses.
-	idx := borrowLabels()
-	defer releaseLabels(idx)
-	pcs := resizeScratch(&scratch.pcs, len(nodes))
-	resizeScratch(&scratch.layout.widths, len(nodes))
-	scratch.layout.branches = scratch.layout.branches[:0]
-	if _, err := local.layoutInto(idx, pcs, &scratch.layout); err != nil {
+	if !scratch.index(a, eligible) {
 		return false
 	}
-	left, right := resizeScratch(&scratch.left, len(nodes)), resizeScratch(&scratch.right, len(nodes))
-	for i := range nodes {
+	idx, pos, pcs := scratch.symbols, scratch.positions, scratch.pcs
+	// Every branch and its target must move together, including edges
+	// from ineligible routines. A call target cannot move at all.
+	left, right := resizeScratch(&scratch.left, len(pos)), resizeScratch(&scratch.right, len(pos))
+	for i := range pos {
 		left[i], right[i] = i, i
 	}
-	for i := range nodes {
-		n := &nodes[i]
+	for i := range pos {
+		n := &a.nodes[pos[i]]
 		if n.kind == instructionNode && n.label != "" && n.op != opLCALL {
-			dest, ok := idx[n.label]
-			if !ok {
+			dest := idx[n.label].position - 1
+			if dest < 0 {
 				return false
 			}
 			left[i], right[i] = min(i, dest), max(i, dest)
@@ -248,11 +276,11 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 
 	// Each candidate is a slice of a single byte stream. A negative
 	// length stops matching, while a local branch label occupies zero bytes.
-	lengths := resizeScratch(&scratch.lengths, len(nodes))
-	data := slices.Grow(scratch.stream[:0], len(nodes)*2)
+	lengths := resizeScratch(&scratch.lengths, len(pos))
+	data := slices.Grow(scratch.stream[:0], len(pos)*2)
 	end := ""
-	for i := range nodes {
-		n := &nodes[i]
+	for i := range pos {
+		n := &a.nodes[pos[i]]
 		if n.op == opCJNE && n.label == "" {
 			// An explicit displacement could cross any replacement.
 			return false
@@ -270,11 +298,18 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		if end != "" && n.trap() == "" && !n.localCode {
 			switch n.op {
 			case opLCALL, opJC, opJNC, opJZ, opJNZ, opDJNZR0, opDJNZ, opCJNEA, opCJNER, opJMP, opSJMP, opCJNE:
-				dest, ok := idx[n.label]
-				encoded, _ = buf.encodeTarget(*n, pcs[i], pcs[dest], ok)
+				dest := idx[n.label].position
+				if dest > 0 {
+					encoded, _ = buf.encodeTarget(*n, pcs[i], pcs[dest-1], true)
+				} else {
+					encoded, _ = buf.encodeTarget(*n, pcs[i], pcs[0], false)
+				}
 			default:
-				if n.kind == labelNode && targets[n.label] && !eligible[n.label] && !calls[n.label] {
-					encoded = []byte{}
+				if n.kind == labelNode {
+					x := idx[n.label]
+					if x.target && !x.call && !eligible[n.label] {
+						encoded = []byte{}
+					}
 				} else {
 					encoded = buf.outlineBytes(*n)
 				}
@@ -319,7 +354,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	offset = 0
 	// Allow several candidate lengths per starting instruction. Grow
 	// with the stream so bucket chains stay short even for large images.
-	resizeScratch(&scratch.groups, 1<<bits.Len(uint(len(nodes)*4)))
+	resizeScratch(&scratch.groups, 1<<bits.Len(uint(len(pos)*4)))
 	scratch.candidates = scratch.candidates[:0]
 	for i, length := range lengths {
 		if length < 0 {
@@ -340,7 +375,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		}
 		size, required := 0, i
 		for j := i; j < len(lengths); j++ {
-			if !nested && j > i && nodes[j-1].op == opLCALL {
+			if !nested && j > i && a.nodes[pos[j-1]].op == opLCALL {
 				break
 			}
 			b := lengths[j]
@@ -369,9 +404,9 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 
 	// Earlier choices can consume some sites of a later candidate.
 	// Require a strict net saving on its remaining disjoint sites.
-	used := resizeScratch(&scratch.used, len(nodes))
+	used := resizeScratch(&scratch.used, len(pos))
 	clear(used)
-	starts := resizeScratch(&scratch.starts, len(nodes))
+	starts := resizeScratch(&scratch.starts, len(pos))
 	clear(starts)
 	helpers := Asm{nodes: scratch.helpers[:0]}
 	for _, c := range candidates {
@@ -381,17 +416,19 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		}
 		start := c.sites[0]
 		name := fmt.Sprintf("@outline.%d.%d", pass, start)
+		helper := len(helpers.nodes)
 		helpers.Label(name)
-		for offset, n := range nodes[start : start+c.count] {
+		for offset, sitePos := range pos[start : start+c.count] {
+			n := a.nodes[sitePos]
 			if a.multi {
 				for _, site := range c.sites[1:] {
-					n.mergeSources(nodes[site+offset])
+					n.mergeSources(a.nodes[pos[site+offset]])
 				}
 			}
 			// Identical encodings at other sites may need the carry.
 			if n.bitTest {
 				for _, site := range c.sites {
-					n.bitTest = n.bitTest && nodes[site+offset].bitTest
+					n.bitTest = n.bitTest && a.nodes[pos[site+offset]].bitTest
 				}
 			}
 			if n.label != "" && n.op != opLCALL {
@@ -405,12 +442,10 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 			helpers.emit(opRET)
 		}
 		for _, i := range c.sites {
-			n := &nodes[i]
 			for j := range c.count {
 				used[i+j] = true
 			}
-			n.kind, n.op, n.label, n.args = instructionNode, opLCALL, name, nil
-			starts[i] = c.count
+			starts[i] = outlineReplacement{c.count, helper}
 		}
 	}
 	scratch.helpers = helpers.nodes
@@ -421,20 +456,24 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	// labels followed by one call cannot overtake the unread input.
 	out := a.nodes[:0]
 	src := 0
-	for i := 0; i < len(nodes); {
-		out = append(out, a.nodes[src:pos[i]]...)
-		count := starts[i]
-		if count == 0 {
-			count = 1
-		} else {
-			for _, n := range a.nodes[pos[i] : pos[i+count-1]+1] {
-				if n.kind == labelNode {
-					out = append(out, n)
-				}
+	for i := 0; i < len(pos); {
+		r := starts[i]
+		if r.count == 0 {
+			// Copy the untouched span at the next replacement or at the end.
+			i++
+			continue
+		}
+		start := pos[i]
+		n := a.nodes[start]
+		out = append(out, a.nodes[src:start]...)
+		i += r.count
+		for j := start; j <= pos[i-1]; j++ {
+			if a.nodes[j].kind == labelNode {
+				out = append(out, a.nodes[j])
 			}
 		}
-		out = append(out, nodes[i])
-		i += count
+		n.kind, n.op, n.label, n.args = instructionNode, opLCALL, helpers.nodes[r.helper].label, nil
+		out = append(out, n)
 		src = pos[i-1] + 1
 	}
 	out = append(out, a.nodes[src:]...)
