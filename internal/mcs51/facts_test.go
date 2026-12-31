@@ -171,3 +171,22 @@ func TestSelectionReplayShiftedSource(t *testing.T) {
 		t.Fatal("shifted instructions should replay windows with new emitters")
 	}
 }
+
+func TestClosedSelectionWindow(t *testing.T) {
+	// A call can consume more arguments than the short-window scratch space.
+	var code []ir.Inst
+	call := ir.Inst{Op: ir.OpCall, Dst: 1024}
+	for i := range 18 {
+		id := 3*i + 1
+		code = append(code, ir.Inst{Op: ir.OpConst, Dst: id})
+		call.Args = append(call.Args, id)
+	}
+	code = append(code, call, ir.Inst{Op: ir.OpRet, X: 1024})
+	if !closed(code) || closed(code[1:]) || closed(code[:len(code)-1]) {
+		t.Fatal("window must define and consume each temporary locally")
+	}
+	call.Args[0] = call.Args[1]
+	if closed(code) {
+		t.Fatal("duplicated use")
+	}
+}

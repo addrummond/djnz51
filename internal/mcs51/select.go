@@ -103,7 +103,10 @@ func selectWindows(f ir.Func, locations map[string]place.Location, volatile map[
 				// Argument evaluation can leave a live temporary before
 				// a store. Never fold it into an unrelated expression.
 				code := f.Code[start : end+1]
-				if emit := match(f, code, start, leaf, volatile); emit != nil && closed(code) {
+				if !closed(code) {
+					break
+				}
+				if emit := match(f, code, start, leaf, volatile); emit != nil {
 					p.at[start] = selection{end, emit}
 					for _, v := range f.Code[start:end] {
 						p.folded[v.Dst] = true

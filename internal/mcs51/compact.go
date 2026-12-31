@@ -67,22 +67,32 @@ func compact(f ir.Func, start int, leaders []bool, uses []int, loc map[string]pl
 // Each value in the window has exactly one use. All uses must be
 // satisfied by definitions in the same window, including the sink.
 func closed(code []ir.Inst) bool {
-	defined := map[int]bool{}
-	valid := true
+	// Windows are short and usually have only one or two live values.
+	// Reject missing inputs immediately, before allocating emitter closures.
+	var scratch [16]int
+	live := scratch[:0]
 	for _, i := range code {
+		valid := true
 		operands(i, func(id int) {
-			if !defined[id] {
-				valid = false
+			for j, v := range live {
+				if v == id {
+					live[j] = live[len(live)-1]
+					live = live[:len(live)-1]
+					return
+				}
 			}
-			delete(defined, id)
+			valid = false
 		})
+		if !valid {
+			return false
+		}
 		switch i.Op {
 		case ir.OpStore, ir.OpAStore, ir.OpRet, ir.OpJz:
 		default:
-			defined[i.Dst] = true
+			live = append(live, i.Dst)
 		}
 	}
-	return valid && len(defined) == 0
+	return len(live) == 0
 }
 
 // Compute quotient in place, with a one-byte remainder in R1. A divisor
@@ -119,14 +129,20 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 	}
 	// Match the complete expression tree, including the evaluation order
 	// of memory operations. Index expressions use only their low byte.
-	defs := map[int]ir.Inst{}
-	for _, i := range e {
-		defs[i.Dst] = i
+	// compact limits the window to twelve definitions. A backwards
+	// scan avoids boxing each large instruction in a map on every miss.
+	def := func(id int) ir.Inst {
+		for j := len(e) - 1; j >= 0; j-- {
+			if e[j].Dst == id {
+				return e[j]
+			}
+		}
+		return ir.Inst{}
 	}
 	unconv := func(id int) ir.Inst {
-		v := defs[id]
+		v := def(id)
 		for v.Op == ir.OpConv {
-			v = defs[v.X]
+			v = def(v.X)
 		}
 		return v
 	}
@@ -141,10 +157,10 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 	}
 	x := unconv(s.X)
 	if s.Op == ir.OpJz && x.Dst == s.X && (x.Op == ir.OpLt || x.Op == ir.OpGe || x.Op == ir.OpGt || x.Op == ir.OpLe) {
-		left, right := defs[x.X], defs[x.Y]
+		left, right := def(x.X), def(x.Y)
 		if left.Op == ir.OpAnd && right.Op == ir.OpAnd && !f.Temps[x.X].Signed() {
-			l, r := defs[left.X], defs[right.X]
-			k, h := defs[left.Y], defs[right.Y]
+			l, r := def(left.X), def(right.X)
+			k, h := def(left.Y), def(right.Y)
 			if l.Op == ir.OpLoad && r.Op == ir.OpLoad && !vol[l.Name] && !vol[r.Name] && !l.Volatile && !r.Volatile && l.Atomic == nil && r.Atomic == nil &&
 				k.Op == ir.OpConst && h.Op == ir.OpConst && k.Value == h.Value {
 				return maskedOrder(l.Name, r.Name, width(f.Temps[x.X]), k.Value, x.Op, s.Target)
@@ -152,14 +168,14 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		}
 	}
 	if s.Op == ir.OpStore && x.Op == ir.OpOr && x.Dst == s.X && !vol[s.Name] {
-		shift, mask := defs[x.X], defs[x.Y]
+		shift, mask := def(x.X), def(x.Y)
 		if shift.Op == ir.OpAnd {
 			shift, mask = mask, shift
 		}
 		if shift.Op == ir.OpShr && mask.Op == ir.OpAnd {
 			isOne := func(id int) bool { v := unconv(id); return v.Op == ir.OpConst && v.Value == 1 }
 			input := func(id int) bool {
-				v := defs[id]
+				v := def(id)
 				return v.Op == ir.OpLoad && v.Name == s.Name && !v.Volatile && v.Atomic == nil
 			}
 			if input(shift.X) && input(mask.X) && isOne(shift.Y) && isOne(mask.Y) && !f.Temps[shift.X].Signed() {
@@ -179,7 +195,7 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		// the divisor is 256. Only an ordinary destination can skip
 		// the read and write on this path.
 		if x.Op == ir.OpMod && lhs == s.Name && lhs != "" && !vol[lhs] && right.Op == ir.OpAdd && right.Dst == x.Y &&
-			width(f.Temps[right.Dst]) > 1 && defs[right.Y].Op == ir.OpConst && defs[right.Y].Value == 1 {
+			width(f.Temps[right.Dst]) > 1 && def(right.Y).Op == ir.OpConst && def(right.Y).Value == 1 {
 			if limit := source(unconv(right.X)); limit != "" {
 				return func(a *Asm, data map[string]int, label func(int) string) {
 					a.emit(opMOVAD, data[limit])
@@ -294,21 +310,23 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		case source(x) != "":
 			value = func(a *Asm, data map[string]int) { a.emit(opMOVAD, data[source(x)]) }
 		case x.Op == ir.OpALoad && source(unconv(x.X)) != "":
+			subscript := source(unconv(x.X))
 			value = func(a *Asm, data map[string]int) {
-				arrayAddress(a, data[x.Name], data[source(unconv(x.X))])
+				arrayAddress(a, data[x.Name], data[subscript])
 				a.emit(opMOVAAtR0)
 			}
-		case x.Op == ir.OpAdd && defs[x.X].Op == ir.OpConst && defs[x.Y].Op == ir.OpMul:
-			mul := defs[x.Y]
+		case x.Op == ir.OpAdd && def(x.X).Op == ir.OpConst && def(x.Y).Op == ir.OpMul:
+			mul := def(x.Y)
 			arg := source(unconv(mul.X))
-			if arg == "" || defs[mul.Y].Op != ir.OpConst {
+			if arg == "" || def(mul.Y).Op != ir.OpConst {
 				return nil
 			}
+			factor, bias := int(byte(def(mul.Y).Value)), int(byte(def(x.X).Value))
 			value = func(a *Asm, data map[string]int) {
 				a.emit(opMOVAD, data[arg])
-				a.emit(opMOVDI, 0xf0, int(byte(defs[mul.Y].Value)))
+				a.emit(opMOVDI, 0xf0, factor)
 				a.emit(opMULAB)
-				a.emit(opADDI, int(byte(defs[x.X].Value)))
+				a.emit(opADDI, bias)
 			}
 		default:
 			return nil
@@ -327,8 +345,9 @@ func compactExpr(f ir.Func, e []ir.Inst, s ir.Inst, pc int, vol map[string]bool)
 		}
 	}
 	if x.Op == ir.OpALoad && source(unconv(x.X)) != "" && (s.Op == ir.OpJz || s.Op == ir.OpStore && f.Temps[s.X] == ir.Byte || s.Op == ir.OpRet && f.Ret == ir.Byte) {
+		subscript := source(unconv(x.X))
 		return func(a *Asm, data map[string]int, label func(int) string) {
-			arrayAddress(a, data[x.Name], data[source(unconv(x.X))])
+			arrayAddress(a, data[x.Name], data[subscript])
 			a.emit(opMOVAAtR0)
 			switch s.Op {
 			case ir.OpJz:
