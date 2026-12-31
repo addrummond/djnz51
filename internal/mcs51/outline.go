@@ -35,6 +35,11 @@ func (c *outlineCandidate) saving() int {
 // timing NOP or stack operation. Conservatively reject any operand equal
 // to SP's direct address, even an immediate with the same value.
 func outlineBytes(n node) []byte {
+	var buf instructionBuffer
+	return buf.outlineBytes(n)
+}
+
+func (buf *instructionBuffer) outlineBytes(n node) []byte {
 	if n.kind != instructionNode || n.label != "" || slices.Contains(n.args, 0x81) {
 		return nil
 	}
@@ -42,7 +47,7 @@ func outlineBytes(n node) []byte {
 	case opINLINE, opRET, opRETI, opPUSH, opPOP, opNOP, opDB, opCJNE:
 		return nil
 	}
-	b, err := encodeInstruction(n, 0, nil)
+	b, err := buf.encodeTarget(n, 0, 0, false)
 	if err != nil {
 		return nil
 	}
@@ -260,17 +265,18 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 			}
 		}
 		// Preserve distinct trap addresses for source-level diagnostics.
+		var buf instructionBuffer
 		var encoded []byte
 		if end != "" && n.trap == "" && !n.localCode {
 			switch n.op {
 			case opLCALL, opJC, opJNC, opJZ, opJNZ, opDJNZR0, opDJNZ, opCJNEA, opCJNER, opJMP, opSJMP, opCJNE:
 				dest, ok := idx[n.label]
-				encoded, _ = encodeTarget(*n, pcs[i], pcs[dest], ok)
+				encoded, _ = buf.encodeTarget(*n, pcs[i], pcs[dest], ok)
 			default:
 				if n.kind == labelNode && targets[n.label] && !eligible[n.label] && !calls[n.label] {
 					encoded = []byte{}
 				} else {
-					encoded = outlineBytes(*n)
+					encoded = buf.outlineBytes(*n)
 				}
 			}
 		}

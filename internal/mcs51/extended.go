@@ -2,19 +2,19 @@ package mcs51
 
 import "fmt"
 
-func extraEncoding(n node, addr int, ok bool) ([]byte, error) {
+func (buf *instructionBuffer) extraEncoding(n node, addr int, ok bool) ([]byte, error) {
 	info := instructions[n.op]
 	if n.label == "" && len(n.args) > 0 {
 		reg := n.args[0]
 		if reg >= 0 && reg <= 7 && len(n.args) == 1 {
 			if info.form == registerForm {
-				return []byte{info.bits + byte(reg)}, nil
+				return append(buf[:0], info.bits+byte(reg)), nil
 			}
 			if n.op == opMOVAR {
-				return []byte{0xe8 + byte(reg)}, nil
+				return append(buf[:0], 0xe8+byte(reg)), nil
 			}
 			if n.op == opMOVRA {
-				return []byte{0xf8 + byte(reg)}, nil
+				return append(buf[:0], 0xf8+byte(reg)), nil
 			}
 		}
 		if len(n.args) == 2 {
@@ -24,10 +24,10 @@ func extraEncoding(n node, addr int, ok bool) ([]byte, error) {
 			}
 			if reg >= 0 && reg <= 7 && addr >= 0 && addr <= 255 {
 				if n.op == opMOVRD {
-					return []byte{0xa8 + byte(reg), byte(addr)}, nil
+					return append(buf[:0], 0xa8+byte(reg), byte(addr)), nil
 				}
 				if n.op == opMOVDR {
-					return []byte{0x88 + byte(reg), byte(addr)}, nil
+					return append(buf[:0], 0x88+byte(reg), byte(addr)), nil
 				}
 			}
 		}
@@ -35,22 +35,22 @@ func extraEncoding(n node, addr int, ok bool) ([]byte, error) {
 	if n.op == opMOVDPTR {
 		if n.label == "" && len(n.args) == 1 && n.args[0] >= 0 && n.args[0] <= 0xffff {
 			addr := n.args[0]
-			return []byte{0x90, byte(addr >> 8), byte(addr)}, nil
+			return append(buf[:0], 0x90, byte(addr>>8), byte(addr)), nil
 		}
 
 		if !ok || len(n.args) != 0 {
 			return nil, fmt.Errorf("line %d: MOVDPTR requires a label", n.line)
 		}
-		return []byte{0x90, byte(addr >> 8), byte(addr)}, nil
+		return append(buf[:0], 0x90, byte(addr>>8), byte(addr)), nil
 	}
 	if info.form == implied && len(n.args) == 0 && n.label == "" {
-		return []byte{info.bits}, nil
+		return append(buf[:0], info.bits), nil
 	}
 	if info.form == byteForm && len(n.args) == 1 && n.label == "" && n.args[0] >= 0 && n.args[0] <= 255 {
 		if n.op == opDB {
-			return []byte{byte(n.args[0])}, nil
+			return append(buf[:0], byte(n.args[0])), nil
 		}
-		return []byte{info.bits, byte(n.args[0])}, nil
+		return append(buf[:0], info.bits, byte(n.args[0])), nil
 	}
 	return nil, fmt.Errorf("line %d: invalid operands for %s", n.line, n.op)
 }

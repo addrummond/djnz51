@@ -407,11 +407,12 @@ func (a *Asm) measureLayout(buf *pageBuffer, limit int, validateAll bool) (pageS
 		// Clustered orders only move validated nodes. Fixed operands and
 		// their widths are independent of the new PC.
 		if validateAll || n.label != "" {
+			var scratch instructionBuffer
 			var data []byte
 			if buf != nil && len(buf.positions) > 0 {
-				data, err = encodeTarget(*n, pcs[i], pcs[buf.positions[n.symbol]], true)
+				data, err = scratch.encodeTarget(*n, pcs[i], pcs[buf.positions[n.symbol]], true)
 			} else {
-				data, err = encodeInstruction(*n, pcs[i], labels)
+				data, err = scratch.encode(*n, pcs[i], labels)
 			}
 			if err != nil {
 				return pageSymbols{}, nil, 0, err

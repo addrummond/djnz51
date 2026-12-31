@@ -492,7 +492,8 @@ func (a *Asm) encode(labels map[string]int, addresses []int) (ihex.Image, map[st
 			}
 			n.args = []int{(base + r.addend) >> r.shift & 255}
 		}
-		data, err := encodeInstruction(n, addr, labels)
+		var buf instructionBuffer
+		data, err := buf.encode(n, addr, labels)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -616,12 +617,22 @@ func writeRow(listing *strings.Builder, n node, addr int, data []byte) {
 	listing.WriteByte('\n')
 }
 
+// An expanded three-byte conditional, its skip and a long jump
+// occupy at most eight bytes. Inline assembly owns its byte stream.
+// The returned slice is valid until this buffer is reused.
+type instructionBuffer [8]byte
+
 func encodeInstruction(n node, addr int, labels map[string]int) ([]byte, error) {
-	target, ok := labels[n.label]
-	return encodeTarget(n, addr, target, ok)
+	var buf instructionBuffer
+	return buf.encode(n, addr, labels)
 }
 
-func encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
+func (buf *instructionBuffer) encode(n node, addr int, labels map[string]int) ([]byte, error) {
+	target, ok := labels[n.label]
+	return buf.encodeTarget(n, addr, target, ok)
+}
+
+func (buf *instructionBuffer) encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
 	if n.inline != nil {
 		return n.inline.data, nil
 	}
@@ -642,29 +653,29 @@ func encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
 		}
 		op := byte(0x02)
 		if n.op == opCALL && n.pageBranch {
-			return []byte{0x11 | byte(target>>3)&0xe0, byte(target)}, nil
+			return append(buf[:0], 0x11|byte(target>>3)&0xe0, byte(target)), nil
 		}
 		if n.op == opLCALL || n.op == opCALL {
 			op = 0x12
 		}
-		return []byte{op, byte(target >> 8), byte(target)}, nil
+		return append(buf[:0], op, byte(target>>8), byte(target)), nil
 	case opJMP, opSJMP:
 		if !hasTarget || len(n.args) != 0 {
 			return badArgs("one label")
 		}
 		if n.pageBranch {
-			return []byte{0x01 | byte(target>>3)&0xe0, byte(target)}, nil
+			return append(buf[:0], 0x01|byte(target>>3)&0xe0, byte(target)), nil
 		}
 		if n.longBranch {
-			return []byte{0x02, byte(target >> 8), byte(target)}, nil
+			return append(buf[:0], 0x02, byte(target>>8), byte(target)), nil
 		}
 		delta := target - (addr + 2)
 		if delta < -128 || delta > 127 {
 			return nil, fmt.Errorf("line %d: SJMP target %q is out of range (%d)", n.line, n.label, delta)
 		}
-		return []byte{0x80, byte(int8(delta))}, nil
+		return append(buf[:0], 0x80, byte(int8(delta))), nil
 	case opJZ, opJNZ, opJC, opJNC, opJB, opJNB:
-		b := []byte{instructions[n.op].bits}
+		b := append(buf[:0], instructions[n.op].bits)
 		if n.op == opJB || n.op == opJNB {
 			bit, ok := byteArg(0)
 			if !hasTarget || len(n.args) != 1 || !ok {
@@ -703,12 +714,12 @@ func encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
 			if delta < -128 || delta > 127 {
 				return nil, fmt.Errorf("line %d: CJNE target %q is out of range (%d)", n.line, n.label, delta)
 			}
-			return []byte{0xB4, imm, byte(int8(delta))}, nil
+			return append(buf[:0], 0xB4, imm, byte(int8(delta))), nil
 		}
 		if len(n.args) != 2 || n.args[0] < 0 || n.args[0] > 255 || n.args[1] < -128 || n.args[1] > 127 {
 			return badArgs("(A,#imm,rel) with immediate byte and displacement in -128..127")
 		}
-		return []byte{0xB4, byte(n.args[0]), byte(int8(n.args[1]))}, nil
+		return append(buf[:0], 0xB4, byte(n.args[0]), byte(int8(n.args[1]))), nil
 	case opDJNZ, opCJNEA, opCJNER, opJBC:
 		op := byte(0xd5)
 		operand, ok := byteArg(0)
@@ -730,9 +741,9 @@ func encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
 		if n.op == opCJNEA {
 			op = 0xb4
 		}
-		prefix := []byte{op, operand}
+		prefix := append(buf[:0], op, operand)
 		if n.registerDJNZ() {
-			prefix = []byte{0xd8 + operand}
+			prefix = append(buf[:0], 0xd8+operand)
 		}
 		// These branches have no inverse. Skip the long jump on fallthrough.
 		if n.longBranch {
@@ -754,27 +765,27 @@ func encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
 		if delta < -128 || delta > 127 {
 			return nil, fmt.Errorf("line %d: DJNZR0 target %q is out of range (%d)", n.line, n.label, delta)
 		}
-		return []byte{0xD8, byte(int8(delta))}, nil
+		return append(buf[:0], 0xD8, byte(int8(delta))), nil
 	case opRET:
 		if len(n.args) != 0 || n.label != "" {
 			return badArgs("no operands")
 		}
-		return []byte{0x22}, nil
+		return append(buf[:0], 0x22), nil
 	case opCLR:
 		if len(n.args) != 0 || n.label != "" {
 			return badArgs("no operands (carry)")
 		}
-		return []byte{0xC3}, nil
+		return append(buf[:0], 0xC3), nil
 	case opCLR_A:
 		if len(n.args) != 0 || n.label != "" {
 			return badArgs("no operands")
 		}
-		return []byte{0xE4}, nil
+		return append(buf[:0], 0xE4), nil
 	case opMOVAtR0A:
 		if len(n.args) != 0 || n.label != "" {
 			return badArgs("no operands")
 		}
-		return []byte{0xF6}, nil
+		return append(buf[:0], 0xF6), nil
 	case opDEC, opINC:
 		if len(n.args) != 1 || n.args[0] < 0 || n.args[0] > 255 || n.label != "" {
 			return badArgs("one direct byte address")
@@ -783,12 +794,12 @@ func encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
 		if n.op == opDEC {
 			op = 0x15
 		}
-		return []byte{op, byte(n.args[0])}, nil
+		return append(buf[:0], op, byte(n.args[0])), nil
 	case opMOVRI:
 		if len(n.args) != 2 || n.args[0] < 0 || n.args[0] > 7 || n.args[1] < 0 || n.args[1] > 255 || n.label != "" {
 			return badArgs("register 0..7 and immediate byte")
 		}
-		return []byte{byte(0x78 + n.args[0]), byte(n.args[1])}, nil
+		return append(buf[:0], byte(0x78+n.args[0]), byte(n.args[1])), nil
 	case opMOVDI, opMOVDD, opANLDI, opORLDI, opXRLDI:
 		if len(n.args) != 2 || n.label != "" {
 			return badArgs("two byte operands")
@@ -800,9 +811,9 @@ func encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
 		}
 		if n.op != opMOVDD {
 			op := instructions[n.op].bits
-			return []byte{op, x, y}, nil
+			return append(buf[:0], op, x, y), nil
 		}
-		return []byte{0x85, y, x}, nil
+		return append(buf[:0], 0x85, y, x), nil
 	case opMOVAD, opMOVDA, opMOVAI, opXRLI:
 		if len(n.args) != 1 || n.label != "" {
 			return badArgs("one byte operand")
@@ -813,22 +824,22 @@ func encodeTarget(n node, addr, target int, hasTarget bool) ([]byte, error) {
 		}
 		switch n.op {
 		case opMOVAD:
-			return []byte{0xE5, x}, nil
+			return append(buf[:0], 0xE5, x), nil
 		case opMOVDA:
-			return []byte{0xF5, x}, nil
+			return append(buf[:0], 0xF5, x), nil
 		case opMOVAI:
-			return []byte{0x74, x}, nil
+			return append(buf[:0], 0x74, x), nil
 		case opXRLI:
-			return []byte{0x64, x}, nil
+			return append(buf[:0], 0x64, x), nil
 		}
 	case opADD, opADDC, opSUBB, opORL, opXRL:
 		if len(n.args) != 1 || n.args[0] < 0 || n.args[0] > 255 || n.label != "" {
 			return badArgs("(A,direct) with direct byte address")
 		}
 		op := instructions[n.op].bits
-		return []byte{op, byte(n.args[0])}, nil
+		return append(buf[:0], op, byte(n.args[0])), nil
 	}
-	return extraEncoding(n, target, hasTarget)
+	return buf.extraEncoding(n, target, hasTarget)
 }
 
 // SortedSymbols returns symbol names in address order for stable presentation.
