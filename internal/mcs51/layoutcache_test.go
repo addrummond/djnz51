@@ -212,3 +212,39 @@ func TestSwitchCompareLayout(t *testing.T) {
 	}
 	verifyLayout(t, makeAsm(5), makeAsm(8))
 }
+
+func TestLayoutDJNZWidthCutoff(t *testing.T) {
+	makeAsm := func(counter int) *Asm {
+		a := new(Asm)
+		a.Label("loop")
+		a.Jump("DJNZ", "loop", counter)
+		for range 2048 {
+			a.Emit("NOP")
+		}
+		return a
+	}
+	seed := &searchMemo{seeds: map[digest]savedLayout{}}
+	direct := makeAsm(0x30)
+	key, ok := direct.layoutKey()
+	if !ok {
+		t.Fatal("missing direct layout key")
+	}
+	img, _, _, err := direct.buildOrdered(seed, 0)
+	if err != nil || len(img) != 2051 || img[0] != 0xd5 {
+		t.Fatal(len(img), err)
+	}
+	value, ok := seed.layouts.Load(key)
+	if !ok {
+		t.Fatal("no saved layout")
+	}
+	previous := &searchMemo{seeds: map[digest]savedLayout{key: value.(savedLayout)}}
+	// A cached three-byte DJNZ cannot rule out a two-byte DJNZ R7.
+	for _, m := range []*searchMemo{seed, previous} {
+		img, _, _, err := makeAsm(7).buildOrdered(m, 2051)
+		if err != nil || len(img) != 2050 || img[0] != 0xdf || img[1] != 0xfe {
+			t.Errorf("shorter candidate lost: %d bytes, %v", len(img), err)
+		}
+	}
+	verifyLayout(t, makeAsm(2), makeAsm(7))
+	verifyLayout(t, makeAsm(8), makeAsm(0x30))
+}

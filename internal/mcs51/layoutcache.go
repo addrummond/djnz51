@@ -64,6 +64,11 @@ func (a *Asm) layoutKey() (digest, bool) {
 		buf = append(buf, byte(n.kind))
 		buf = binary.AppendVarint(buf, int64(n.org))
 		buf = append(buf, byte(op))
+		// Promotion can shorten a symbolic DJNZ without changing its
+		// opcode or target. A cached size can prune before re-encoding.
+		if op == opDJNZ {
+			buf = append(buf, boolValue(n.registerDJNZ()))
+		}
 		buf = binary.AppendUvarint(buf, uint64(len(n.label)))
 		buf = append(buf, n.label...)
 	}
