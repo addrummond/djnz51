@@ -36,7 +36,8 @@ func (i Inst) definesTemp() bool {
 // The input slices may be shared with another optimization candidate.
 func (f *Func) RepairLifetimes() []int {
 	leader := make([]bool, len(f.Code)+1)
-	for pc, i := range f.Code {
+	for pc := range f.Code {
+		i := &f.Code[pc]
 		if i.Op == OpJz || i.Op == OpJmp {
 			leader[i.Target] = true
 		}
@@ -48,7 +49,8 @@ func (f *Func) RepairLifetimes() []int {
 	last := map[int]int{}
 	localUse := make([]bool, len(f.Temps))
 	start := 0
-	for pc, i := range f.Code {
+	for pc := range f.Code {
+		i := &f.Code[pc]
 		if leader[pc] {
 			start = pc
 		}
