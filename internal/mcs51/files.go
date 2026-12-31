@@ -1,6 +1,8 @@
 package mcs51
 
 import (
+	"sync"
+
 	"github.com/addrummond/djnz51/internal/cpp"
 	"github.com/addrummond/djnz51/internal/ir"
 	"github.com/addrummond/djnz51/internal/target"
@@ -85,11 +87,18 @@ func MeasureFilesWithOptions(paths, includes, defines []string, opts Options) (O
 	if opts.Threads != 0 {
 		defines = append(defines, opts.threadDefines()...)
 	}
+	// Hash the compiler for the cache namespace while preprocessing.
+	// Join on errors too, before the caller can change the environment.
+	var cacheReady sync.WaitGroup
+	if len(paths) > 1 {
+		cacheReady.Go(func() { defaultCache() })
+	}
 	opts.skipped = map[string][]int{}
 	units, err := preprocessWithSkipped(paths, includes, defines, sources, opts.skipped)
 	if stop != nil {
 		stop()
 	}
+	cacheReady.Wait()
 	if err != nil {
 		return Output{}, err
 	}
