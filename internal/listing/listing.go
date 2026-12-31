@@ -2,6 +2,7 @@
 package listing
 
 import (
+	"bufio"
 	"bytes"
 	_ "embed"
 	"encoding/base64"
@@ -201,24 +202,136 @@ func writeModel(w io.Writer, r report) error {
 	if _, err = w.Write(header[:len(header)-len("null}")]); err != nil {
 		return err
 	}
+	cache := make(locationCache)
+	var buffered *bufio.Writer
+	if cache.index(rows) {
+		buffered = bufio.NewWriterSize(w, 64<<10)
+		w = buffered
+	} else {
+		cache = nil
+	}
 	for start := 0; start < len(rows); start += batch {
 		end := min(start+batch, len(rows))
-		data, err := json.Marshal(rows[start:end])
-		if err != nil {
-			return err
-		}
-		// Keep the outer brackets and replace each ][ boundary by a comma.
-		if start > 0 {
-			data[0] = ','
-		}
-		if end < len(rows) {
-			data = data[:len(data)-1]
-		}
-		if _, err = w.Write(data); err != nil {
+		if err = cache.writeRows(w, rows[start:end], start == 0, end == len(rows)); err != nil {
 			return err
 		}
 	}
-	_, err = io.WriteString(w, "}")
+	if _, err = io.WriteString(w, "}"); err != nil {
+		return err
+	}
+	if buffered != nil {
+		return buffered.Flush()
+	}
+	return nil
+}
+
+// Expansions have call-specific register annotations, but shallow copies
+// of a helper instruction share its immutable list of source locations.
+// Reuse the escaped JSON only for identical slices within this report.
+type locationList struct {
+	first *location
+	count int
+}
+
+type locationCache map[locationList]*locationEncoding
+
+type locationEncoding struct {
+	remaining int
+	data      []byte
+}
+
+// Skip short lists and keep the ordinary batch writer for reports without
+// shared arrays. The hardware debugger decodes a separate slice per row.
+func (c locationCache) index(rows []instruction) bool {
+	shared := false
+	for i := range rows {
+		row := &rows[i]
+		if len(row.Others) >= 32 {
+			key := locationList{&row.Others[0], len(row.Others)}
+			if e := c[key]; e != nil {
+				e.remaining++
+				shared = true
+			} else {
+				c[key] = &locationEncoding{remaining: 1}
+			}
+		}
+		if c.index(row.Expansion) {
+			shared = true
+		}
+	}
+	return shared
+}
+
+// Collect every nonempty list in JSON field order (Expansion precedes
+// Others). Substitute a single zero location in private copies of the rows.
+func detachLocations(rows []instruction, lists *[][]location) []instruction {
+	rows = slices.Clone(rows)
+	for i := range rows {
+		row := &rows[i]
+		row.Expansion = detachLocations(row.Expansion, lists)
+		if len(row.Others) != 0 {
+			*lists = append(*lists, row.Others)
+			row.Others = []location{{}}
+		}
+	}
+	return rows
+}
+
+func (c locationCache) writeRows(w io.Writer, rows []instruction, first, last bool) error {
+	var lists [][]location
+	if c != nil {
+		rows = detachLocations(rows, &lists)
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	// Keep the outer brackets and replace each ][ boundary by a comma.
+	if !first {
+		data[0] = ','
+	}
+	if !last {
+		data = data[:len(data)-1]
+	}
+	// An escaped string cannot contain the unescaped JSON field name.
+	// Only json.Marshal output goes into the stream, including every
+	// source path and origin in the substituted arrays.
+	const field = `"Others":`
+	const slot = field + `[{"File":0,"Line":0,"Origin":""}]`
+	for _, list := range lists {
+		at := bytes.Index(data, []byte(slot))
+		if at < 0 {
+			return fmt.Errorf("expected Others field in listing batch")
+		}
+		if _, err := w.Write(data[:at+len(field)]); err != nil {
+			return err
+		}
+		data = data[at+len(slot):]
+		key := locationList{&list[0], len(list)}
+		entry := c[key]
+		var payload []byte
+		if entry != nil {
+			payload = entry.data
+			entry.remaining--
+		}
+		if payload == nil {
+			payload, err = json.Marshal(list)
+			if err != nil {
+				return err
+			}
+		}
+		if entry != nil {
+			if entry.remaining == 0 {
+				delete(c, key)
+			} else {
+				entry.data = payload
+			}
+		}
+		if _, err := w.Write(payload); err != nil {
+			return err
+		}
+	}
+	_, err = w.Write(data)
 	return err
 }
 

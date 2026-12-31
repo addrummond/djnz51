@@ -62,6 +62,44 @@ func TestListingModelWriteFailure(t *testing.T) {
 	}
 }
 
+func TestSharedListingLocations(t *testing.T) {
+	const origin = `"Others":[{"File":0,"Line":0,"Origin":""}]</script>` + "&\u2028\u2029"
+	shared := make([]location, 40)
+	for i := range shared {
+		shared[i] = location{File: 2, Line: i + 1, Origin: origin}
+	}
+	r := report{Rows: make([]instruction, 65)}
+	for i := range r.Rows {
+		r.Rows[i] = instruction{
+			PC: i, Timing: origin, Others: shared[:33],
+			Expansion: []instruction{
+				{Others: []location{{}}},
+				{Others: shared, Expansion: []instruction{{Others: shared[1:]}}},
+			},
+		}
+	}
+	want, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := writeModel(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(buf.Bytes(), want) || strings.ContainsAny(buf.String(), "<>&\u2028\u2029") {
+		t.Fatal("changed field order, source locations or escaping")
+	}
+	if after, err := json.Marshal(r); err != nil || !bytes.Equal(after, want) {
+		t.Fatal("modified the source report")
+	}
+	for i := range 6 {
+		w := failModelWriter(i)
+		if err := writeModel(&w, r); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+}
+
 func BenchmarkListingModel(b *testing.B) {
 	others := make([]location, 128)
 	for i := range others {
