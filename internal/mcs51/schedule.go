@@ -40,9 +40,12 @@ func (memo *searchMemo) trySchedule(base Output, trial bool) Output {
 		return memo.scheduleImage(base, trial)
 	}
 	var best Output
-	var wg sync.WaitGroup
+	// Split trials compare against the unscheduled graph. Once they
+	// finish, their winner can be scheduled while the original graph
+	// is still being priced on another worker.
+	var original, wg sync.WaitGroup
 	schedule := func() { best = memo.scheduleImage(base, trial) }
-	if !memo.fork(&wg, schedule) {
+	if !memo.fork(&original, schedule) {
 		schedule()
 	}
 
@@ -81,10 +84,13 @@ func (memo *searchMemo) trySchedule(base Output, trial bool) Output {
 		}
 	})
 	wg.Wait()
-	if split.schedule != plan {
-		if opt := memo.scheduleImage(split, trial); compareImages(opt, best) < 0 {
-			return opt
-		}
+	changed := split.schedule != plan
+	if changed {
+		split = memo.scheduleImage(split, trial)
+	}
+	original.Wait()
+	if changed && compareImages(split, best) < 0 {
+		return split
 	}
 	return best
 }

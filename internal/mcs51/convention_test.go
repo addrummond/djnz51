@@ -121,6 +121,19 @@ func TestSplitArgument(t *testing.T) {
 		want = append(want, byte(i)^6)
 	}
 	runStorage(t, src, out, in, want)
+	// The original and specialized schedules can finish in either
+	// order. Check both source mappings and the linked result.
+	recordInline(out, p, nil)
+	serial := new(searchMemo).trySchedule(out, false)
+	if !strings.Contains(serial.Listing, "mix.const") {
+		t.Fatal("expected a specialized call in the winning schedule")
+	}
+	for _, workers := range []int{2, 4} {
+		m := &searchMemo{slots: make(chan struct{}, workers-1)}
+		got := m.trySchedule(out, false)
+		compareArtifacts(t, got, serial)
+		runStorage(t, src, got, in, want)
+	}
 }
 
 // One caller consumes the result in A, another also needs the original
