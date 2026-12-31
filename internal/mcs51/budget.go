@@ -28,7 +28,7 @@ func workerCount(instructions, cpus int, memory int64) int {
 // The calling goroutine already owns one worker. Nested searches can
 // borrow idle workers, but must always make progress with the caller alone.
 // Final placement has its own memo and shares the enclosing build's slots.
-func (m *searchMemo) fork(wg *sync.WaitGroup, work func()) bool {
+func (m *searchMemo) workerSlots() chan struct{} {
 	var slots chan struct{}
 	if m != nil {
 		slots = m.slots
@@ -36,6 +36,11 @@ func (m *searchMemo) fork(wg *sync.WaitGroup, work func()) bool {
 			slots = m.parent.slots
 		}
 	}
+	return slots
+}
+
+func (m *searchMemo) fork(wg *sync.WaitGroup, work func()) bool {
+	slots := m.workerSlots()
 	select {
 	case slots <- struct{}{}:
 		wg.Go(func() {
@@ -75,10 +80,30 @@ func (m *searchMemo) parallel(n, limit int, task func(int)) {
 			task(i)
 		}
 	}
-	for i := 1; i < min(n, limit); i++ {
-		if !m.fork(&wg, run) {
-			break
+	// The outer search may be using every slot when this round starts.
+	// Let workers finishing other rounds join while tasks remain. Never
+	// wait for a slot on the caller, which might itself own the last one.
+	slots := m.workerSlots()
+	workers := min(limit, n, cap(slots)+1)
+	for i := 1; i < workers; i++ {
+		if m.fork(&wg, run) {
+			continue
 		}
+		done := make(chan struct{})
+		wg.Go(func() {
+			for j := i; j < workers && next.Load() < int64(n); j++ {
+				select {
+				case slots <- struct{}{}:
+					wg.Go(func() { defer func() { <-slots }(); run() })
+				case <-done:
+					return
+				}
+			}
+		})
+		run()
+		close(done)
+		wg.Wait()
+		return
 	}
 	run()
 	wg.Wait()

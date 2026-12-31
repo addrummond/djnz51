@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSearchBudget(t *testing.T) {
@@ -85,5 +86,27 @@ func TestParallelSearchOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		compareArtifacts(t, parallel, serial)
+	}
+}
+
+func TestParallelSearchJoinsLate(t *testing.T) {
+	m := &searchMemo{slots: make(chan struct{}, 1)}
+	m.slots <- struct{}{}
+	joined := make(chan struct{})
+	m.parallel(2, 2, func(i int) {
+		if i == 0 {
+			// A different search releases the worker after this one has started.
+			<-m.slots
+			select {
+			case <-joined:
+			case <-time.After(5 * time.Second):
+				t.Error("idle worker did not join the active search")
+			}
+		} else {
+			close(joined)
+		}
+	})
+	if len(m.slots) != 0 {
+		t.Fatal("leaked worker")
 	}
 }
