@@ -7,7 +7,7 @@ import (
 )
 
 func TestConditionArithmetic(t *testing.T) {
-	p := processor{macros: map[string]macro{"RATE": {body: "1200UL"}}}
+	p := processor{macros: map[string]*macro{"RATE": {body: "1200UL"}}}
 	for _, expr := range []string{
 		"'ab' == 0x6162 && 'abc' == 0x6263", "defined(RATE) && (RATE / 100 + 1) * 2 == 26",
 		"1 + 2 * 3 << 2 == 28 && 10 - 5 - 2 == 3",
@@ -60,7 +60,7 @@ int ok;
 }
 
 func TestDefinedConditions(t *testing.T) {
-	p := processor{macros: map[string]macro{"ENABLED": {body: "1"}, "DISABLED": {body: "0"}}}
+	p := processor{macros: map[string]*macro{"ENABLED": {body: "1"}, "DISABLED": {body: "0"}}}
 	for raw, want := range map[string]bool{"defined ENABLED && !defined(MISSING)": true, "!defined DISABLED": false, "(0 || ENABLED) && defined(DISABLED)": true, "1 || 0 && 0": true, "defined(MISSING) || DISABLED": false} {
 		v, err := p.condition(raw)
 		if err != nil || v != want {

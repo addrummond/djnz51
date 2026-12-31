@@ -94,7 +94,7 @@ func TestHasInclude(t *testing.T) {
 
 func TestWarning(t *testing.T) {
 	var warnings, out strings.Builder
-	p := processor{macros: map[string]macro{}, warnings: &warnings}
+	p := processor{macros: map[string]*macro{}, warnings: &warnings}
 	err := p.processFile("test.c", []byte("#if 0\n#warning hidden\n#endif\n#line 30 \"virtual.c\"\n#warning hello\nOK"), nil, &out)
 	if err != nil || warnings.String() != "virtual.c:30: warning: hello\n" || !strings.Contains(out.String(), "OK") {
 		t.Fatalf("%q %q %v", warnings.String(), out.String(), err)

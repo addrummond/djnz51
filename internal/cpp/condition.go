@@ -22,7 +22,7 @@ func (p *processor) conditionAt(raw string, r resources) (bool, error) {
 	// In #if all signed and unsigned values use intmax_t and uintmax_t.
 	// Keep the L/UL constants from <stdint.h> without their C casts.
 	if cast, ok := p.macros["__DJNZ51_LIMIT_CAST"]; ok {
-		p.macros["__DJNZ51_LIMIT_CAST"] = macro{fn: true, params: cast.params}
+		p.macros["__DJNZ51_LIMIT_CAST"] = &macro{fn: true, params: cast.params}
 		defer func() { p.macros["__DJNZ51_LIMIT_CAST"] = cast }()
 	}
 	s, err = p.expand(s)

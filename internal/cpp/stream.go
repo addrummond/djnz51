@@ -179,11 +179,12 @@ func (p *processor) rescan(input []ppToken, depth int) ([]ppToken, error) {
 	out := make([]ppToken, 0, len(input))
 	for len(pending) > 0 {
 		t := pending.pop()
-		m, ok := p.macros[t.text]
-		if !ok || m.fn && pending.peek() != "(" || slices.Contains(t.hide, t.text) {
+		def, ok := p.macros[t.text]
+		if !ok || def.fn && pending.peek() != "(" || slices.Contains(t.hide, t.text) {
 			out = append(out, t)
 			continue
 		}
+		m := *def
 		p.line = t.line
 		if depth+len(t.hide) >= maxExpansionDepth {
 			return nil, fmt.Errorf("macro expansion exceeded %d levels", maxExpansionDepth)
@@ -260,7 +261,7 @@ func (p *processor) recordConstants(file string, tokens []ppToken) {
 		if len(t.hide) > 0 {
 			first := t.hide[0]
 			m := p.macros[first]
-			if !m.fn && strings.Trim(strings.TrimSpace(m.body), "() \t") == t.text {
+			if m != nil && !m.fn && strings.Trim(strings.TrimSpace(m.body), "() \t") == t.text {
 				name = first
 			}
 		}

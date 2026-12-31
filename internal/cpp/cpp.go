@@ -67,11 +67,12 @@ func (s *Sources) Physical(file string, line int) (string, int) {
 }
 
 type processor struct {
+	definitions  *macroCache
 	warnings     io.Writer
 	skipped      map[string][]int
 	sources      *Sources
 	overlay      map[string][]byte
-	macros       map[string]macro
+	macros       map[string]*macro
 	once         map[string]bool
 	includeDepth int
 	line         int
@@ -109,10 +110,10 @@ func ProcessWithSources(path string, includes, defines []string, overlay map[str
 // ProcessWithSkipped records nonempty source lines excluded by conditional
 // compilation. Comments, blank lines and directives cannot hide a statement.
 func ProcessWithSkipped(path string, includes, defines []string, overlay map[string][]byte, sources *Sources, skipped map[string][]int) ([]byte, error) {
-	return processUnit(path, includes, defines, overlay, sources, skipped, time.Now(), os.Stderr)
+	return processUnit(path, includes, defines, overlay, sources, skipped, time.Now(), os.Stderr, nil)
 }
 
-func processUnit(path string, includes, defines []string, overlay map[string][]byte, sources *Sources, skipped map[string][]int, stamp time.Time, warnings io.Writer) ([]byte, error) {
+func processUnit(path string, includes, defines []string, overlay map[string][]byte, sources *Sources, skipped map[string][]int, stamp time.Time, warnings io.Writer, definitions *macroCache) ([]byte, error) {
 	if epoch, ok := os.LookupEnv("SOURCE_DATE_EPOCH"); ok {
 		seconds, err := strconv.ParseInt(epoch, 10, 64)
 		if err != nil || seconds < 0 || seconds > 253402300799 {
@@ -120,7 +121,7 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 		}
 		stamp = time.Unix(seconds, 0).UTC()
 	}
-	p := &processor{warnings: warnings, skipped: skipped, sources: sources, macros: map[string]macro{
+	p := &processor{definitions: definitions, warnings: warnings, skipped: skipped, sources: sources, macros: map[string]*macro{
 		"__has_include":            {body: "__has_include"},
 		"__has_embed":              {body: "__has_embed"},
 		"__STDC_EMBED_NOT_FOUND__": {body: "0"},
@@ -146,7 +147,7 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 		if name == "__DJNZ51_THREADS" {
 			delete(p.macros, "__STDC_NO_THREADS__")
 		}
-		p.macros[name] = macro{body: value}
+		p.macros[name] = &macro{body: value}
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -193,16 +194,17 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 	// #line changes the presumed location but never the directory used
 	// to resolve a quoted include. Splicing still counts physical lines.
 	file, delta := clean, 0
-	fileMacro := macro{body: strconv.Quote(file)}
+	// Rescanning uses the token's logical line. Only definedness matters here.
+	p.macros["__LINE__"] = &macro{}
+	fileMacro := &macro{body: strconv.Quote(file)}
+	p.macros["__FILE__"] = fileMacro
 	for index := 0; index < len(lines); index++ {
 		physical := index + 1
 		lineNo := physical + delta
 		raw, end, breaks := literal.LogicalLine(lines, index)
 		index = end
 		blanks := strings.Repeat("\n", end+2-physical)
-		p.macros["__FILE__"] = fileMacro
 		p.line = lineNo
-		p.macros["__LINE__"] = macro{body: strconv.Itoa(lineNo)}
 		directiveLine := literal.IdentifierNamesAt(stripComments(raw, &inBlockComment), breaks)
 		trimmed := strings.TrimSpace(directiveLine)
 		if strings.HasPrefix(trimmed, "#") {
@@ -330,7 +332,8 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 						return p.fail(file, lineNo, "invalid #line file name")
 					}
 					file = name
-					fileMacro = macro{body: strconv.Quote(file)}
+					fileMacro = &macro{body: strconv.Quote(file)}
+					p.macros["__FILE__"] = fileMacro
 				}
 				delta = int(n) - (index + 2)
 				fmt.Fprintf(out, "#line %d %q\n", n, file)
@@ -356,6 +359,7 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 				if err := p.processFile(included, contents, includes, out); err != nil {
 					return err
 				}
+				p.macros["__FILE__"] = fileMacro
 				fmt.Fprintf(out, "#line %d %q\n", index+2+delta, file)
 			default:
 				if active {
@@ -447,7 +451,23 @@ func (p *processor) define(text string) error {
 	if i < len(text) && text[i] != '(' && !space(text[i]) {
 		return fmt.Errorf("expected whitespace after macro name %s", name)
 	}
-	m := macro{}
+	cache := p.definitions
+	if p.includeDepth <= 1 {
+		cache = nil
+	}
+	if cache != nil {
+		if v, ok := cache.defs.Load(text); ok {
+			return p.install(name, v.(*macro))
+		}
+		if cache.used.Load() >= macroBudget || len(text) > macroBudget {
+			cache = nil
+		} else {
+			// The tokens can outlive this translation unit. Do not keep
+			// an entire input file alive through a substring.
+			text = strings.Clone(text)
+		}
+	}
+	m := &macro{}
 	if i < len(text) && text[i] == '(' {
 		m.fn = true
 		i++
@@ -485,6 +505,17 @@ func (p *processor) define(text string) error {
 	if err = m.validate(m.tokens, false); err != nil {
 		return err
 	}
+	if cache != nil {
+		// Estimate the definition, table entry and slice storage on 64-bit hosts.
+		cost := int64(192 + len(text) + cap(m.tokens)*72 + cap(m.params)*16)
+		if cache.used.Add(cost) <= macroBudget {
+			cache.defs.Store(text, m)
+		}
+	}
+	return p.install(name, m)
+}
+
+func (p *processor) install(name string, m *macro) error {
 	if old, ok := p.macros[name]; ok {
 		tokens := old.tokens
 		if tokens == nil {
@@ -626,7 +657,11 @@ func splitDirective(s string) (string, string) {
 
 // stripComments blanks C comments while retaining strings and source positions.
 func stripComments(line string, inBlock *bool) string {
+	if !*inBlock && !strings.Contains(line, "/") {
+		return line
+	}
 	var out strings.Builder
+	out.Grow(len(line))
 	for i := 0; i < len(line); {
 		if *inBlock {
 			if i+1 < len(line) && line[i:i+2] == "*/" {
