@@ -171,19 +171,41 @@ func (memo *searchMemo) chooseProgram(p, q *ir.Program, build func(*ir.Program) 
 // Compare the countdowns as a group against the original linked image.
 // Changes in placement or code sharing can outweigh cheaper loop control.
 func (memo *searchMemo) measureVariant(p *ir.Program, trial bool, fixed map[string]string, hot hotSet) (Output, error) {
-	base, err := memo.measurePointerSlots(p, trial, fixed, hot)
+	// Survey trials share immutable IR. Full searches own mutable inlining
+	// summaries and must still finish one variant before starting the next.
+	type choice struct {
+		p       *ir.Program
+		pcs     []int
+		rewrite loopRewrite
+		out     Output
+		err     error
+	}
+	choices := []choice{{p: p}}
 	for _, rewrite := range []loopRewrite{(*ir.Program).Countdowns, (*ir.Program).ReduceInduction} {
-		q, pcs := rewrite(p)
-		if q == p {
-			continue
+		if q, pcs := rewrite(p); q != p {
+			choices = append(choices, choice{p: q, pcs: pcs, rewrite: rewrite})
 		}
-		out, fail := memo.measurePointerSlots(q, trial, fixed, hot)
-		if fail == nil && (err != nil || compareImages(out, base) < 0) {
-			if out.finalist != nil {
-				out.finalist.loop = rewrite
+	}
+	if len(choices) == 1 {
+		return memo.measurePointerSlots(p, trial, fixed, hot)
+	}
+	limit := 1
+	if memo != nil && memo.survey {
+		limit = len(choices)
+	}
+	memo.parallel(len(choices), limit, func(i int) {
+		c := &choices[i]
+		c.out, c.err = memo.measurePointerSlots(c.p, trial, fixed, hot)
+	})
+	base, err := choices[0].out, choices[0].err
+	for i := 1; i < len(choices); i++ {
+		c := &choices[i]
+		if c.err == nil && (err != nil || compareImages(c.out, base) < 0) {
+			if c.out.finalist != nil {
+				c.out.finalist.loop = c.rewrite
 			}
-			remapMain(out, pcs)
-			base, err = out, nil
+			remapMain(c.out, c.pcs)
+			base, err = c.out, nil
 		}
 	}
 	return base, err

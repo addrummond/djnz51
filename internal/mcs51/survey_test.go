@@ -352,3 +352,37 @@ func TestRegionSurveyReuse(t *testing.T) {
 	sizes[newcomer], sizes[winner], sizes[near] = 0, 0, 0
 	run("far", 4)
 }
+
+func TestParallelLoopSurvey(t *testing.T) {
+	p, err := ir.Parse([]byte(`volatile int x;
+	void main(void){
+		for(int i=0;i<16;i++) x=5*i+2;
+		for(int j=0;j<5;j++) ++x;
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := p.ReduceInduction(); q == p {
+		t.Fatal("missing induction trial")
+	}
+	if q, _ := p.Countdowns(); q == p {
+		t.Fatal("missing countdown trial")
+	}
+	build := func(workers int) Output {
+		m := &searchMemo{survey: true, listing: true, slots: make(chan struct{}, workers-1)}
+		out, err := m.measureVariant(p, false, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.survey = false
+		out = m.finishSearch(out, false)
+		if len(out.Image) == 0 {
+			t.Fatal("missing linked survey winner")
+		}
+		return out
+	}
+	want := build(1)
+	for _, n := range []int{2, 4, 8} {
+		compareArtifacts(t, build(n), want)
+	}
+}

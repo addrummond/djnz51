@@ -346,18 +346,17 @@ func (memo *searchMemo) forwardSlots(p *ir.Program, best Output, trial bool, hot
 	if best.schedule != nil {
 		banks = best.schedule.banks
 	}
+	type alternative struct {
+		program *ir.Program
+		mapping []int
+		out     Output
+		err     error
+	}
+	var variants []alternative
 	try := func(v *ir.Program, mapping []int) {
-		if v == source {
-			return
+		if v != source {
+			variants = append(variants, alternative{program: v, mapping: mapping})
 		}
-		q, borrowed := borrowInputs(v)
-		out, err := memo.emitBanked(q, trial, fixed, nil, upper, borrowed, extra, len(fixed) == 0, candidateLimit(best, 0, -1), banks)
-		if err != nil || compareImages(out, best) >= 0 {
-			return
-		}
-		recordInline(out, v, mapping)
-		remapMain(out, pcs)
-		best = out
 	}
 	if len(fixed) == 0 {
 		loc := best.Map.Placement.Locations
@@ -368,5 +367,21 @@ func (memo *searchMemo) forwardSlots(p *ir.Program, best Output, trial bool, hot
 		try(source.ForwardPrivateValues())
 	}
 	try(source.ReuseValues())
+	// All alternatives start from the original graph and placement. An
+	// earlier winner can only tighten this cutoff. Reduce results in
+	// declaration order so a tie always retains the first candidate.
+	limit := candidateLimit(best, 0, -1)
+	memo.parallel(len(variants), len(variants), func(i int) {
+		v := &variants[i]
+		q, borrowed := borrowInputs(v.program)
+		v.out, v.err = memo.emitBanked(q, trial, fixed, nil, upper, borrowed, extra, len(fixed) == 0, limit, banks)
+	})
+	for _, v := range variants {
+		if v.err == nil && compareImages(v.out, best) < 0 {
+			recordInline(v.out, v.program, v.mapping)
+			remapMain(v.out, pcs)
+			best = v.out
+		}
+	}
 	return best
 }
