@@ -566,6 +566,14 @@ as `selection_hits` and `selection_replays` respectively. For
 `bound_reuse`, local hits use in-memory function summaries and previous
 hits decode saved summaries (also counted in `bound_reused`).
 
+Compare a literal edit with a control-flow edit. A literal can preserve
+the survey cost even when the output bytes change. A new branch can
+invalidate every saved assembly result while leaving thousands of
+instruction windows reusable. In that case, compare warm and disabled
+times to measure the cost of building keys. Check the listing and HTML
+as well as the image, since reused windows still need current source
+locations.
+
 CI runs the 96-channel comparison with `GOMEMLIMIT=512MiB`. This soft
 runtime limit exercises worker selection and garbage collection. Check
 `rss_bytes` separately for process memory. To test a different degree of
