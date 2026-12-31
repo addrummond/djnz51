@@ -208,3 +208,31 @@ func TestSurveyMinimumSize(t *testing.T) {
 		t.Fatalf("short call, relative branch and RET need 5 bytes, got %d", got)
 	}
 }
+
+func TestPackedMarkersAndTables(t *testing.T) {
+	var a, packed, expanded Asm
+	a.Label("main")
+	a.Label("main.1")
+	a.Label("main.2")
+	a.Emit("MOVAI", 4)
+	a.Jump("JZ", "main.3")
+	a.Label("main.3")
+	a.Emit("RET")
+	a.Label("@end.main")
+	a.Label("table.0")
+	for i := range 128 {
+		a.Emit("DB", i)
+	}
+	a.packPages(&packed)
+	if len(packed.nodes) != 9 || packed.nodes[1].spanCount() != 3 ||
+		packed.nodes[3].label != "main.3" || packed.nodes[6].label != "table.0" ||
+		packed.nodes[7].op != opDB || packed.nodes[8].spanCount() != 127 {
+		t.Fatalf("unexpected packed stream of %d nodes", len(packed.nodes))
+	}
+	packed.expandPages(&a, &expanded)
+	image, labels, listing, err := expanded.Build()
+	want, syms, text, fail := a.Build()
+	if err != nil || fail != nil || listing != text || !maps.Equal(image, want) || !maps.Equal(labels, syms) {
+		t.Fatalf("packed table or markers changed: %v %v", err, fail)
+	}
+}

@@ -22,24 +22,46 @@ func (a *Asm) packPages(dst *Asm) {
 		}
 	}
 	dst.nodes = dst.nodes[:0]
+	transparent := func(n *node) bool {
+		return n.kind == labelNode && !strings.HasPrefix(n.label, "@") &&
+			targets[n.label] == 0 && strings.Contains(n.label, ".")
+	}
 	for i := 0; i < len(a.nodes); {
+		start := i
+		// Source markers preceding the first instruction of a run
+		// have the same address. Never cross a table or routine boundary.
+		for i < len(a.nodes) && transparent(&a.nodes[i]) {
+			i++
+		}
+		if i != start && (i == len(a.nodes) || a.nodes[i].kind != instructionNode || a.nodes[i].op == opDB || a.nodes[i].label != "") {
+			for j := start; j < i; j++ {
+				n := a.nodes[j]
+				n.ordinal = uint32(j)
+				dst.nodes = append(dst.nodes, n)
+			}
+			continue
+		}
 		n := a.nodes[i]
-		n.ordinal = uint32(i)
-		if n.kind == instructionNode && n.label == "" && n.op != opDB {
+		n.ordinal = uint32(start)
+		// The helper scan recognizes tables by a label followed by DB.
+		// Leave the first byte of every table visible to that scan.
+		table := n.op == opDB
+		firstByte := table && (i == 0 || a.nodes[i-1].op != opDB)
+		if n.kind == instructionNode && n.label == "" && !firstByte {
 			end, width := i+1, n.width()
 			for j := i + 1; j < len(a.nodes); j++ {
 				v := &a.nodes[j]
-				if v.kind == labelNode && !strings.HasPrefix(v.label, "@") && targets[v.label] == 0 && strings.Contains(v.label, ".") {
+				if !table && transparent(v) {
 					continue
 				}
-				if v.kind != instructionNode || v.label != "" || v.op == opDB {
+				if v.kind != instructionNode || v.label != "" || (v.op == opDB) != table {
 					break
 				}
 				width += v.width()
 				end = j + 1
 			}
-			if end > i+1 {
-				n = node{op: pageSpan, org: width, ordinal: uint32(i), line: end - i}
+			if end > start+1 {
+				n = node{op: pageSpan, org: width, ordinal: uint32(start), line: end - start}
 			}
 			i = end
 		} else {
