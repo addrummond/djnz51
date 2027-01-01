@@ -345,12 +345,15 @@ type overlays struct {
 // depends on the set of objects in a function, so reanalyze that entire
 // function whenever it gains an object. Call sites refer to the original IR.
 type overlayPlanner struct {
-	original *ir.Program
-	owner    map[string]string
-	graph    activations
-	captures *captures
-	values   *ir.MemoryValues
-	life     map[string]*lifetime
+	bounds           map[string]bound
+	widths           map[string]int
+	volatile, unions map[string]bool
+	original         *ir.Program
+	owner            map[string]string
+	graph            activations
+	captures         *captures
+	values           *ir.MemoryValues
+	life             map[string]*lifetime
 }
 
 func (p *overlayPlanner) plan(objects []place.Object, members map[string][]string, tight bool) overlays {

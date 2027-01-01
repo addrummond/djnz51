@@ -52,6 +52,7 @@ type Output struct {
 	removedTests []ir.RemovedTest
 	unreachable  []int
 	regions      []regionSpan
+	imageEnd     int // One past the last occupied address in a linked trial.
 	probe        *probe
 	finalist     *finalist
 	schedule     *schedulePlan
@@ -543,6 +544,9 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 		}
 	}
 	tables, pc := p.Tables, 3
+	if len(p.Addresses) != 0 {
+		a.tableStarts = make(map[string]int)
+	}
 	if len(p.FixedCode) != 0 {
 		m.FixedCode = p.FixedCode
 		tables = slices.DeleteFunc(slices.Clone(tables), func(t ir.Table) bool { _, fixed := p.FixedCode[t.Name]; return fixed })
@@ -661,6 +665,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 		a.table(t)
 	}
 	a.fixTablePointers(p.Addresses, m)
+	a.tableStarts = nil
 	shortenRegisters(a.nodes[afterFunctions:])
 	buffers.observeNodes(len(a.nodes))
 	if stats != nil {
@@ -668,7 +673,12 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 	}
 	survey := memo != nil && memo.survey && !registers && extra == 0 && len(hot) == 0
 	priceInline = priceInline && registers && extra > 0 && len(hot) == 0 && banks.count() == 1 && memo != nil && !memo.schedule && !memo.survey
-	measureOnly := (survey || priceInline) && trap == "" && len(m.FixedCode) == 0 && len(p.Addresses) == 0 && m.Scheduler == nil
+	canMeasure := trap == "" && m.Scheduler == nil && m.measurableData(p.Addresses, trial)
+	measureOnly := (survey || priceInline) && canMeasure
+	if measureOnly {
+		// Only a fresh link of the winner needs merged source locations.
+		a.multi = false
+	}
 	cacheProbe := survey && memo.scores.previous != nil
 	rebuild := func() (Output, error) {
 		if priceInline {
@@ -724,21 +734,11 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 	a.refs = bindRegisterLabels(a.nodes)
 	simplifyBranches(&a)
 	forwardRegisters(&a)
-	reduceWithFacts(&a, p, m, promote, facts, registers && memo != nil && memo.rankRegisters, &context)
-	// Promotion exposes shorter moves and new fallthroughs. Repeat
-	// shrinking rewrites until the node count stabilizes, with a bound
-	// on work for long chains of branches.
-	for range 6 {
-		before := len(a.nodes)
-		simplifyBranches(&a)
-		forwardRegisters(&a)
-		peephole(&a)
-		if before == len(a.nodes) {
-			break
-		}
-	}
+	forward := reduceWithFacts(&a, p, m, promote, facts, registers && memo != nil && memo.rankRegisters, &context)
+	a.cleanRegisters(memo, forward)
 	// Keep XOR masks available for case chaining and constant folding.
-	for j, n := range a.nodes {
+	for j := range a.nodes {
+		n := &a.nodes[j]
 		if n.op == opXRLI && n.args[0] == 255 {
 			a.nodes[j].op = opCPL_A
 			a.nodes[j].args = nil
@@ -766,6 +766,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 	// Scheduling and bank relocation preserve branch identities. Both
 	// conventions can use the same ID range with private scratch arrays.
 	labelCount := len(a.refs.positions)
+	a.refs.release()
 	a.refs = nil
 	if stats != nil {
 		stop()
@@ -868,7 +869,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 			return Output{}, err
 		}
 		if cost != nil {
-			hit := &probe{size: cost.size, overflow: cost.end > m.Device().FlashBytes, measured: true, rebuild: rebuild}
+			hit := &probe{size: cost.size, overflow: cost.end > m.flashCeiling(), measured: true, rebuild: rebuild}
 			return Output{Map: m, probe: hit}, nil
 		}
 		out, err := a.finishImage(p, m, trap, img, labels, lst)
@@ -917,7 +918,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 			}
 			return link(memo, normal, other, initial, price)
 		}
-		price := limit == 0 && m.Scheduler == nil && trap == "" && len(m.FixedCode) == 0 && len(p.Addresses) == 0 && len(a.nodes) > 1024
+		price := limit == 0 && canMeasure && len(a.nodes) > 1024
 		opt, err := copyLink(price)
 		if err == nil && opt.size() > 2048 {
 			memo.refineSize = opt.size()
@@ -968,8 +969,12 @@ func copySchedule(a, alt *Asm, m Map) (*Asm, *Asm, Map) {
 func (a *Asm) finishImage(p *ir.Program, m Map, trap string, img ihex.Image, labels map[string]int, lst string) (Output, error) {
 	// The diagnostic linker can measure images beyond device flash.
 	// Deployment uses the stricter per-device limit in CheckFlash.
-	if err := img.Validate([]ihex.Range{{Start: 0, End: 0xffff}}); err != nil {
-		return Output{}, err
+	var last uint32
+	for addr := range img {
+		last = max(last, addr)
+	}
+	if last > 0xffff {
+		return Output{}, img.Validate([]ihex.Range{{Start: 0, End: 0xffff}})
 	}
 	m.Code = labels
 	if trap != "" {
@@ -1001,6 +1006,9 @@ func (a *Asm) finishImage(p *ir.Program, m Map, trap string, img ihex.Image, lab
 		}
 	}
 	out := Output{Image: img, Listing: lst, Map: m, shiftCounts: a.shiftCounts}
+	if len(img) != 0 {
+		out.imageEnd = int(last) + 1
+	}
 	for _, f := range p.Funcs {
 		for pc, i := range f.Code {
 			if i.Region != nil && (pc == 0 || f.Code[pc-1].Region != i.Region) {

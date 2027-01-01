@@ -584,8 +584,22 @@ func (c pageCost) output() Output {
 	return c.onTarget(Map{})
 }
 
+// From the last vector or trial origin to the end, every address is
+// occupied. A reservation in that interval acts as a lower flash limit.
+func (m Map) flashCeiling() int {
+	flash := m.Device().FlashBytes
+	limit := flash
+	for _, r := range m.FixedCode {
+		if r.Address+r.Size > flash {
+			return -1
+		}
+		limit = min(limit, r.Address)
+	}
+	return limit
+}
+
 func (c pageCost) onTarget(m Map) Output {
-	return Output{probe: &probe{size: c.size, overflow: c.end > m.Device().FlashBytes}}
+	return Output{probe: &probe{size: c.size, overflow: c.end > m.flashCeiling()}}
 }
 
 // Relaxation checks the 16-bit address limit. Only a backward origin

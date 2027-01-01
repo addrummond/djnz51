@@ -9,7 +9,7 @@ import (
 )
 
 // registerKey prices survey links and bounds unscheduled inline trials.
-// Exclude bank relocation, fixed data and interrupt scheduling.
+// Exclude bank relocation, unresolved fixups and interrupt scheduling.
 // Include the inputs to copy reuse and liveness as well as the lowered
 // code. Source identities affect listings only. The winning program is
 // always rebuilt with current operands and origins.
@@ -83,7 +83,7 @@ func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []
 			b = binary.LittleEndian.AppendUint64(b, v)
 		}
 	}
-	num(m.Device().FlashBytes)
+	num(m.flashCeiling())
 	num(a.foregroundBanks)
 	b = append(b, boolValue(a.extended), boolValue(a.skipPeephole))
 	num(len(m.Interrupts))

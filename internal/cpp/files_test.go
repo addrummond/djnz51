@@ -54,6 +54,46 @@ const char *t=__TIME__;
 	}
 }
 
+func TestHeaderPathSearch(t *testing.T) {
+	dir := t.TempDir()
+	first, last := filepath.Join(dir, "first"), filepath.Join(dir, "last")
+	writeFile(t, filepath.Join(last, "config.h"), "fallback\n")
+	var paths []string
+	for _, name := range []string{"one", "two"} {
+		path := filepath.Join(dir, name, "unit.c")
+		paths = append(paths, path)
+		writeFile(t, filepath.Join(dir, name, "config.h"), "local_"+name+"\n")
+		writeFile(t, path, `#include "config.h"
+#if __has_include(<config.h>)
+#include <config.h>
+#endif
+`)
+	}
+	check := func(want string) {
+		t.Helper()
+		for _, workers := range []int{1, 2} {
+			out, err := processFiles(paths, []string{first, last}, nil, nil, nil, new(bytes.Buffer), workers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, name := range []string{"one", "two"} {
+				var got []string
+				for line := range strings.Lines(string(out[i])) {
+					if !strings.HasPrefix(line, "#line ") {
+						got = append(got, strings.Fields(line)...)
+					}
+				}
+				if !reflect.DeepEqual(got, []string{"local_" + name, want}) {
+					t.Fatalf("%s with %d workers: %q", name, workers, got)
+				}
+			}
+		}
+	}
+	check("fallback")
+	writeFile(t, filepath.Join(first, "config.h"), "override\n")
+	check("override")
+}
+
 func TestSharedDefinitions(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "nested.h"), `#line 71 "nested.c"

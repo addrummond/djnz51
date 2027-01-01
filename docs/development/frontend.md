@@ -17,7 +17,10 @@ representation (IR) consumed by the [optimizer](optimizer.md).
 [The preprocessor](../../internal/cpp/cpp.go) handles includes, macros and
 conditional compilation. Each translation unit has private macro state.
 File builds preprocess up to eight units concurrently with one timestamp,
-then merge diagnostics and source information in input order. Conflicting
+then merge diagnostics and source information in input order. Units in
+one build share a bounded cache of lexical macro definitions and header
+path lookups, including misses. Each include still searches directories
+in the order appropriate to its spelling and including file. Conflicting
 macro spellings or physical locations remain ambiguous across units.
 The preprocessor joins continued lines before recognizing
 comments. The [lexer](../../internal/parse/lex.go) uses the same rule for

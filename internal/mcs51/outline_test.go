@@ -72,6 +72,44 @@ func TestOutline(t *testing.T) {
 	}
 }
 
+func TestOutlinePassBindings(t *testing.T) {
+	// Four sites share a branch and its target. At two of the sites
+	// a six-byte prefix only pays for itself once it can end in a jump
+	// to the first helper.
+	var a Asm
+	a.Label("f")
+	for i := range 4 {
+		a.sourceLabel(fmt.Sprintf("f.%d", 2*i))
+		if i < 2 {
+			a.emit(opMOVAD, 0x23)
+			a.emit(opXRLI, 1)
+			a.emit(opADDI, 2)
+		}
+		skip := fmt.Sprintf("f.%d", 2*i+1)
+		a.jump(opJZ, skip)
+		a.emit(opMOVDA, 0x20)
+		a.sourceLabel(skip)
+		a.emit(opXRLI, 42)
+		a.emit(opADDI, 10)
+		a.emit(opMOVDA, 0x21)
+		a.emit(opMOVDI, 0x22, 7)
+		a.emit(opNOP)
+	}
+	a.emit(opRET)
+	a.Label("@end.f")
+	outline(&a, map[string]bool{"f": true})
+	_, labels, listing, err := a.Build()
+	if err != nil || strings.Count(listing, "LCALL @outline.1.") != 2 ||
+		strings.Count(listing, "LCALL @outline.0.") != 2 || strings.Count(listing, "JZ @local.f.") != 1 {
+		t.Fatal(err, listing)
+	}
+	for i := range 4 {
+		if labels[fmt.Sprintf("f.%d", 2*i)] != labels[fmt.Sprintf("f.%d", 2*i+1)] {
+			t.Fatalf("site %d lost its source marker", i)
+		}
+	}
+}
+
 func TestOutlineBarriers(t *testing.T) {
 	for _, op := range []string{"sp", "label", "nop", "push", "call", "ineligible", "break-even", "raw"} {
 		t.Run(op, func(t *testing.T) {
@@ -188,7 +226,7 @@ func TestOutlinePrefixAcrossLabel(t *testing.T) {
 		a.Jump("DJNZR0", target)
 	}
 	a.Label("@end.f")
-	if !new(outlineScratch).outlinePass(&a, map[string]bool{"f": true}, 0, 3, false) {
+	if !new(outlineScratch).run(&a, map[string]bool{"f": true}, 1, 3, false) {
 		t.Fatal("missed repeat spanning target")
 	}
 	_, _, lst, err := a.Build()
@@ -211,7 +249,7 @@ func TestOutlineKeepsMarkerOrder(t *testing.T) {
 	a.Label("work.4")
 	a.Label("@end.work")
 	a.Label("work.5")
-	if !new(outlineScratch).outlinePass(&a, map[string]bool{"work": true}, 0, 3, false) {
+	if !new(outlineScratch).run(&a, map[string]bool{"work": true}, 1, 3, false) {
 		t.Fatal("missing shared call")
 	}
 	for i, want := range []string{"work", "work.0", "work.1", "LCALL", "work.2", "work.3", "LCALL", "work.4", "@end.work", "work.5"} {
@@ -288,7 +326,7 @@ func TestOutlineInvalidIndex(t *testing.T) {
 		}
 		a.Label("@end.f")
 		invalid(&a)
-		if scratch.outlinePass(&a, eligible, 0, 3, false) {
+		if scratch.run(&a, eligible, 1, 3, false) {
 			t.Fatal("outlined invalid input")
 		}
 		if scratch.nodes != nil || len(scratch.symbols) != 0 {
@@ -325,7 +363,7 @@ func BenchmarkOutlineMarkers(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				a.nodes = append(a.nodes[:0], program.nodes...)
-				if !scratch.outlinePass(&a, eligible, 0, 3, false) {
+				if !scratch.run(&a, eligible, 1, 3, false) {
 					b.Fatal("no shared helper")
 				}
 			}

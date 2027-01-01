@@ -262,6 +262,13 @@ func fitsFlash(out Output) bool {
 	if out.probe != nil {
 		return !out.probe.overflow
 	}
+	if out.imageEnd != 0 {
+		if out.imageEnd <= out.Map.flashCeiling() {
+			return true
+		}
+		// A reservation below the last byte might fit in a vector gap.
+		return out.imageEnd <= out.Map.Device().FlashBytes && out.checkFixedCode() == nil
+	}
 	if len(out.Map.FixedCode) != 0 && out.checkFixedCode() != nil {
 		return false
 	}

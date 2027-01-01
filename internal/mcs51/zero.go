@@ -10,7 +10,8 @@ func compactZeros(a *Asm, deadA []bool) {
 	targets := a.registerTargets()
 	var pending []int
 	var clears []int
-	for j, n := range a.nodes {
+	for j := range a.nodes {
+		n := &a.nodes[j]
 		if n.kind == labelNode && !targets[n.ordinal] {
 			continue
 		}

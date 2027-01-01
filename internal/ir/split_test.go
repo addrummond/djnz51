@@ -2,8 +2,48 @@ package ir
 
 import (
 	"reflect"
+	"sync"
 	"testing"
 )
+
+func TestSplitTrialsIndependent(t *testing.T) {
+	p, err := Parse([]byte(`
+ volatile unsigned char input,output;
+ unsigned char scale(unsigned char x,unsigned char n){return x/n;}
+ void main(void){
+  output=scale(4,input);
+  output=scale(input,2);
+  output=scale(input,input);
+ }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trials []func() *Program
+	p.SplitTrials(func(build func() *Program) { trials = append(trials, build) })
+	if len(trials) != 2 {
+		t.Fatal(len(trials))
+	}
+	var wg sync.WaitGroup
+	for slot, build := range trials {
+		wg.Go(func() {
+			q := build()
+			if q == nil {
+				t.Errorf("invalid trial for argument %d", slot)
+				return
+			}
+			for _, f := range q.Funcs {
+				if f.Name == "scale.const1" {
+					if !f.Arguments[slot].Constant || f.Arguments[1-slot].Constant {
+						t.Errorf("argument %d: %v", slot, f.Arguments)
+					}
+					return
+				}
+			}
+			t.Errorf("missing specialization for argument %d", slot)
+		})
+	}
+	wg.Wait()
+}
 
 func TestSplitCallsKeepsRuntimeFallback(t *testing.T) {
 	p, err := Parse([]byte(`

@@ -1,15 +1,20 @@
 package mcs51
 
+import "sync"
+
+var labelScratch = sync.Pool{New: func() any { return new(registerLabels) }}
+
 // Register passes remove transfers or copy existing targets. Bind the
 // initial references once, then rebuild only the facts invalidated by
 // compaction and branch rewrites. ID zero denotes an unreferenced label.
 type registerLabels struct {
-	live      []byte // Scratch between whole-program forwarding and ABI trials.
-	positions []int
-	next      []int
-	entry     []bool
-	targets   []bool
-	rawCJNE   bool // Raw displacements have no symbolic destination.
+	live         []byte // Scratch between whole-program forwarding and ABI trials.
+	positions    []int
+	next         []int
+	entry        []bool
+	targets      []bool
+	peepholeSafe bool
+	rawCJNE      bool // Raw displacements have no symbolic destination.
 }
 
 func bindRegisterLabels(nodes []node) *registerLabels {
@@ -40,7 +45,18 @@ func bindRegisterLabels(nodes []node) *registerLabels {
 			}
 		}
 	}
-	return &registerLabels{rawCJNE: rawCJNE, positions: make([]int, len(ids)+1), targets: make([]bool, len(ids)+1)}
+	r := labelScratch.Get().(*registerLabels)
+	r.rawCJNE = rawCJNE
+	r.peepholeSafe = false
+	clear(resizeScratch(&r.positions, len(ids)+1))
+	clear(resizeScratch(&r.targets, len(ids)+1))
+	return r
+}
+
+func (r *registerLabels) release() {
+	if cap(r.next) <= maxPooledNodes && cap(r.positions) <= maxPooledNodes {
+		labelScratch.Put(r)
+	}
 }
 
 func (a *Asm) registerIndex() *registerLabels {

@@ -53,14 +53,18 @@ func (memo *searchMemo) trySchedule(base Output, trial bool) Output {
 	// the current split here before producing another program.
 	var mu sync.Mutex
 	split, winner, next := base, -1, 0
-	plan.source.SplitCalls(func(p *ir.Program) {
+	plan.source.SplitTrials(func(build func() *ir.Program) {
 		index := next
 		next++
-		mu.Lock()
-		limit := candidateLimit(split, index, winner)
-		mu.Unlock()
 		try := func() {
+			p := build()
+			if p == nil {
+				return
+			}
 			q, borrowed := borrowInputs(p)
+			mu.Lock()
+			limit := candidateLimit(split, index, winner)
+			mu.Unlock()
 			opt, err := memo.emitBanked(q, trial, nil, nil, plan.upper, borrowed, base.Map.HelperStack, true, limit, plan.banks)
 			if err != nil {
 				return

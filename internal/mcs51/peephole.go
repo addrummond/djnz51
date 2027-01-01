@@ -19,6 +19,11 @@ func peephole(a *Asm) {
 }
 
 func peepholeAllowed(a *Asm) bool {
+	// Between binding and release the register passes can remove an
+	// explicit PSW access, but cannot introduce one. Only cache success.
+	if a.refs != nil && a.refs.peepholeSafe {
+		return true
+	}
 	for i := range a.nodes {
 		n := &a.nodes[i]
 		if n.op == opCJNE && n.label == "" {
@@ -40,6 +45,9 @@ func peepholeAllowed(a *Asm) bool {
 				}
 			}
 		}
+	}
+	if a.refs != nil {
+		a.refs.peepholeSafe = true
 	}
 	return true
 }

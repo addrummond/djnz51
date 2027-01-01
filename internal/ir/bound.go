@@ -57,6 +57,12 @@ func (p *frontend) constantTreeValue(x *checkedExpr) (uint64, Type) {
 }
 
 func (p *frontend) constantAt(x *checkedExpr, at token) (uint64, Type) {
+	// A plain literal lowers to a single OpConst. Preserve its target
+	// width without allocating a temporary function and callback graph.
+	if x.kind == exLiteral && x.typ != Void && !p.failed && len(x.effects) == 0 &&
+		x.atomic == nil && x.recordArg == nil && x.array == nil && !x.hasLocation() {
+		return x.bits & x.typ.mask(), x.typ
+	}
 	q := p.evaluator()
 	id := q.lowerExpression(x)
 	if q.failed || id < 0 {

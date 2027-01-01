@@ -570,6 +570,13 @@ instructions in this process. For `bound_reuse`, local hits use in-memory
 function summaries and previous hits decode saved summaries (also
 counted in `bound_reused`).
 
+The `cleanup_reuse` counters measure final register and peephole sweeps
+within one build. `eligible_nodes` counts assembly nodes in functions
+checked for reuse. `stable_nodes` counts the subset in matching functions
+that need no further rewrites. Both include labels and call sites. These
+counts describe coverage. Use the `registers` stage and wall time to
+measure the savings.
+
 Compare a literal edit with a control-flow edit. A literal can preserve
 the survey cost even when the output bytes change. A new branch can
 invalidate every saved assembly result while leaving thousands of

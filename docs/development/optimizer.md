@@ -620,8 +620,10 @@ known bound of zero has its own slot. These indices are valid for one
 candidate. Persistent summaries identify dependencies by name and value.
 
 The [outliner](../../internal/mcs51/outline.go) binds branch targets
-to numeric IDs for one pass. Both edge analysis and encoding read the
-same binding. The [scheduler](../../internal/mcs51/schedule.go) packs
+to numeric IDs across its passes. It assigns IDs to new helpers and
+renamed locals, then recomputes positions and incoming edges on each
+pass. Both edge analysis and encoding read the same binding.
+The [scheduler](../../internal/mcs51/schedule.go) packs
 encodings of up to three bytes into a 32-bit ID, with a leading bit
 to preserve zero bytes. Longer keys receive separate IDs for each run.
 
@@ -722,9 +724,19 @@ including frame sharing and stack reservation, with fresh placement data.
   requires rebinding. After compaction the passes refresh positions and
   incoming edges before querying them. Copy propagation uses these IDs
   for joins and arithmetic helper extraction uses them for reference
-  counts. The IDs expire before page layout
-  reuses the same node field. Register, frame and carry liveness propagate
+  counts. The IDs expire before outlining and page layout
+  reuse the same node field. Register, frame and carry liveness propagate
   changes from branches whose destinations require additional live bits.
+* After promotion, [register cleanup](../../internal/mcs51/cleanup.go)
+  remembers functions that a complete branch, forwarding and peephole
+  sweep left unchanged. Each trial still computes register assignments
+  across callers. Reuse requires the same instructions, operands, local
+  branch destinations, live register masks and relevant target settings.
+  Returns must isolate the body on both sides, with all branches internal.
+  The sweep keeps the entry, calls, address references and a return in
+  place so other functions still see the same targets. The original body
+  supplies the current trial's source locations and optimization notes.
+  This cache lasts for one build.
 * [Unsigned bounds](../../internal/mcs51/facts.go) have a separate
   persistent key. It covers the operations the analysis observes and
   the imported bounds for loads, arguments and call results. A change
@@ -842,9 +854,10 @@ including frame sharing and stack reservation, with fresh placement data.
   page of the destination. Each routine stores its local offset and
   the other endpoint for each incident transfer. Direction is immaterial
   to this comparison. For routines smaller than one page with many
-  transfers, the search indexes local offsets in 64-byte buckets.
-  When a move spans one page boundary, only endpoints that cross it
-  can change the score. The search checks all edges for larger moves.
+  transfers, a cumulative count at each byte offset indexes the sorted
+  endpoints. When a swap spans one page boundary, two lookups per
+  routine select exactly the endpoints that cross it. The search checks
+  all incident edges for larger moves.
   The final assembler still checks each actual transfer.
   Both starting orders get a full evaluation. The original order and
   the order with helpers near their callers are relaxed once at real
@@ -1057,8 +1070,11 @@ Region trials share assembly cost bounds and survey results within a
 build. The compiler checks completed trials first, then the saved project
 record. Survey links can compare validated page layouts using the byte
 count and highest occupied address. Only the finalists need images and
-listings. Fixed CODE ranges, address initializers and semihost breakpoints
-require full links. After placement, register optimization and interrupt
+listings. RAM addresses are known after placement. From the last vector
+or trial origin onward the image is contiguous, so a fixed CODE range
+there acts as a lower flash limit. Earlier reservations can fall in gaps
+and require a full link, as do CODE pointer relocations and semihost
+breakpoints. After placement, register optimization and interrupt
 trimming, a survey probe can reuse a successful link's size and flash fit.
 Its key includes the assembly score dependencies, flash capacity and
 fixed CODE ranges. The compiler rebuilds
@@ -1154,7 +1170,9 @@ The planner does not enforce a hard limit on process memory.
 
 Independent survey variants, inlining choices, calling conventions,
 outlining strategies, page layouts and constant-argument specializations
-can run concurrently. Nested trials borrow idle workers and run locally
+can run concurrently. The [splitter](../../internal/ir/split.go) groups
+call sites in source order. Each worker builds, verifies and prices its
+own specialization. Nested trials borrow idle workers and run locally
 when the budget is full. Each inlining round finishes before the next
 one starts because its winner determines the remaining choices.
 
@@ -1174,10 +1192,11 @@ graph, pricing spilled slots separately from the full set.
 [Automatic storage](../../internal/mcs51/overlay.go) uses the original
 call graph and local declarations even when placement lifts locals out
 of DATA frames. Within a placement candidate, each spill adds whole
-objects. The planner recomputes lifetimes for the function gaining
-objects and reuses the others, including the calls through which a
-descendant may run while each object is live. The call graph stores
-direct edges. The planner computes descendant call sites only for owners
+objects. Object widths, volatility, union membership and scalar bounds
+stay valid across these retries. The planner recomputes lifetimes for
+the function gaining objects and reuses the others, including the calls
+through which a descendant may run while each object is live. The call
+graph stores direct edges. The planner computes descendant call sites only for owners
 that need them and counts each site once even if several paths reach the
 same descendant. An indexed load following an indexed store can trigger
 whole-program write analysis. Scalar frame slots retain their block-level
@@ -1529,8 +1548,10 @@ The map identifies arithmetic helpers by `@arith.` labels, outlined code
 by `@outline.` and shared endings by `@tail.`. Function sizes count calls
 and jumps at their sites and count each shared ending at its destination.
 
-The backend searches for repeated runs up to 48 bytes long. A unique
-four-byte prefix rules out every longer match. For streams up to 64 KiB
+The backend searches for repeated runs of 4 to 48 bytes. A count of
+four-byte prefix matches bounds how many sites can share a helper.
+The matcher skips lengths that cannot cover the cost of the calls,
+helper body and return even if every site is usable. For streams up to 64 KiB
 the compiler also indexes eight-byte prefixes at instruction boundaries.
 It bounds a run by the longest common prefix at disjoint byte offsets.
 Buckets with eight or more starts retain the full search length. The

@@ -127,7 +127,9 @@ func reduceMoves(a *Asm, p *ir.Program, m Map) {
 // With frame assignments, a call consumes only its actual argument
 // locations and any borrowed bytes in its callers.
 func reduceFrameMoves(a *Asm, p *ir.Program, m Map, slots map[string]frame) {
-	reduceWithFacts(a, p, m, slots, nil, false, &registerContext{})
+	if reduceWithFacts(a, p, m, slots, nil, false, &registerContext{}) {
+		forwardRegisters(a)
+	}
 }
 
 // One placement owns the input masks for its register cache key, move
@@ -144,16 +146,18 @@ func (c *registerContext) bind(p *ir.Program, m Map, facts []*functionFacts, slo
 	}
 }
 
-func reduceWithFacts(a *Asm, p *ir.Program, m Map, slots map[string]frame, facts []*functionFacts, ranked bool, context *registerContext) {
+// Report whether the last promotion needs a forwarding pass. The cleanup
+// cache can skip that pass together with the final peephole sweeps.
+func reduceWithFacts(a *Asm, p *ir.Program, m Map, slots map[string]frame, facts []*functionFacts, ranked bool, context *registerContext) bool {
 	if a.refs != nil {
 		if a.refs.rawCJNE {
-			return
+			return false
 		}
 	} else {
 		for i := range a.nodes {
 			n := &a.nodes[i]
 			if n.op == opCJNE && n.label == "" {
-				return
+				return false
 			}
 		}
 	}
@@ -183,6 +187,7 @@ func reduceWithFacts(a *Asm, p *ir.Program, m Map, slots map[string]frame, facts
 		// liveness before allocating registers that survive calls.
 		analysis.reduce(a, m, true)
 	}
+	return slots != nil
 }
 
 type moveAnalysis struct {
@@ -314,7 +319,7 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 	}
 	a.nodes = out
 	compactZeros(a, deadA)
-	if info.slots != nil {
+	if info.slots != nil && !across {
 		// Promotion exposes copies through registers that were frame
 		// accesses during the first forwarding pass.
 		forwardRegisters(a)

@@ -13,37 +13,34 @@ import (
 // The placement unit is an entire C object. Members retain declaration
 // order and share a space. Scalarized pointer accesses use the same names.
 func storageObjects(p *ir.Program, fixed map[string]string) ([]place.Object, map[string][]string, error) {
-	widths := map[string]int{}
-	for _, g := range p.Globals {
-		widths[g.Name] = width(g.Type)
-	}
-	groups := map[string]ir.Object{}
-	owner := map[string]string{}
-	for _, o := range p.Objects {
-		groups[o.Name] = o
+	// Bind accesses directly to the placement unit and scalar width.
+	// A group can have several members with distinct access widths.
+	groups := make(map[string]*ir.Object, len(p.Objects))
+	for j := range p.Objects {
+		o := &p.Objects[j]
 		for _, name := range o.Members {
-			owner[name] = o.Name
+			groups[name] = o
 		}
 	}
-	var objects []place.Object
-	members := map[string][]string{}
-	indexes := map[string]int{}
+	type binding struct{ index, width int }
+	owner := make(map[string]binding, len(p.Globals))
+	objects := make([]place.Object, 0, len(p.Globals)+1)
+	members := make(map[string][]string, len(p.Globals))
+	indexes := make(map[string]int, len(p.Globals))
 	for _, g := range p.Globals {
 		if _, ok := p.Registers[g.Name]; ok {
 			continue
 		}
 		name := g.Name
-		size := widths[name]
+		size := width(g.Type)
 		bit := p.Bools[name]
-		if group, ok := owner[name]; ok {
-			name = group
-			size = groups[name].Size
-			bit = false
-		} else {
-			owner[name] = name
+		if group := groups[name]; group != nil {
+			name, size, bit = group.Name, group.Size, false
 		}
-		if _, seen := indexes[name]; !seen {
-			indexes[name] = len(objects)
+		index, seen := indexes[name]
+		if !seen {
+			index = len(objects)
+			indexes[name] = index
 			region := p.RAMRegions[name]
 			if override := fixed[name]; override != "" {
 				if region != "" && override != region {
@@ -57,6 +54,7 @@ func storageObjects(p *ir.Program, fixed map[string]string) ([]place.Object, map
 			}
 			objects = append(objects, place.Object{Name: name, Size: size, Bit: bit, Fixed: space})
 		}
+		owner[g.Name] = binding{index, width(g.Type)}
 		members[name] = append(members[name], g.Name)
 	}
 	for name := range fixed {
@@ -68,9 +66,9 @@ func storageObjects(p *ir.Program, fixed map[string]string) ([]place.Object, map
 		for _, i := range f.Code {
 			switch i.Op {
 			case ir.OpLoad, ir.OpStore, ir.OpALoad, ir.OpAStore:
-				if name, global := owner[i.Name]; global {
+				if b, global := owner[i.Name]; global {
 					// Indexed record accesses use the selected field width.
-					n := widths[i.Name]
+					n := b.width
 					if i.Op == ir.OpALoad {
 						n = width(f.Temps[i.Dst])
 					} else if i.Op == ir.OpAStore {
@@ -80,7 +78,7 @@ func storageObjects(p *ir.Program, fixed map[string]string) ([]place.Object, map
 					if i.Region != nil && i.Region.Memory {
 						weight = max(weight, 1<<(2*i.Region.Level))
 					}
-					objects[indexes[name]].Accesses += n * weight
+					objects[b.index].Accesses += n * weight
 				}
 			}
 		}
@@ -121,24 +119,36 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 	if err != nil {
 		return Map{}, nil, nil, err
 	}
-	locals := 0
-	for j := range p.Funcs {
-		locals += len(p.Funcs[j].Locals)
+	facts = memo.placementFacts(p, facts)
+	// Each retry moves whole locals to global storage. It preserves
+	// their names, types, aliasing, uses and scalar bounds.
+	if planner.bounds == nil {
+		planner.bounds = memo.analyzeBounds(p, facts)
+		planner.unions = unionMembers(p)
+		n := len(p.Globals)
+		for _, f := range p.Funcs {
+			n += len(f.Locals)
+		}
+		planner.widths = make(map[string]int, n)
+		planner.volatile = make(map[string]bool, n)
+		add := func(vars []ir.Global) {
+			for _, g := range vars {
+				planner.widths[g.Name] = width(g.Type)
+				planner.volatile[g.Name] = g.Volatile
+			}
+		}
+		add(p.Globals)
+		for _, f := range p.Funcs {
+			add(f.Locals)
+		}
 	}
-	widths := make(map[string]int, len(p.Globals)+locals)
-	volatile := make(map[string]bool, len(p.Globals)+locals)
-	for _, g := range p.Globals {
-		widths[g.Name] = width(g.Type)
-		volatile[g.Name] = g.Volatile
-	}
-	aliases := unionMembers(p)
+	widths, volatile := planner.widths, planner.volatile
+	aliases, bounds := planner.unions, planner.bounds
 	over := overlays{slots: objects}
 	if p != planner.original {
 		over = planner.plan(objects, members, false)
 	}
 	repacked := over.repack(objects)
-	facts = memo.placementFacts(p, facts)
-	bounds := memo.analyzeBounds(p, facts)
 	// A required DATA object cannot spill to make room for the stack.
 	// Include its footprint when deciding whether to try upper IDATA.
 	requiredDirect := 8 * (banks.count() - 1)
@@ -208,7 +218,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 			return Map{}, nil, nil, fmt.Errorf("%w: %w", errPlacement, err)
 		}
 		over.expand(r)
-		locations := make(map[string]place.Location, len(p.Registers)+len(p.Globals)+locals)
+		locations := make(map[string]place.Location, len(p.Registers)+len(widths))
 		for name, reg := range p.Registers {
 			space := place.SFR
 			if reg.Bit {
@@ -230,7 +240,6 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 			// instructions are known before assigning frame bases.
 			for _, l := range f.Locals {
 				locations[l.Name] = place.Location{Space: place.DATA}
-				volatile[l.Name] = l.Volatile
 			}
 		}
 		direct := locations
@@ -259,13 +268,13 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 		}
 		if plans == nil || base != r.DirectEnd || !maps.Equal(prior, direct) {
 			prior, base = direct, r.DirectEnd
-			plans = make(map[string]plan, len(p.Funcs))
 			if memo.exceedsDirect(p, facts, direct, volatile, bounds, requiredDirect) {
 				if memo.stats != nil {
 					memo.stats.pressureSkips.Add(1)
 				}
 				return Map{}, nil, nil, errDirectOverflow
 			}
+			plans = make(map[string]plan, len(p.Funcs))
 			var selected func()
 			if memo != nil && memo.stats != nil {
 				selected = memo.stats.selection.measure()
@@ -344,11 +353,6 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 			}
 		}
 		m.Locations = locations
-		for _, f := range p.Funcs {
-			for _, l := range f.Locals {
-				widths[l.Name] = width(l.Type)
-			}
-		}
 		for _, o := range objects {
 			widths[o.Name] = o.Size
 			if region := p.RAMRegions[o.Name]; region != "" {

@@ -2,7 +2,6 @@ package mcs51
 
 import (
 	"bytes"
-	"cmp"
 	"fmt"
 	"github.com/addrummond/djnz51/internal/ihex"
 	"hash/maphash"
@@ -87,11 +86,17 @@ func (memo *searchMemo) outlineCalls(a *Asm, eligible map[string]bool, callSize 
 		default:
 		}
 	}()
-	for pass := range outlinePasses {
+	scratch.run(a, eligible, outlinePasses, callSize, nested)
+}
+
+func (scratch *outlineScratch) run(a *Asm, eligible map[string]bool, passes, callSize int, nested bool) bool {
+	defer scratch.release()
+	for pass := range passes {
 		if !scratch.outlinePass(a, eligible, pass, callSize, nested) {
-			return
+			return pass > 0
 		}
 	}
+	return true
 }
 
 // The compact stream omits source-only labels. Keep their positions in
@@ -108,10 +113,9 @@ type outlineScratch struct {
 	sources    sourceSet
 	prefixes   outlineIndex
 	symbols    map[string]int
-	bindings   []int // Node index to symbol ID, zero for unlabeled instructions.
 	entries    []outlineSymbol
 	helpers    []node
-	profitable []*outlineCandidate
+	profitable []outlineRank
 	used       []bool
 	starts     []outlineReplacement
 }
@@ -121,6 +125,12 @@ type outlineScratch struct {
 type outlineSymbol struct {
 	position     int
 	target, call bool
+}
+
+// Rank before removing overlaps. Keep comparisons independent of the
+// candidate and its variable-length site list.
+type outlineRank struct {
+	priority, site, index int
 }
 
 type outlineReplacement struct{ count, helper int }
@@ -133,13 +143,16 @@ func resizeScratch[T any](buf *[]T, n int) []T {
 }
 
 func (b *outlineScratch) release() {
+	clear(b.symbols)
+	b.resetPass()
+}
+
+func (b *outlineScratch) resetPass() {
 	b.nodes = nil
 	clear(b.groups)
 	clear(b.prefixes.short[:])
 	clear(b.prefixes.long)
-	clear(b.symbols)
 	clear(b.helpers)
-	clear(b.profitable)
 }
 
 // Bucket chains use one-based indices so growing candidates cannot
@@ -192,10 +205,22 @@ func eligibleMarker(label string, eligible map[string]bool) bool {
 	return err == nil
 }
 
+// Branches keep their IDs as helpers replace instruction runs. Only
+// new calls and renamed local edges introduce new names between passes.
+func (scratch *outlineScratch) bind(name string) uint32 {
+	id := scratch.symbols[name]
+	if id == 0 {
+		id = len(scratch.entries)
+		scratch.symbols[name] = id
+		scratch.entries = append(scratch.entries, outlineSymbol{})
+	}
+	return uint32(id)
+}
+
 // Index the input without cloning its instructions. Compute the same
 // unrelaxed PCs as layoutInto, omitting only transparent labels. The
 // assembler will diagnose malformed input if this optional pass fails.
-func (scratch *outlineScratch) index(a *Asm, eligible map[string]bool) bool {
+func (scratch *outlineScratch) index(a *Asm, eligible map[string]bool, first bool) bool {
 	// Consecutive IR instructions have numeric PC labels. An untargeted
 	// PC is a source marker only. Attach these markers to the shared call
 	// at their own site, as for a fused instruction selection.
@@ -203,27 +228,18 @@ func (scratch *outlineScratch) index(a *Asm, eligible map[string]bool) bool {
 		scratch.symbols = make(map[string]int)
 	}
 
-	// Bind each branch once. Both the edge scan and the encoder use
-	// the same dense IDs, scoped to this pass over the original nodes.
-	bindings := resizeScratch(&scratch.bindings, len(a.nodes))
-	clear(bindings)
-	scratch.entries = append(scratch.entries[:0], outlineSymbol{})
-	idx := scratch.symbols
-	add := func(label string) int {
-		id := len(scratch.entries)
-		idx[label] = id
-		scratch.entries = append(scratch.entries, outlineSymbol{})
-		return id
+	if first {
+		scratch.entries = append(scratch.entries[:0], outlineSymbol{})
+	} else {
+		clear(scratch.entries)
 	}
 	for i := range a.nodes {
 		n := &a.nodes[i]
 		if n.kind == instructionNode && n.label != "" {
-			id := idx[n.label]
-			if id == 0 {
-				id = add(n.label)
+			if first {
+				n.ordinal = scratch.bind(n.label)
 			}
-			bindings[i] = id
-			x := &scratch.entries[id]
+			x := &scratch.entries[n.ordinal]
 			x.target = true
 			x.call = x.call || n.op == opLCALL
 		}
@@ -236,15 +252,26 @@ func (scratch *outlineScratch) index(a *Asm, eligible map[string]bool) bool {
 		n := &a.nodes[i]
 		switch n.kind {
 		case labelNode:
-			id := idx[n.label]
-			if id == 0 {
-				if eligibleMarker(n.label, eligible) {
+			if first {
+				id := scratch.symbols[n.label]
+				if id == 0 && eligibleMarker(n.label, eligible) {
+					// New helper references use reserved names. An untargeted
+					// source marker stays transparent in subsequent passes.
+					n.ordinal = 0
 					continue
 				}
-				id = add(n.label)
+				if id == 0 {
+					n.ordinal = scratch.bind(n.label)
+				} else {
+					n.ordinal = uint32(id)
+				}
+			} else if n.ordinal == 0 {
+				continue
 			}
-			bindings[i] = id
-			x := &scratch.entries[id]
+			x := &scratch.entries[n.ordinal]
+			if !first && !x.target && eligibleMarker(n.label, eligible) {
+				continue
+			}
 			if x.position != 0 || n.label == "" || pc > 0xffff {
 				return false
 			}
@@ -273,12 +300,14 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	if len(eligible) == 0 {
 		return false
 	}
-	defer scratch.release()
-	if !scratch.index(a, eligible) {
+	if pass > 0 {
+		scratch.resetPass()
+	}
+	if !scratch.index(a, eligible, pass == 0) {
 		return false
 	}
 	pos, pcs := scratch.positions, scratch.pcs
-	entries, bindings := scratch.entries, scratch.bindings
+	entries := scratch.entries
 	// Every branch and its target must move together, including edges
 	// from ineligible routines. A call target cannot move at all.
 	left, right := resizeScratch(&scratch.left, len(pos)), resizeScratch(&scratch.right, len(pos))
@@ -288,7 +317,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	for i := range pos {
 		n := &a.nodes[pos[i]]
 		if n.kind == instructionNode && n.label != "" && n.op != opLCALL {
-			dest := entries[bindings[pos[i]]].position - 1
+			dest := entries[n.ordinal].position - 1
 			if dest < 0 {
 				return false
 			}
@@ -321,7 +350,10 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		if end != "" && n.trap() == "" && !n.localCode {
 			switch n.op {
 			case opLCALL, opJC, opJNC, opJZ, opJNZ, opDJNZR0, opDJNZ, opCJNEA, opCJNER, opJMP, opSJMP, opCJNE:
-				dest := entries[bindings[pos[i]]].position
+				dest := 0
+				if n.label != "" {
+					dest = entries[n.ordinal].position
+				}
 				if dest > 0 {
 					encoded, _ = buf.encodeTarget(*n, pcs[i], pcs[dest-1], true)
 				} else {
@@ -329,7 +361,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 				}
 			default:
 				if n.kind == labelNode {
-					x := entries[bindings[pos[i]]]
+					x := entries[n.ordinal]
 					if x.target && !x.call && !eligible[n.label] {
 						encoded = []byte{}
 					}
@@ -362,8 +394,12 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		if start+4 > len(data) {
 			continue
 		}
+		minSize := scratch.prefixes.minimum(data[start:], callSize)
+		if minSize > outlineLimit {
+			continue
+		}
 		maxSize := scratch.prefixes.limit(data, start)
-		if maxSize < 4 {
+		if maxSize < minSize {
 			continue
 		}
 		size, required := 0, i
@@ -377,7 +413,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 			}
 			size += b
 			required = max(required, right[j])
-			if size <= 3 || j < required {
+			if size < minSize || j < required {
 				continue
 			}
 			scratch.record(data, start, size, i, j-i+1, callSize)
@@ -386,13 +422,16 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	candidates := scratch.profitable[:0]
 	for i := range scratch.candidates {
 		c := &scratch.candidates[i]
-		if c.saving() > 0 {
-			candidates = append(candidates, c)
+		if saving := c.saving(); saving > 0 {
+			candidates = append(candidates, outlineRank{saving*(outlineLimit+1) + c.bytes, c.sites[0], i})
 		}
 	}
 	scratch.profitable = candidates
-	slices.SortFunc(candidates, func(x, y *outlineCandidate) int {
-		return cmp.Or(cmp.Compare(y.saving(), x.saving()), cmp.Compare(y.bytes, x.bytes), cmp.Compare(x.sites[0], y.sites[0]))
+	slices.SortFunc(candidates, func(x, y outlineRank) int {
+		if x.priority != y.priority {
+			return y.priority - x.priority
+		}
+		return x.site - y.site
 	})
 
 	// Earlier choices can consume some sites of a later candidate.
@@ -402,7 +441,8 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	starts := resizeScratch(&scratch.starts, len(pos))
 	clear(starts)
 	helpers := Asm{nodes: scratch.helpers[:0]}
-	for _, c := range candidates {
+	for _, rank := range candidates {
+		c := &scratch.candidates[rank.index]
 		c.sites = slices.DeleteFunc(c.sites, func(i int) bool { return slices.Contains(used[i:i+c.count], true) })
 		if c.saving() <= 0 {
 			continue
@@ -411,6 +451,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		name := fmt.Sprintf("@outline.%d.%d", pass, start)
 		helper := len(helpers.nodes)
 		helpers.Label(name)
+		helpers.nodes[helper].ordinal = scratch.bind(name)
 		for offset, sitePos := range pos[start : start+c.count] {
 			n := a.nodes[sitePos]
 			if a.multi {
@@ -432,6 +473,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 			}
 			if n.label != "" && n.op != opLCALL {
 				n.label = "@local." + n.label
+				n.ordinal = scratch.bind(n.label)
 			}
 			helpers.nodes = append(helpers.nodes, n)
 		}
@@ -472,6 +514,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 			}
 		}
 		n.kind, n.op, n.label, n.args = instructionNode, opLCALL, helpers.nodes[r.helper].label, nil
+		n.ordinal = helpers.nodes[r.helper].ordinal
 		out = append(out, n)
 		src = pos[i-1] + 1
 	}

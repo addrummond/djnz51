@@ -7,6 +7,9 @@ import (
 
 func (a *Asm) table(t ir.Table) {
 	a.Label(t.Name)
+	if a.tableStarts != nil {
+		a.tableStarts[t.Name] = len(a.nodes)
+	}
 	for _, v := range t.Data {
 		a.emit(opDB, int(v))
 	}
@@ -54,6 +57,28 @@ func (a *Asm) fillVectorGap(tables []ir.Table, room int) []ir.Table {
 	return rest
 }
 
+// Address constants in RAM are resolved before the linker sees them.
+// CODE pointers need final label addresses. Reservations in vector gaps
+// need the occupied bytes, since size and end alone cannot prove fit.
+func (m Map) measurableData(entries []ir.AddressInit, trial bool) bool {
+	for _, e := range entries {
+		if ramPage(m.Locations[e.Base].Space) == 0 {
+			return false
+		}
+	}
+	if len(m.FixedCode) == 0 {
+		return true
+	}
+	start := 0
+	for _, irq := range m.Interrupts {
+		start = max(start, irq.Address)
+	}
+	if trial {
+		start = max(start, 0x800)
+	}
+	return m.flashCeiling() >= start
+}
+
 // A pointer initializer in flash is two DB bytes, even when its target
 // moves during branch relaxation or vector packing.
 type codeFixup struct {
@@ -62,20 +87,11 @@ type codeFixup struct {
 }
 
 func (a *Asm) fixTablePointers(entries []ir.AddressInit, m Map) {
-	var starts map[string]int
 	for _, r := range entries {
 		if m.Placement.Locations[r.Destination].Space != place.Unspecified {
 			continue
 		}
-		if starts == nil {
-			starts = map[string]int{}
-			for j, n := range a.nodes {
-				if n.kind == labelNode {
-					starts[n.label] = j + 1
-				}
-			}
-		}
-		at := starts[r.Destination] + r.Offset
+		at := a.tableStarts[r.Destination] + r.Offset
 		loc := m.Locations[r.Base]
 		size := 2
 		if a.far {

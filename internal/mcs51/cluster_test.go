@@ -85,6 +85,14 @@ func TestClusterInteriorTail(t *testing.T) {
 	}
 }
 
+// An adjacent routine with no calls displaces just the tested endpoints.
+func moveBySwap(r *routine, delta int) int {
+	if delta < 0 {
+		return swapRoutines(&routine{addr: r.addr + delta, size: -delta}, r)
+	}
+	return swapRoutines(r, &routine{addr: r.addr + r.size, size: delta})
+}
+
 func TestMovePageScore(t *testing.T) {
 	// Include the return address exactly one byte beyond the last byte
 	// of a routine, and an incoming jump into its shared tail.
@@ -108,7 +116,7 @@ func TestMovePageScore(t *testing.T) {
 				return count
 			}
 			before := score()
-			if gain := r.move(delta); r.addr != addr+delta || gain != score()-before {
+			if gain := moveBySwap(r, delta); r.addr != addr+delta || gain != score()-before {
 				t.Fatalf("move from %x by %d: address %x, gain %d, want %d", addr, delta, r.addr, gain, score()-before)
 			}
 		}
@@ -287,7 +295,7 @@ func TestIndexedPageMoves(t *testing.T) {
 		for _, delta := range []int{-4097, -64, -1, 0, 1, 63, 2048, 4097} {
 			r.addr = addr
 			want := score(addr+delta) - score(addr)
-			if got := r.move(delta); got != want || r.addr != addr+delta {
+			if got := moveBySwap(r, delta); got != want || r.addr != addr+delta {
 				t.Fatalf("move %d by %d: gain %d, want %d, address %d", addr, delta, got, want, r.addr)
 			}
 		}

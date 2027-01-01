@@ -38,6 +38,8 @@ type searchMemo struct {
 	layoutBudget, planBudget memoBudget
 	incomplete               atomic.Bool
 
+	cleanup        sync.Map // Stable register and peephole regions.
+	cleanupBudget  memoBudget
 	summaries      sync.Map // First instruction to immutable function summary.
 	summaryBudget  memoBudget
 	roots          map[*ir.Inst]*functionFacts

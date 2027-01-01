@@ -4,8 +4,64 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/addrummond/djnz51/internal/ir"
+	"github.com/addrummond/djnz51/internal/place"
 	"github.com/addrummond/djnz51/internal/target"
 )
+
+func TestFixedCodeSurvey(t *testing.T) {
+	p := irqProgram(t, `
+ [[djnz51::code_at(0x1f00)]] const unsigned char calibration[8];
+ [[djnz51::xdata]] unsigned char ram=47;
+ const unsigned char *const refs[]={&ram,&ram};
+ volatile unsigned char index,result;
+ void tick(){}
+ void main(){result=*refs[index]+calibration[index];}
+ `, map[int]string{1: "tick"})
+	if len(p.Addresses) == 0 {
+		t.Fatal("expected RAM address initializers")
+	}
+	for _, trial := range []bool{false, true} {
+		m := &searchMemo{survey: true, listing: true}
+		priced, err := m.emitCandidate(p, trial, nil, nil, false, nil, 0, false, 0)
+		if err != nil || priced.probe == nil {
+			t.Fatalf("trial %v: expected a size probe, got %v", trial, err)
+		}
+		m.survey = false
+		linked, err := priced.probe.rebuild()
+		if err != nil || linked.Image == nil || !fitsFlash(linked) || compareImages(priced, linked) != 0 {
+			t.Fatalf("trial %v: probe %d, linked %d: %v", trial, priced.size(), linked.size(), err)
+		}
+	}
+}
+
+func TestFixedCodeProbeBounds(t *testing.T) {
+	m := Map{
+		Interrupts: []Interrupt{{Address: 11}},
+		FixedCode:  map[string]ir.CodeRange{"reserved": {Address: 8, Size: 1}},
+		Locations:  map[string]place.Location{"ram": {Space: place.XDATA}},
+	}
+	entries := []ir.AddressInit{{Base: "ram"}}
+	out := Output{Map: m, Image: map[uint32]byte{0: 0, 23: 1}, imageEnd: 24}
+	if m.measurableData(entries, false) || !fitsFlash(out) {
+		t.Fatal("a reservation in a vector gap needs a full link")
+	}
+	m.FixedCode["reserved"] = ir.CodeRange{Address: 23, Size: 1}
+	if !m.measurableData(entries, false) || m.measurableData(entries, true) {
+		t.Fatal("expected a full link only for the higher trial origin")
+	}
+	cost := pageCost{size: 2, end: 24}
+	if fitsFlash(cost.onTarget(m)) || fitsFlash(out) {
+		t.Fatal("missed a collision with the last byte")
+	}
+	m.FixedCode["reserved"] = ir.CodeRange{Address: 24, Size: 1}
+	if !fitsFlash(cost.onTarget(m)) || !fitsFlash(out) {
+		t.Fatal("a reservation after the last byte fits")
+	}
+	if m.measurableData([]ir.AddressInit{{Base: "reserved"}}, false) {
+		t.Fatal("CODE pointers require relocation")
+	}
+}
 
 func TestFixedCode(t *testing.T) {
 	m := buildTestImage(t, `

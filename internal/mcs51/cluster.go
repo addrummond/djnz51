@@ -14,7 +14,7 @@ type routine struct {
 	addr, size int
 	calls      []pageCall
 	indexed    bool
-	bins       [32]uint16
+	bins       []uint16
 }
 
 // Each endpoint stores its own offset first. Page equality is symmetric,
@@ -29,55 +29,39 @@ func (r *routine) connect(other *routine, after, offset int) {
 	other.calls = append(other.calls, pageCall{r, offset, after})
 }
 
-// Index only routines with enough edges to amortize sorting. Each
-// bucket starts at the first endpoint at or beyond a 64-byte boundary.
-// Calls use the return PC, which can be exactly at the end of the body.
+// Count endpoints strictly below each offset, including calls whose
+// return PC is exactly the end of the body. Dense counts let every
+// insertion probe select its crossing edges with two indexed loads.
+// Short adjacency lists are cheaper to scan than to sort and index.
 func (r *routine) indexCalls() {
-	r.indexed = len(r.calls) >= 16 && len(r.calls) <= 65535 && r.size < 2048
+	r.indexed = len(r.calls) >= 12 && len(r.calls) <= 65535 && r.size < 2048
 	if !r.indexed {
 		return
 	}
 	slices.SortFunc(r.calls, func(a, b pageCall) int { return a.local - b.local })
-	j := 0
-	for k := 0; k <= r.size>>6; k++ {
-		for j < len(r.calls) && r.calls[j].local < k<<6 {
-			j++
+	bins := resizeScratch(&r.bins, r.size+2)
+	k := 0
+	for i, c := range r.calls {
+		for ; k <= c.local; k++ {
+			bins[k] = uint16(i)
 		}
-		r.bins[k] = uint16(j)
+	}
+	for ; k < len(bins); k++ {
+		bins[k] = uint16(len(r.calls))
 	}
 }
 
-func (r *routine) indexAt(offset int) int {
-	if offset <= 0 {
-		return 0
+func (r *routine) crossing(boundary, distance int) []pageCall {
+	if !r.indexed {
+		return r.calls
 	}
-	if offset > r.size {
-		return len(r.calls)
-	}
-	i := int(r.bins[offset>>6])
-	for i < len(r.calls) && r.calls[i].local < offset {
-		i++
-	}
-	return i
+	return r.calls[r.bins[max(0, boundary-distance)]:r.bins[min(boundary, r.size+1)]]
 }
 
-// The score counts calls that fit a two-byte ACALL. Update only the
-// edges incident to a moved routine. A sweep over all permutations of
-// one routine's position takes O(routines + calls + routines * degree).
-func (r *routine) move(delta int) int {
-	lo, hi := min(r.addr, r.addr+delta), max(r.addr, r.addr+delta)
-	first, last := lo>>11, (hi+r.size)>>11
-	if first == last {
-		r.addr += delta
-		return 0
-	}
-	calls := r.calls
-	// Across one page boundary only offsets in [boundary-hi, boundary-lo)
-	// change page. Larger moves can cross multiple boundaries.
-	if r.indexed && last == first+1 {
-		boundary := (first + 1) << 11
-		calls = calls[r.indexAt(boundary-hi):r.indexAt(boundary-lo)]
-	}
+// Score only incident edges. Move the left routine first so an edge
+// between the two routines sees the updated remote address when its
+// second endpoint moves.
+func (r *routine) shift(delta int, calls []pageCall) int {
 	gain := 0
 	for _, c := range calls {
 		local := r.addr + c.local
@@ -86,6 +70,20 @@ func (r *routine) move(delta int) int {
 	}
 	r.addr += delta
 	return gain
+}
+
+func swapRoutines(left, right *routine) int {
+	start, end := left.addr, right.addr+right.size
+	l, r := left.calls, right.calls
+	if end>>11 == (start>>11)+1 {
+		// Both moves span the same interval. Only local offsets in
+		// [boundary-distance, boundary) change page on either side.
+		boundary := 2048 - (start & 2047)
+		l = left.crossing(boundary, right.size)
+		r = right.crossing(boundary, left.size)
+	}
+	gain := left.shift(right.size, l)
+	return gain + right.shift(-left.size, r)
 }
 
 // Try every insertion point for each routine. Keep the current order
@@ -173,8 +171,7 @@ func (b *clusterScratch) orderRoutines(order []*routine) bool {
 					r.addr = order[i].addr
 				} else {
 					prev := order[i]
-					value += prev.move(r.size)
-					value += r.move(-prev.size)
+					value += swapRoutines(prev, r)
 					shifted = append(shifted, prev)
 				}
 				if value > score && value >= best {
@@ -194,8 +191,7 @@ func (b *clusterScratch) orderRoutines(order []*routine) bool {
 					r.addr = order[i].addr + order[i].size - r.size
 					continue
 				}
-				value += r.move(next.size)
-				value += next.move(-r.size)
+				value += swapRoutines(r, next)
 				shifted = append(shifted, next)
 				if value > best {
 					best, at = value, i
@@ -284,7 +280,7 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, order pageOrder, halt, t
 		r := routines[len(routines)-1]
 		start := i
 		begin := labels.pcs[i]
-		*r = routine{addr: begin, calls: r.calls[:0]}
+		*r = routine{addr: begin, calls: r.calls[:0], bins: r.bins}
 		byID[n.symbol] = r
 		i++
 		for i < len(steps) {

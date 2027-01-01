@@ -45,7 +45,7 @@ type node struct {
 	kind      nodeKind
 	marker    bool   // Untargeted IR position during register optimization.
 	symbol    uint16 // One-based label ID in a packed page search.
-	ordinal   uint32 // Register-pass symbol ID, then input position during page search.
+	ordinal   uint32 // Pass-local symbol ID, then input position during page search.
 	args      []int
 	label     string
 	line      int
@@ -104,6 +104,7 @@ type Asm struct {
 	owner           *assemblyBuffers
 	foregroundBanks int // PSW select bits that can be live at interrupt entry.
 
+	tableStarts   map[string]int // First DB node in each CODE table with pointer initializers.
 	marks         []*ir.Optimization
 	mark          uint32
 	skipPeephole  bool // Differential probes only.

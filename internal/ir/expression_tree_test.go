@@ -20,6 +20,22 @@ func syntaxOnly(t *testing.T, src string) *parse.Expr {
 	return x
 }
 
+func TestLiteralConstantWidth(t *testing.T) {
+	var p frontend
+	for _, tc := range []struct {
+		typ  Type
+		want uint64
+	}{
+		{Sbyte, 0xff}, {Int, 0xffff}, {Int24, 0xffffff},
+		{Ulong, 0xffffffff}, {LongLong, 0xffffffffffffffff},
+	} {
+		x := checkedExpr{kind: exLiteral, typ: tc.typ, bits: ^uint64(0)}
+		if got, typ := p.constantTreeValue(&x); got != tc.want || typ != tc.typ {
+			t.Errorf("type %v: got %#x (%v), want %#x", tc.typ, got, typ, tc.want)
+		}
+	}
+}
+
 func TestPointerUpdateTrees(t *testing.T) {
 	var want []Inst
 	for _, src := range []string{"*p++", "*(p++)", "*(p)++", "*((p)++)", "*(((p)))++"} {

@@ -14,9 +14,9 @@ func chainCases(a *Asm, safe byteSet) {
 	out := a.nodes[:0]
 	prev, mask := -1, 0
 	for j := 0; j < len(a.nodes); j++ {
-		n := a.nodes[j]
+		n := &a.nodes[j]
 		if n.kind == labelNode && !targets[n.ordinal] {
-			out = append(out, n)
+			out = retainNode(out, a.nodes, j)
 			continue
 		}
 		if n.op == opMOVAD && n.args[0] < 128 && safe.has(n.args[0]) {
@@ -28,7 +28,8 @@ func chainCases(a *Asm, safe byteSet) {
 			}
 			if k < len(a.nodes) && a.nodes[k].op == opJZ {
 				a.nodes[k].caseTest = true
-				if prev == n.args[0] {
+				addr := n.args[0]
+				if prev == addr {
 					if lit != mask {
 						out = append(out, node{op: opXRLI, args: []int{lit ^ mask}, line: n.line, origin: n.origin})
 					}
@@ -41,13 +42,13 @@ func chainCases(a *Asm, safe byteSet) {
 				} else {
 					out = append(out, a.nodes[j:k+1]...)
 				}
-				prev, mask = n.args[0], lit
+				prev, mask = addr, lit
 				j = k
 				continue
 			}
 		}
 		prev = -1
-		out = append(out, n)
+		out = retainNode(out, a.nodes, j)
 	}
 	a.nodes = out
 }

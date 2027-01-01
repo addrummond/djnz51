@@ -48,7 +48,7 @@ func (x *outlineIndex) build(data []byte, lengths []int) {
 			break
 		}
 		k := shortHash(data[p:])
-		if x.short[k] < 2 {
+		if x.short[k] < 6 {
 			x.short[k]++
 		}
 		if len(x.long) > 0 && p+8 <= len(data) {
@@ -63,15 +63,24 @@ func (x *outlineIndex) build(data []byte, lengths []int) {
 	}
 }
 
+// Even if every occurrence of a prefix yields a disjoint site, the
+// body must pay for all its calls and one copy ending in RET. A final
+// tail jump costs at least as much. Six sites suffice for the minimum
+// profitable length with either two- or three-byte calls.
+func (x *outlineIndex) minimum(data []byte, callSize int) int {
+	count := int(x.short[shortHash(data)])
+	if count < 2 {
+		return outlineLimit + 1
+	}
+	return max(4, callSize+1+(callSize+1)/(count-1))
+}
+
 // Ignore barriers, branch targets and instruction boundaries here.
 // A candidate must occur at least twice at disjoint sites to save space.
 // If its first occurrence has no later disjoint partner all other
 // occurrences overlap it. Otherwise the exact matcher sees every site
 // disjoint from that first occurrence and takes the same greedy subset.
 func (x *outlineIndex) limit(data []byte, start int) int {
-	if x.short[shortHash(data[start:])] < 2 {
-		return 0
-	}
 	if len(x.long) == 0 {
 		return outlineLimit
 	}

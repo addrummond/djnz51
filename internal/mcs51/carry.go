@@ -51,7 +51,8 @@ func carryLive(nodes []node, lookup func(*node) (int, bool)) []bool {
 // carry agrees: x + 255 + C overflows exactly when 0 - x - C borrows.
 // A zero source in that case simply propagates carry.
 func shortenCarryLoads(a *Asm, live []byteSet, drop []bool) {
-	for j, n := range a.nodes {
+	for j := range a.nodes {
+		n := &a.nodes[j]
 		if n.op != opADDCI || drop[j] {
 			continue
 		}
@@ -93,7 +94,8 @@ func shortenCarryLoads(a *Asm, live []byteSet, drop []bool) {
 // against one by decrementing still produces zero on the equal edge.
 func shortenTests(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
 	var carry []bool
-	for j, n := range a.nodes {
+	for j := range a.nodes {
+		n := &a.nodes[j]
 		if j == 0 || (n.op != opJNZ && n.op != opJZ) || n.caseTest {
 			continue
 		}
@@ -127,7 +129,6 @@ func shortenTests(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
 					n.mergeSources(*x)
 				}
 				drop[i] = true
-				a.nodes[j] = n
 			}
 			continue
 		}
@@ -163,7 +164,6 @@ func shortenTests(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
 			}
 			drop[j-2] = true
 		}
-		a.nodes[j] = n
 	}
 }
 
@@ -172,7 +172,8 @@ func shortenTests(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
 // Only collapse a closed diamond with one entry and a dead A at the join.
 func maskBitChoices(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
 	var refs map[string]int
-	for j, test := range a.nodes {
+	for j := range a.nodes {
+		test := &a.nodes[j]
 		if !test.bitTest || test.op != opMOVCBIT || j+1 >= len(a.nodes) {
 			continue
 		}
@@ -182,7 +183,8 @@ func maskBitChoices(a *Asm, labels map[string]int, live []byteSet, drop []bool) 
 		}
 		if refs == nil {
 			refs = map[string]int{}
-			for _, n := range a.nodes {
+			for i := range a.nodes {
+				n := &a.nodes[i]
 				if n.kind == instructionNode && n.label != "" {
 					refs[n.label]++
 				}
@@ -263,7 +265,8 @@ func maskBitChoices(a *Asm, labels map[string]int, live []byteSet, drop []bool) 
 // test can consume carry directly. Rotating that mask through the
 // same carry also preserves both values.
 func reuseBorrow(a *Asm, live []byteSet, drop []bool) {
-	for j, n := range a.nodes {
+	for j := range a.nodes {
+		n := &a.nodes[j]
 		if n.op != opMOVCBIT || n.args[0] != acc+7 || drop[j] {
 			continue
 		}

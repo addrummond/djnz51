@@ -69,7 +69,7 @@ func (s *Sources) Physical(file string, line int) (string, int) {
 type processor struct {
 	input, result []ppToken
 
-	definitions  *macroCache
+	shared       *inputCache
 	warnings     io.Writer
 	skipped      map[string][]int
 	sources      *Sources
@@ -115,7 +115,7 @@ func ProcessWithSkipped(path string, includes, defines []string, overlay map[str
 	return processUnit(path, includes, defines, overlay, sources, skipped, time.Now(), os.Stderr, nil)
 }
 
-func processUnit(path string, includes, defines []string, overlay map[string][]byte, sources *Sources, skipped map[string][]int, stamp time.Time, warnings io.Writer, definitions *macroCache) ([]byte, error) {
+func processUnit(path string, includes, defines []string, overlay map[string][]byte, sources *Sources, skipped map[string][]int, stamp time.Time, warnings io.Writer, shared *inputCache) ([]byte, error) {
 	if epoch, ok := os.LookupEnv("SOURCE_DATE_EPOCH"); ok {
 		seconds, err := strconv.ParseInt(epoch, 10, 64)
 		if err != nil || seconds < 0 || seconds > 253402300799 {
@@ -123,7 +123,7 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 		}
 		stamp = time.Unix(seconds, 0).UTC()
 	}
-	p := &processor{definitions: definitions, warnings: warnings, skipped: skipped, sources: sources, macros: map[string]*macro{
+	p := &processor{shared: shared, warnings: warnings, skipped: skipped, sources: sources, macros: map[string]*macro{
 		"__has_include":            {body: "__has_include"},
 		"__has_embed":              {body: "__has_embed"},
 		"__STDC_EMBED_NOT_FOUND__": {body: "0"},
@@ -455,7 +455,7 @@ func (p *processor) define(text string) error {
 	if i < len(text) && text[i] != '(' && !space(text[i]) {
 		return fmt.Errorf("expected whitespace after macro name %s", name)
 	}
-	cache := p.definitions
+	cache := p.shared
 	if p.includeDepth <= 1 {
 		cache = nil
 	}
@@ -463,7 +463,7 @@ func (p *processor) define(text string) error {
 		if v, ok := cache.defs.Load(text); ok {
 			return p.install(name, v.(*macro))
 		}
-		if cache.used.Load() >= macroBudget || len(text) > macroBudget {
+		if cache.used.Load() >= inputBudget || len(text) > inputBudget {
 			cache = nil
 		} else {
 			// The tokens can outlive this translation unit. Do not keep
@@ -512,7 +512,7 @@ func (p *processor) define(text string) error {
 	if cache != nil {
 		// Estimate the definition, table entry and slice storage on 64-bit hosts.
 		cost := int64(192 + len(text) + cap(m.tokens)*72 + cap(m.params)*16)
-		if cache.used.Add(cost) <= macroBudget {
+		if cache.used.Add(cost) <= inputBudget {
 			cache.defs.Store(text, m)
 		}
 	}
@@ -561,6 +561,38 @@ func parseHeader(text string) (name string, angled bool, err error) {
 	return "", false, fmt.Errorf("include must use a quoted or angle header name")
 }
 
+// Cache individual search candidates, including misses. The include
+// order still depends on the requesting file and whether the name was
+// quoted. A probe only checks existence and never reads the header.
+func (p *processor) headerPath(path string) (string, error) {
+	cache := p.shared
+	if p.overlay != nil {
+		cache = nil
+	}
+	if cache != nil {
+		if hit, ok := cache.paths.Load(path); ok {
+			return hit.(string), nil
+		}
+	}
+	candidate, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := p.overlay[candidate]; ok {
+		return candidate, nil
+	}
+	info, err := os.Stat(candidate)
+	if errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() {
+		candidate = ""
+	} else if err != nil {
+		return "", err
+	}
+	if cache != nil && cache.used.Add(int64(len(path)+len(candidate)+96)) <= inputBudget {
+		cache.paths.Store(strings.Clone(path), candidate)
+	}
+	return candidate, nil
+}
+
 // Files on disk have absolute paths. A virtual target header has no
 // directory on disk from which to resolve a quoted include.
 func (p *processor) header(r resources, raw string, probe bool) (string, []byte, error) {
@@ -581,19 +613,15 @@ func (p *processor) header(r resources, raw string, probe bool) (string, []byte,
 		dirs = append([]string{filepath.Dir(current)}, dirs...)
 	}
 	for _, dir := range dirs {
-		candidate, err := filepath.Abs(filepath.Join(dir, name))
+		candidate, err := p.headerPath(filepath.Join(dir, name))
 		if err != nil {
 			return "", nil, err
+		}
+		if candidate == "" {
+			continue
 		}
 		if data, ok := p.overlay[candidate]; ok {
 			return candidate, data, nil
-		}
-		info, err := os.Stat(candidate)
-		if errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() {
-			continue
-		}
-		if err != nil {
-			return "", nil, err
 		}
 		if probe {
 			return candidate, nil, nil

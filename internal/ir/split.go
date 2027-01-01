@@ -9,6 +9,17 @@ import (
 // original function for runtime values, or for the first constant group
 // when every call is known. The backend prices each partition separately.
 func (p *Program) SplitCalls(visit func(*Program)) {
+	p.SplitTrials(func(build func() *Program) {
+		if q := build(); q != nil {
+			visit(q)
+		}
+	})
+}
+
+// SplitTrials enumerates the same partitions in source order. The
+// caller can specialize and verify each trial on its pricing worker.
+// An invalid specialization returns nil.
+func (p *Program) SplitTrials(visit func(func() *Program)) {
 	p, mapping := p.FoldConstants()
 	type site struct{ caller, pc int }
 	calls := map[string][]site{}
@@ -55,41 +66,44 @@ func (p *Program) SplitCalls(visit func(*Program)) {
 			if len(values) == 0 || !worthSplitting(f, len(values), len(calls[f.Name])) {
 				continue
 			}
-			q := *p
-			q.Funcs = slices.Clone(p.Funcs)
-			q.MainMapping = mapping
-			copied := map[int]bool{}
-			for n, v := range values {
-				g := f
-				g.Name = fmt.Sprintf("%s.const%d", f.Name, n+1)
-				g.Internal = true
-				g.Code = slices.Clone(g.Code)
-				cloneFrame(&g)
-				q.Funcs = append(q.Funcs, g)
-				for _, s := range groups[v] {
-					caller := &q.Funcs[s.caller]
-					if !copied[s.caller] {
-						caller.Code = slices.Clone(caller.Code)
-						copied[s.caller] = true
+			visit(func() *Program {
+				q := *p
+				q.Funcs = slices.Clone(p.Funcs)
+				q.MainMapping = mapping
+				copied := map[int]bool{}
+				for n, v := range values {
+					g := f
+					g.Name = fmt.Sprintf("%s.const%d", f.Name, n+1)
+					g.Internal = true
+					g.Code = slices.Clone(g.Code)
+					cloneFrame(&g)
+					q.Funcs = append(q.Funcs, g)
+					for _, s := range groups[v] {
+						caller := &q.Funcs[s.caller]
+						if !copied[s.caller] {
+							caller.Code = slices.Clone(caller.Code)
+							copied[s.caller] = true
+						}
+						caller.Code[s.pc].Name = g.Name
 					}
-					caller.Code[s.pc].Name = g.Name
 				}
-			}
-			candidate := q.BindArguments()
-			if candidate.Verify() != nil {
-				continue
-			}
-			candidate, err := candidate.PropagateBits()
-			if err != nil {
-				continue
-			}
-			candidate, pcs := candidate.FoldConstants()
-			if pcs != nil {
-				candidate.mapMain(pcs)
-			}
-			if candidate.Verify() == nil {
-				visit(candidate)
-			}
+				candidate := q.BindArguments()
+				if candidate.Verify() != nil {
+					return nil
+				}
+				candidate, err := candidate.PropagateBits()
+				if err != nil {
+					return nil
+				}
+				candidate, pcs := candidate.FoldConstants()
+				if pcs != nil {
+					candidate.mapMain(pcs)
+				}
+				if candidate.Verify() != nil {
+					return nil
+				}
+				return candidate
+			})
 		}
 	}
 }

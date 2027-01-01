@@ -5,6 +5,26 @@ import (
 	"testing"
 )
 
+func TestOutlineMinimum(t *testing.T) {
+	var scratch outlineScratch
+	var lengths []int
+	for sites := 1; sites <= 9; sites++ {
+		lengths = append(lengths, 4)
+		data := make([]byte, sites*4)
+		scratch.prefixes.build(data, lengths)
+		for _, call := range []int{2, 3} {
+			size := 4
+			for size <= outlineLimit && sites*size <= sites*call+size+1 {
+				size++
+			}
+			if got := scratch.prefixes.minimum(data, call); got != size {
+				t.Fatalf("%d sites, %d-byte call: got %d, want %d", sites, call, got, size)
+			}
+		}
+		scratch.release()
+	}
+}
+
 // Compare the filter to a byte-at-a-time search at every distinct
 // instruction boundary, including those adjacent to barriers and labels.
 func TestDisjointOutlinePrefixes(t *testing.T) {
