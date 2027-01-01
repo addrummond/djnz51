@@ -45,17 +45,24 @@ func (e *spliceEntry) matches(funcs []ir.Func, group []int) bool {
 }
 
 func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (*ir.Program, []int) {
-	var mainPC []int
-	// Retaining every intermediate version of a growing caller can
-	// consume quadratic space. Budget cached splices by input IR size.
+	return planSplices(p).apply(cache, record, keep...)
+}
+
+// Exclusions change which calls survive, but each substitution preserves
+// the multiplicity of calls in its body. Index their original owners once.
+type splicePlan struct {
+	p      *ir.Program
+	caller []int
+	budget int
+}
+
+func planSplices(p *ir.Program) splicePlan {
 	budget := 0
 	// A splice moves each nested call into its caller without changing
 	// its multiplicity. Keep stable indices until the final compaction
 	// and follow merged callers instead of rescanning the whole program.
 	callers := make(map[string]int, len(p.Funcs)) // index+1, or -1 for multiple sites
-	owner := make([]int, len(p.Funcs))
 	for j := range p.Funcs {
-		owner[j] = j
 		code := p.Funcs[j].Code
 		budget += len(code)
 		for k := range code {
@@ -69,6 +76,29 @@ func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (
 			}
 		}
 	}
+	plan := splicePlan{p: p, caller: make([]int, len(p.Funcs)), budget: budget}
+	for j, f := range p.Funcs {
+		if site := callers[f.Name]; site > 0 && f.Name != "main" && f.Ret == ir.Void && len(f.Params) == 0 && !semihostFunction(f, "__c2_trap") {
+			plan.caller[j] = site
+		}
+	}
+	return plan
+}
+
+func (plan splicePlan) apply(cache spliceCache, record bool, keep ...string) (*ir.Program, []int) {
+	p, budget := plan.p, plan.budget
+	var mainPC []int
+	owner := make([]int, len(p.Funcs))
+	eligible := make([]int, 0, len(p.Funcs))
+	for idx, site := range plan.caller {
+		owner[idx] = idx
+		if site > 0 && !slices.Contains(keep, p.Funcs[idx].Name) {
+			eligible = append(eligible, idx)
+		}
+	}
+	if len(eligible) == 0 {
+		return p, nil
+	}
 	q := *p
 	q.Funcs = slices.Clone(p.Funcs)
 	type spliceState struct{ changed, private bool }
@@ -77,20 +107,11 @@ func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (
 	// Keep the original visitation order, including when a function
 	// is absorbed before its own callees. Consecutive siblings can be
 	// substituted together because none can introduce another's site.
-	var eligible []int
-	for idx, original := range p.Funcs {
-		site := callers[original.Name]
-		if site <= 0 || semihostFunction(original, "__c2_trap") || slices.Contains(keep, original.Name) || original.Name == "main" ||
-			original.Ret != ir.Void || len(original.Params) != 0 {
-			continue
-		}
-		eligible = append(eligible, idx)
-	}
 	for len(eligible) > 0 {
 		idx := eligible[0]
-		site := callers[p.Funcs[idx].Name]
+		site := plan.caller[idx]
 		count := 1
-		for count < len(eligible) && callers[p.Funcs[eligible[count]].Name] == site {
+		for count < len(eligible) && plan.caller[eligible[count]] == site {
 			count++
 		}
 		group := eligible[:count]

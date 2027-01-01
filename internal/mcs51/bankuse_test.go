@@ -218,3 +218,30 @@ func TestBankThreeStores(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduledBankWindowReuse(t *testing.T) {
+	p := irqProgram(t, strings.Replace(bankStores, "a=17; a++;", "", 1), nil)
+	memo := &searchMemo{stats: NewBuildStats()}
+	base, err := memo.emitBanked(p, false, nil, nil, false, nil, 0, true, 0, bankPlan{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := base.schedule
+	var uses bankOptions
+	var link windowLink
+	memo.scheduleWithWindow(base, false, plan, plan.wordArithmetic, &uses, nil, &link)
+	if !uses.windows || link == nil {
+		t.Fatal("missing scheduled store window")
+	}
+	before := memo.stats.candidates.Load()
+	use := &bankOptions{windows: true}
+	got := memo.scheduleWithWindow(base, false, plan, plan.wordArithmetic, nil, use, &link)
+	if link != nil || memo.stats.candidates.Load() != before {
+		t.Fatal("window did not consume the scheduled instructions")
+	}
+	want := memo.scheduleVariant(base, false, plan, plan.wordArithmetic, nil, use)
+	if want.size() >= base.size() {
+		t.Fatal("window should shorten the store sequence")
+	}
+	compareArtifacts(t, got, want)
+}

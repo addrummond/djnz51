@@ -124,7 +124,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 	for j := range p.Funcs {
 		locals += len(p.Funcs[j].Locals)
 	}
-	widths := make(map[string]int, len(p.Globals))
+	widths := make(map[string]int, len(p.Globals)+locals)
 	volatile := make(map[string]bool, len(p.Globals)+locals)
 	for _, g := range p.Globals {
 		widths[g.Name] = width(g.Type)
@@ -282,10 +282,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 			if selected != nil {
 				selected()
 			}
-			m, frames = allocateWithFacts(p, plans, r.DirectEnd, false, banks, facts)
-			if m.RAM+m.Stack+extra > 128 {
-				m, frames = allocateWithFacts(p, plans, r.DirectEnd, true, banks, facts)
-			}
+			m, frames = planFrames(p, facts).allocate(p, plans, r.DirectEnd, false, banks, 128-extra)
 			m.Stack += extra
 			m.HelperStack = extra
 		}
@@ -339,6 +336,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 				locations[name] = place.Location{Space: place.DATA, Address: addr}
 			}
 		}
+		m.Data = make(map[string]int, len(locations))
 		for name, loc := range locations {
 			if loc.Space == place.DATA {
 				m.Data[name] = loc.Address

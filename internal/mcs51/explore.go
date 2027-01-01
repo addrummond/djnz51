@@ -28,13 +28,14 @@ func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot
 			defer func() { memo.roots = nil }()
 		}
 	}
-	all, allPC := inlineWith(p, cache, cache != nil, hot...)
+	splices := planSplices(p)
+	all, allPC := splices.apply(cache, cache != nil, hot...)
 	keep := slices.Clone(hot)
 	variant := func(name string) (*ir.Program, []int) {
 		if name == "" {
 			return all, allPC
 		}
-		return inlineWith(p, cache, false, append(slices.Clip(keep), name)...)
+		return splices.apply(cache, false, append(slices.Clip(keep), name)...)
 	}
 	names := inlineChoices(p, all)
 	// Keep the stack in direct RAM when the baseline has ample room.
@@ -42,19 +43,20 @@ func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot
 	program := memo.roundProgram(p, trial, upper, hot)
 	initial := best
 	var choices []string
-	var survey inlineSurvey
-	var runner *inlineSurvey
+	var second int
 	if branch {
 		choices = slices.Clone(names)
-		runner = &survey
-		if memo != nil && len(names) > 64 && len(hot) == 0 && memo.profile == nil {
-			survey.groupHelpers(p, names, memo.seed())
-		}
 	}
 	for len(names) > 0 {
+		var runner *inlineSurvey
+		if branch || memo != nil && memo.sampleFallback {
+			runner = memo.sampleRound(p, names, hot, branch && names[0] == "")
+		}
 		key, first := memo.roundHint(names, keep)
 		next, winner := memo.searchRound(program, keep, names, variant, best, trial, upper, hot, first, runner)
-		runner = nil
+		if branch && names[0] == "" {
+			second = runner.second
+		}
 		if memo != nil && winner >= 0 {
 			memo.scores.record(key, winner)
 		}
@@ -68,7 +70,6 @@ func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot
 			names = names[1:]
 		}
 	}
-	second := survey.second
 	if second <= 0 || len(keep) == 0 || slices.Contains(keep, choices[second]) {
 		return best, Output{}
 	}
@@ -95,7 +96,7 @@ func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot
 	remaining := slices.DeleteFunc(choices[1:], func(n string) bool { return slices.Contains(keep, n) })
 	if len(remaining) > 0 {
 		_, first := memo.roundHint(remaining, keep)
-		alt, _ = memo.searchRound(program, keep, remaining, variant, alt, trial, upper, hot, first, nil)
+		alt, _ = memo.searchRound(program, keep, remaining, variant, alt, trial, upper, hot, first, memo.sampleRound(p, remaining, hot, false))
 	}
 	return best, alt
 }
@@ -126,6 +127,8 @@ func (memo *searchMemo) priceRound(names []string, variant func(string) (*ir.Pro
 	}
 	var mu sync.Mutex
 	winner := -1
+	var chosen *ir.Program
+	var mapping []int
 	all, _ := variant("")
 	workers := searchParallelism(irInstructionCount(all))
 	test := func(index int) {
@@ -144,7 +147,7 @@ func (memo *searchMemo) priceRound(names []string, variant func(string) (*ir.Pro
 		// Budget one extra return address per outlining pass. The final
 		// control flow check also covers nested calls down different paths.
 		// The grouping test also inspects the last occupied address.
-		price := measure && (index != 0 || runner == nil || len(runner.deferred) == 0)
+		price := measure && (name != "" || runner == nil || len(runner.deferred) == 0)
 		out, err := memo.emitTrial(q, trial, nil, hot, upper, borrowed, 2*outlinePasses, true, limit, bankPlan{}, price)
 		if err != nil {
 			if sizes != nil && err != errNoGain {
@@ -166,14 +169,21 @@ func (memo *searchMemo) priceRound(names []string, variant func(string) (*ir.Pro
 		// Resolve ties in source order, independent of worker scheduling.
 		if c := compareImages(out, best); c < 0 || c == 0 && index < winner {
 			best, winner = out, index
+			chosen, mapping = source, pcs
 		}
 	}
 	if runner != nil && len(runner.deferred) > 0 {
-		// Establish the cutoff before starting workers. Every sample must
-		// compete against the same fully inlined image regardless of hints.
-		test(0)
+		// The first round needs a linked baseline. Later rounds already
+		// have the previous winner, and index zero is a real exclusion.
+		baseline := -1
+		challengers := sizes
+		if names[0] == "" {
+			test(0)
+			baseline = 0
+			challengers = sizes[1:]
+		}
 		memo.parallel(len(runner.sample), workers, func(i int) { test(runner.sample[i]) })
-		if winner != 0 || !clearInlineWin(sizes, best) {
+		if winner != baseline || !clearInlineWin(challengers, best) {
 			// Finish the round with original indices for ties and the runner-up.
 			memo.parallel(len(runner.deferred), workers, func(i int) { test(runner.deferred[i]) })
 		} else if memo != nil && memo.stats != nil {
@@ -193,7 +203,7 @@ func (memo *searchMemo) priceRound(names []string, variant func(string) (*ir.Pro
 	// Nested helpers need a conservative stack reservation. Retry the
 	// winning inlining choice with the ordinary stack and no extra calls.
 	if winner >= 0 {
-		source, pcs := variant(names[winner])
+		source, pcs := chosen, mapping
 		if best.probe != nil {
 			linked, err := best.probe.rebuild()
 			if err != nil || compareImages(linked, best) != 0 {
@@ -209,7 +219,7 @@ func (memo *searchMemo) priceRound(names []string, variant func(string) (*ir.Pro
 			best = out
 		}
 	}
-	if runner != nil {
+	if runner != nil && names[0] == "" {
 		runner.second = nearExclusion(sizes, winner, best.size())
 	}
 	return best, winner

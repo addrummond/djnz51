@@ -612,6 +612,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 	// Emitters bind DATA operands and the current function's synthetic
 	// @arg slots here. Each candidate owns its bindings.
 	var wordArithmetic bool
+	shortenRegisters(a.nodes)
 	bindings := maps.Clone(m.Data)
 	emit := func(j int, f ir.Func) bool {
 		var x *functionFacts
@@ -639,6 +640,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 			wordArithmetic = emit(j, f) || wordArithmetic
 		}
 	}
+	afterFunctions := len(a.nodes)
 	a.Line(0)
 	if p.FirmwareIRQs && len(m.Interrupts) > 0 {
 		a.Label("@irq.return")
@@ -656,6 +658,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 		a.table(t)
 	}
 	a.fixTablePointers(p.Addresses, m)
+	shortenRegisters(a.nodes[afterFunctions:])
 	buffers.observeNodes(len(a.nodes))
 	if stats != nil {
 		stop()
@@ -670,12 +673,17 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 		}
 		return memo.emitArguments(original, trial, fixed, hot, upper, borrowed)
 	}
+	var promote map[string]frame
+	if registers {
+		promote = slots
+	}
+	var context registerContext
 	boundInline := priceInline && limit > 0 && memo.scores.previous != nil && !memo.rankRegisters
 	if measureOnly && (cacheProbe || boundInline) && banks.count() == 1 && memo.collectBanks == nil && memo.bankUse == nil && !memo.schedule && !memo.skipOutline {
 		if stats != nil {
 			stop = stats.registerKeys.measure()
 		}
-		key, pinned, ok := a.registerKey(p, m, slots, facts, registers, borrowed)
+		key, pinned, ok := a.registerKey(p, m, slots, facts, registers, borrowed, &context)
 		if stats != nil {
 			stop()
 		}
@@ -711,14 +719,9 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 		stop = stats.registers.measure()
 	}
 	a.refs = bindRegisterLabels(a.nodes)
-	shortenRegisters(a.nodes)
 	simplifyBranches(&a)
 	forwardRegisters(&a)
-	if registers {
-		reduceWithFacts(&a, p, m, slots, facts, memo != nil && memo.rankRegisters)
-	} else {
-		reduceWithFacts(&a, p, m, nil, facts, false)
-	}
+	reduceWithFacts(&a, p, m, promote, facts, registers && memo != nil && memo.rankRegisters, &context)
 	// Promotion exposes shorter moves and new fallthroughs. Repeat
 	// shrinking rewrites until the node count stabilizes, with a bound
 	// on work for long chains of branches.
@@ -767,41 +770,25 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 	if memo != nil && memo.collectBanks != nil && m.Scheduler == nil {
 		*memo.collectBanks = findBankUses(p, m, banks, &a, alt)
 	}
+	changed := true
 	if memo != nil && memo.schedule {
 		if stats != nil {
 			stop = stats.scheduling.measure()
 		}
-		safe := registerInputs(p, m, facts, nil, nil)
-		changed := scheduleSharing(&a, eligible, safe)
+		safe := context.safe
+		if context.inputs == nil {
+			safe = registerInputs(p, m, facts, nil, nil)
+		}
+		changed = scheduleSharing(&a, eligible, safe)
 		if alt != nil && scheduleSharing(alt, eligible, safe) {
 			changed = true
 		}
 		if stats != nil {
 			stop()
 		}
-		if !changed && !memo.repriceArithmetic && !memo.rankRegisters {
-			return Output{}, errNoGain
-		}
 	}
-	if memo != nil && memo.bankUse != nil {
-		if m.Scheduler != nil || !applyBankUse(p, m, banks, memo.bankUse, &a, alt) {
-			return Output{}, errNoGain
-		}
-	}
-	if banks.count() > 1 {
-		owners := functionBanks(p, m.Interrupts)
-		if writesBankSelect(p, owners) {
-			return Output{}, fmt.Errorf("banked handler writes PSW bank selection")
-		}
-		relocateBank(&a, owners)
-		if alt != nil {
-			relocateBank(alt, owners)
-		}
-	}
-	// Page refinement uses the same placements, register assignments,
-	// calling conventions and instruction schedules. Isolate the mutable
-	// streams for the first link and retain the originals for the size gate.
-	link := func(a, alt *Asm, m Map) (result Output, failure error) {
+	link := func(memo *searchMemo, a, alt *Asm, m Map, measureOnly bool) (result Output, failure error) {
+		linkLimit := limit
 		shareArithmetic(a, eligible, labelCount)
 
 		var err error
@@ -820,7 +807,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 				if key, ok := memo.assemblyKey(a, eligible, &m); ok {
 					bound := 0
 					if cost != nil {
-						bound = limit
+						bound = linkLimit
 					}
 					if hit, e := memo.reuseProbe(key, bound, false, rebuild); hit != nil || e != nil {
 						return Output{Map: m, probe: hit}, e
@@ -832,15 +819,15 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 			err = fmt.Errorf("invalid interrupt save sequence")
 		}
 		if memo != nil && memo.survey && !registers && extra == 0 && cost == nil {
-			limit = 0
+			linkLimit = 0
 		}
 		normal := func() {
 			if err == nil {
 				if m.Scheduler != nil {
-					img, labels, lst, err = a.buildThreaded(eligible, hot, m, memo, limit)
+					img, labels, lst, err = a.buildThreaded(eligible, hot, m, memo, linkLimit)
 					return
 				}
-				img, labels, lst, err = a.buildOutlined(eligible, hot, m, memo, limit, cost)
+				img, labels, lst, err = a.buildOutlined(eligible, hot, m, memo, linkLimit, cost)
 			}
 		}
 		if alt == nil {
@@ -858,7 +845,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 			memo.pair(normal, func() {
 				shareArithmetic(alt, eligible, labelCount)
 				if trimInterruptSaves(alt, m.Interrupts) {
-					small, syms, listing, fail = alt.buildOutlined(eligible, hot, m, memo, limit, other)
+					small, syms, listing, fail = alt.buildOutlined(eligible, hot, m, memo, linkLimit, other)
 				} else {
 					fail = fmt.Errorf("invalid interrupt save sequence")
 				}
@@ -871,7 +858,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 				selected = changes
 			}
 		}
-		if err == errNoGain && cost != nil && limit > 0 {
+		if err == errNoGain && cost != nil && linkLimit > 0 {
 			return Output{Map: m}, errNoGain
 		}
 		if err != nil {
@@ -894,29 +881,84 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 		}
 		return out, nil
 	}
-	if memo == nil || !memo.refineScheduled {
-		return link(&a, alt, m)
-	}
-	first := func() (Output, error) {
-		normal := a.copyStream()
-		defer normal.releaseNodes()
-		var other *Asm
-		if alt != nil {
-			other = alt.copyStream()
-			defer other.releaseNodes()
+	// A bank window changes only post-scheduling rewrites. Its paired
+	// candidate has the same placement, call graph, ABI and register
+	// allocation. Keep separate streams and interrupt metadata for linking.
+	finish := func(memo *searchMemo, a, alt *Asm, m Map) (Output, error) {
+		if memo != nil && memo.bankUse != nil {
+			if m.Scheduler != nil || !applyBankUse(p, m, banks, memo.bankUse, a, alt) {
+				return Output{}, errNoGain
+			}
 		}
-		initial := m
-		initial.Interrupts = slices.Clone(m.Interrupts)
-		return link(normal, other, initial)
+		if banks.count() > 1 {
+			owners := functionBanks(p, m.Interrupts)
+			if writesBankSelect(p, owners) {
+				return Output{}, fmt.Errorf("banked handler writes PSW bank selection")
+			}
+			relocateBank(a, owners)
+			if alt != nil {
+				relocateBank(alt, owners)
+			}
+		}
+		if memo == nil || !memo.refineScheduled {
+			return link(memo, a, alt, m, measureOnly)
+		}
+		// The first scheduled link sets the size gate for page refinement.
+		// When operands are independent of final addresses, validate the
+		// layouts without building an image or listing for this comparison.
+		copyLink := func(price bool) (Output, error) {
+			normal, other, initial := copySchedule(a, alt, m)
+			defer normal.releaseNodes()
+			if other != nil {
+				defer other.releaseNodes()
+			}
+			return link(memo, normal, other, initial, price)
+		}
+		price := limit == 0 && m.Scheduler == nil && trap == "" && len(m.FixedCode) == 0 && len(p.Addresses) == 0 && len(a.nodes) > 1024
+		opt, err := copyLink(price)
+		if err == nil && opt.size() > 2048 {
+			memo.refineSize = opt.size()
+			if !price {
+				if small, e := link(memo, a, alt, m, false); e == nil && compareImages(small, opt) < 0 {
+					return small, nil
+				}
+				return opt, nil
+			}
+			// Refinement replaces a permutation only on strict improvement.
+			// Equal cost keeps the original order and convention.
+			if small, e := copyLink(false); e == nil && compareImages(small, opt) <= 0 {
+				return small, nil
+			}
+			memo.refineSize = 0
+		}
+		if price {
+			return link(memo, a, alt, m, false)
+		}
+		return opt, err
 	}
-	opt, err := first()
-	if err == nil && len(opt.Image) > 2048 {
-		memo.refineSize = len(opt.Image)
-		if small, e := link(&a, alt, m); e == nil && compareImages(small, opt) < 0 {
-			opt = small
+
+	if memo != nil && memo.windowLink != nil && (memo.collectBanks == nil || memo.collectBanks.windows) {
+		normal, other, initial := copySchedule(&a, alt, m)
+		*memo.windowLink = func(window *searchMemo) (Output, error) {
+			defer normal.releaseNodes()
+			if other != nil {
+				defer other.releaseNodes()
+			}
+			return finish(window, normal, other, initial)
 		}
 	}
-	return opt, err
+	if !changed && !memo.repriceArithmetic && !memo.rankRegisters {
+		return Output{}, errNoGain
+	}
+	return finish(memo, &a, alt, m)
+}
+
+func copySchedule(a, alt *Asm, m Map) (*Asm, *Asm, Map) {
+	if alt != nil {
+		alt = alt.copyStream()
+	}
+	m.Interrupts = slices.Clone(m.Interrupts)
+	return a.copyStream(), alt, m
 }
 
 // Attach addresses and diagnostics only to materialized candidates.

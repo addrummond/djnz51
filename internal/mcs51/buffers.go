@@ -16,6 +16,7 @@ type assemblyBuffers struct {
 	peakNodes atomic.Int64
 	nodes     [len(nodeBuffers)][]spareBuffer[[]node]
 	pages     [len(pageBuffers)][]spareBuffer[*pageBuffer]
+	orders    []spareBuffer[*orderBuffer]
 	moves     []spareBuffer[*moveScratch]
 }
 
@@ -23,6 +24,7 @@ type assemblyBuffers struct {
 // own address, symbol and label storage. The allowance covers idle buffers
 // only. An active trial's memory is accounted for in workerCount.
 const nodeBytes = 112
+const pageStepBytes = 20
 
 func newAssemblyBuffers() *assemblyBuffers {
 	return &assemblyBuffers{available: int(min(256<<20, debug.SetMemoryLimit(-1)/8))}

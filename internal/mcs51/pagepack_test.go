@@ -265,7 +265,7 @@ func TestPackedMarkersFollowBranch(t *testing.T) {
 	if err != nil || img[0x7fd] != 0x12 || labels["far"] != 0x801 || labels["main.1"] != 0x7fd || labels["main.2"] != 0x7fd {
 		t.Fatal(labels, err)
 	}
-	plan := saveLayout(digest{}, &packed, 0, len(img))
+	plan := saveLayout(digest{}, pageOrder{asm: &packed}, 0, len(img))
 	if !plan.restore(a.nodes, &restored) || len(restored.nodes) != 8 {
 		t.Fatal("incomplete permutation")
 	}
@@ -275,5 +275,53 @@ func TestPackedMarkersFollowBranch(t *testing.T) {
 	other, names, text, fail := restored.Build()
 	if fail != nil || !maps.Equal(img, other) || !maps.Equal(labels, names) || listing != text {
 		t.Fatal("saved permutation changed expanded output", fail)
+	}
+}
+
+// Measure a reordered stream against ordinary assembly, including short
+// register DJNZ, a detour through a JMP and a page-crossing call.
+func TestPageStepRelaxation(t *testing.T) {
+	for _, origin := range []int{0, 2029, 2044, 4092, 0xff60} {
+		for _, gap := range []int{0, 124, 126, 130, 2048} {
+			var a Asm
+			a.Org(origin)
+			a.Label("entry")
+			a.jump(opCALL, "dst")
+			a.jump(opDJNZ, "dst", 3)
+			a.jump(opJBC, "dst", 17)
+			a.jump(opJMP, "dst")
+			a.jump(opJNZ, "dst")
+			start := len(a.nodes)
+			a.Label("dst")
+			a.jump(opCJNEA, "entry", 43)
+			a.emit(opRET)
+			cut := len(a.nodes)
+			for range gap {
+				a.emit(opNOP)
+			}
+			o := pageOrder{asm: &a}
+			o.prepare(&o.steps, false)
+			b := a.owner.borrowOrder(len(a.nodes))
+			steps := append(b.steps[:0], o.steps[:start]...)
+			steps = append(steps, o.steps[cut:]...)
+			steps = append(steps, o.steps[start:cut]...)
+			var full Asm
+			for _, n := range steps {
+				full.nodes = append(full.nodes, a.nodes[n.index])
+			}
+			got := b.measure(&a, steps, 0)
+			names, pcs, size, err := full.measureOrder(nil, 0)
+			if (got.asm == nil) != (err != nil) || err == nil && (size != got.size || names.end != got.symbols.end) {
+				t.Fatalf("origin %d, gap %d: compact %d, ordinary %d, %v", origin, gap, got.size, size, err)
+			}
+			if err == nil {
+				for i, n := range full.nodes {
+					if n.kind != orgNode && (got.steps[i].branchForm != n.branchForm || got.symbols.pcs[i] != pcs[i]) {
+						t.Fatalf("origin %d gap %d: different form or PC for node %d", origin, gap, i)
+					}
+				}
+			}
+			b.release()
+		}
 	}
 }

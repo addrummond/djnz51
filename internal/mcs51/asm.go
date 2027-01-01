@@ -34,6 +34,12 @@ const (
 	orgNode
 )
 
+// Only the transfer form changes when a page search moves an instruction.
+type branchForm struct {
+	via                    int8 // Relative displacement to a jump to the same destination.
+	longBranch, pageBranch bool
+}
+
 type node struct {
 	extra     *nodeExtra
 	kind      nodeKind
@@ -51,15 +57,13 @@ type node struct {
 	callLive  byte   // Additional registers live at this call or return.
 	mark      uint32 // One-based optimization ID in the listing sidecar.
 
-	caseFirst  bool
-	carryLoad  bool
-	shiftMask  byte // Nonzero for synthesized doubling and carry masks.
-	caseTest   bool // Candidate case or default edge for dense dispatch.
-	bitTest    bool // Selected MOV C,bit whose carry is used only by the following branch.
-	via        int8 // Relative displacement to an existing JMP for a distant conditional branch.
-	longBranch bool
-	pageBranch bool
-	org        int
+	caseFirst bool
+	carryLoad bool
+	shiftMask byte // Nonzero for synthesized doubling and carry masks.
+	caseTest  bool // Candidate case or default edge for dense dispatch.
+	bitTest   bool // Selected MOV C,bit whose carry is used only by the following branch.
+	branchForm
+	org int
 
 	pageEntry          bool   // A packed function label with a matching @end marker.
 	preservesRegisters bool   // Call restores bank registers, ACC and carry on return.
@@ -229,6 +233,10 @@ func (n *node) registerDJNZ() bool {
 }
 
 func (n *node) width() int {
+	return n.branchForm.width(n.op, n.shortWidth())
+}
+
+func (n *node) shortWidth() int {
 	if n.op == pageSpan {
 		return n.org
 	}
@@ -239,10 +247,14 @@ func (n *node) width() int {
 	if n.registerDJNZ() {
 		size--
 	}
+	return size
+}
+
+func (n branchForm) width(op opcode, size int) int {
 	if !n.longBranch && !n.pageBranch {
 		return size
 	}
-	switch n.op {
+	switch op {
 	case opSJMP, opJZ, opJNZ, opJC, opJNC, opJB, opJNB:
 		if n.pageBranch {
 			return size + 2
@@ -352,7 +364,9 @@ func (a *Asm) Build() (ihex.Image, map[string]int, string, error) {
 }
 
 func (a *Asm) buildBelow(limit int) (ihex.Image, map[string]int, string, error) {
-	labels, addresses, err := a.relax(limit)
+	plan := relaxPlans.Get().(*relaxPlan)
+	defer relaxPlans.Put(plan)
+	labels, addresses, err := a.relaxInto(make(map[string]int, len(a.nodes)/4), resizeScratch(&plan.pcs, len(a.nodes)), limit, plan)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -374,6 +388,7 @@ var errNoGain = fmt.Errorf("order cannot improve occupied size")
 // Relaxation changes only branch widths. Keep the rest of the layout
 // in a dense stream to avoid decoding every instruction on every sweep.
 type relaxPlan struct {
+	pcs       []int // Private through encoding when no caller retains the PC array.
 	widths    []int // negative values encode an origin as ^address
 	branches  []branchEdge
 	positions []int // Packed symbol ID to index in this permutation.
@@ -383,7 +398,7 @@ type branchEdge struct{ from, to int }
 
 var relaxPlans = sync.Pool{New: func() any { return new(relaxPlan) }}
 
-func (p *relaxPlan) update(a *Asm, addresses []int, first int) error {
+func (p *relaxPlan) update(a *Asm, steps []pageStep, addresses []int, first int) error {
 	pc := addresses[first]
 	for i := first; i < len(p.widths); i++ {
 		width := p.widths[i]
@@ -394,6 +409,12 @@ func (p *relaxPlan) update(a *Asm, addresses []int, first int) error {
 		addresses[i] = pc
 		pc += width
 		if pc >= 0x10000 {
+			if steps != nil {
+				if pc > 0x10000 || steps[i].kind == labelNode {
+					return codeOverflow(0)
+				}
+				continue
+			}
 			// Retain the assembler's exact boundary and label diagnostics.
 			_, err := a.layoutInto(nil, addresses, nil)
 			return err
@@ -411,15 +432,30 @@ func (a *Asm) relaxInto(labels map[string]int, addresses []int, limit int, plan 
 	resizeScratch(&plan.widths, len(a.nodes))
 	plan.branches = plan.branches[:0]
 	total, err := a.layoutInto(labels, addresses, plan)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := plan.relax(a, nil, labels, addresses, total, limit); err != nil {
+		return nil, nil, err
+	}
+	// Publish addresses only once, after every branch width is fixed.
+	if plan.positions == nil {
+		for name, j := range labels {
+			labels[name] = addresses[j]
+		}
+	}
+	return labels, addresses, nil
+}
+
+// Ordinary assembly and compact page permutations use the same widening
+// rules. A detour can change even if the branch itself keeps its width.
+func (plan *relaxPlan) relax(a *Asm, steps []pageStep, labels map[string]int, addresses []int, total, limit int) error {
 	dirty := 0
-	for iteration := 0; iteration <= 2*len(a.nodes); iteration++ {
-		if err != nil {
-			return nil, nil, err
-		}
+	for iteration := 0; iteration <= 2*len(plan.widths); iteration++ {
 		if limit != 0 && total >= limit {
-			return nil, nil, errNoGain
+			return errNoGain
 		}
-		first := len(a.nodes)
+		first := len(plan.widths)
 		widen := func(i, width int) {
 			total += width - plan.widths[i]
 			plan.widths[i] = width
@@ -427,20 +463,34 @@ func (a *Asm) relaxInto(labels map[string]int, addresses []int, limit int, plan 
 		}
 		for j, edge := range plan.branches {
 			i, index := edge.from, edge.to
-			n := &a.nodes[i]
-			if iteration == 0 && plan.positions != nil {
-				index = plan.positions[n.symbol]
-				plan.branches[j].to = index
-			} else if iteration == 0 {
-				var ok bool
-				index, ok = labels[n.label]
-				if !ok {
-					return nil, nil, fmt.Errorf("line %d: undefined label %q", n.line, n.label)
+			var op opcode
+			var n *branchForm
+			if steps != nil {
+				v := &steps[i]
+				op, n = v.op, &v.branchForm
+				if iteration == 0 {
+					index = plan.positions[v.symbol]
+					plan.branches[j].to = index
 				}
-				plan.branches[j].to = index
-			} else if i < dirty && index < dirty && n.via == 0 {
-				// Both endpoints retain their addresses. A detour also depends
-				// on a third instruction that can move independently.
+			} else {
+				v := &a.nodes[i]
+				op, n = v.op, &v.branchForm
+				if iteration == 0 {
+					if plan.positions != nil {
+						index = plan.positions[v.symbol]
+					} else {
+						var ok bool
+						index, ok = labels[v.label]
+						if !ok {
+							return fmt.Errorf("line %d: undefined label %q", v.line, v.label)
+						}
+					}
+					plan.branches[j].to = index
+				}
+			}
+			// Both endpoints retain their addresses. A detour also depends
+			// on a third instruction that can move independently.
+			if iteration != 0 && i < dirty && index < dirty && n.via == 0 {
 				continue
 			}
 			if n.longBranch {
@@ -448,27 +498,27 @@ func (a *Asm) relaxInto(labels map[string]int, addresses []int, limit int, plan 
 			}
 			target := addresses[index]
 			after := addresses[i] + 2
-			switch n.op {
+			switch op {
 			case opDJNZ, opCJNEA, opCJNER, opJBC:
 				n.via = 0
-				if !relativeFits(addresses[i]+n.width(), target) {
-					if delta := a.nearJump(i, addresses); delta != 0 {
+				if !relativeFits(addresses[i]+plan.widths[i], target) {
+					if delta := a.nearJump(i, addresses, steps, plan.widths[i]); delta != 0 {
 						n.via = delta
 						continue
 					}
 					n.longBranch = true
-					widen(i, n.width())
+					widen(i, plan.widths[i]+5)
 				}
 				continue
 			case opCALL:
 			case opJMP, opJZ, opJNZ, opJC, opJNC, opJB, opJNB:
-				if n.op == opJB || n.op == opJNB {
+				if op == opJB || op == opJNB {
 					after++
 				}
 				if !n.pageBranch && relativeFits(after, target) {
 					continue
 				}
-				if n.op != opJMP {
+				if op != opJMP {
 					after += 2
 				}
 			default:
@@ -479,40 +529,44 @@ func (a *Asm) relaxInto(labels map[string]int, addresses []int, limit int, plan 
 			if after>>11 != target>>11 {
 				n.longBranch = true
 				n.pageBranch = false
-				widen(i, n.width())
+				widen(i, n.width(op, int(instructions[op].width)))
 			} else if !n.pageBranch {
 				n.pageBranch = true
 				// ACALL and AJMP replace two-byte placeholders. A
 				// conditional branch needs a separate AJMP after it.
-				if n.op != opCALL && n.op != opJMP {
-					widen(i, n.width())
+				if op != opCALL && op != opJMP {
+					widen(i, n.width(op, int(instructions[op].width)))
 				}
 			}
 		}
-		if first < len(a.nodes) {
+		if first < len(plan.widths) {
 			dirty = first
-			err = plan.update(a, addresses, first)
+			if err := plan.update(a, steps, addresses, first); err != nil {
+				return err
+			}
 			continue
 		}
-		// Publish addresses only once, after every branch width is fixed.
-		if plan.positions != nil {
-			// Packed trials read targets by ID throughout the search.
-			return labels, addresses, nil
-		}
-		for name, j := range labels {
-			labels[name] = addresses[j]
-		}
-		return labels, addresses, nil
+		return nil
 	}
-	return nil, nil, fmt.Errorf("branch layout did not converge")
+	return fmt.Errorf("branch layout did not converge")
 }
 
 // Recheck the detour on every layout iteration because other branches
 // can grow or move. The original label remains the semantic destination.
-func (a *Asm) nearJump(i int, pcs []int) int8 {
-	after := pcs[i] + a.nodes[i].width()
+func (a *Asm) nearJump(i int, pcs []int, steps []pageStep, width int) int8 {
+	after := pcs[i] + width
 	for _, step := range []int{1, -1} {
-		for j := i + step; j >= 0 && j < len(a.nodes); j += step {
+		for j := i + step; j >= 0 && j < len(pcs); j += step {
+			if steps != nil {
+				n := &steps[j]
+				if n.kind == orgNode || !relativeFits(after, pcs[j]) {
+					break
+				}
+				if n.op == opJMP && n.symbol == steps[i].symbol && pcs[j] != after {
+					return int8(pcs[j] - after)
+				}
+				continue
+			}
 			n := a.nodes[j]
 			if n.kind == orgNode || !relativeFits(after, pcs[j]) {
 				break

@@ -48,6 +48,11 @@ func TestReuseAssemblyScratch(t *testing.T) {
 	if other != scratch || other.graph[0] != (moveEdges{}) || p.available != 1<<20 {
 		t.Fatal("stale move graph or unbalanced buffer accounting")
 	}
+	order := p.borrowOrder(800)
+	order.release()
+	if p.available >= 1<<20 || p.borrowOrder(86) != order || len(order.steps) != 86 || p.available != 1<<20 {
+		t.Fatal("page order did not reuse its budgeted storage")
+	}
 }
 
 func TestEmissionCapacity(t *testing.T) {

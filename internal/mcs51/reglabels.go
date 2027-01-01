@@ -4,6 +4,7 @@ package mcs51
 // initial references once, then rebuild only the facts invalidated by
 // compaction and branch rewrites. ID zero denotes an unreferenced label.
 type registerLabels struct {
+	live      []byte // Scratch between whole-program forwarding and ABI trials.
 	positions []int
 	next      []int
 	entry     []bool

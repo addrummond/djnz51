@@ -28,7 +28,7 @@ import (
 // #imm. Keep the stores literal in promoted trials and return the set
 // of pinned additions. Save a bound only if every forwarded addition
 // is in that set.
-func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []*functionFacts, promoted bool, borrowed borrowedParams) (digest, byteSet, bool) {
+func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []*functionFacts, promoted bool, borrowed borrowedParams, context *registerContext) (digest, byteSet, bool) {
 	if len(slots) != len(p.Funcs) {
 		return digest{}, byteSet{}, false
 	}
@@ -93,12 +93,12 @@ func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []
 		num(irq.Bank)
 		b = append(b, boolValue(irq.FirmwareManaged))
 	}
-	inputs := make(map[string]byteSet, len(p.Funcs))
 	var frames map[string]frame
 	if promoted {
 		frames = slots
 	}
-	mask(registerInputs(p, m, facts, frames, inputs))
+	context.bind(p, m, facts, frames)
+	mask(context.safe)
 	num(len(p.Funcs))
 	for j := range p.Funcs {
 		f := &p.Funcs[j]
@@ -109,7 +109,7 @@ func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []
 			return digest{}, byteSet{}, false
 		}
 		b = append(b, byte(f.Ret), boolValue(fr.helperRoom))
-		mask(inputs[f.Name])
+		mask(context.inputs[f.Name])
 		if promoted {
 			// registerInputs records live bytes as a set. The alternative
 			// calling convention also observes their argument positions.

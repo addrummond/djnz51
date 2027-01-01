@@ -627,16 +627,27 @@ including frame sharing and stack reservation, with fresh placement data.
   edges and named operands across survey and scheduling trials. The first
   instruction locates a possible match. Reuse also requires matching slice
   identities, lengths and function attributes. Each candidate still
-  solves placement and stack depth for its own call graph.
+  solves placement and stack depth for its own call graph. When the
+  ordinary frames leave too little stack space, the allocator resets
+  the vertices and retries with overlapping frames on the same edges.
+  Only the selected layout needs per-function address and frame maps.
 * [Lowered functions](../../internal/mcs51/lowering.go) can share machine
   instructions within an invocation. Reuse requires the same selection
   plan and absolute frame, matching object addresses and storage spaces,
   and the same callee parameter locations and borrowing choices. Each
-  trial gets private nodes. Passes that change an operand replace its
-  slice. Functions with shift accounting, optimization markers, speed
-  regions or inline assembly use the full emitter. Scheduled page
-  refinement starts from the same register assignments and instruction
-  schedule as the first link, with separate mutable streams for each link.
+  trial gets private nodes with register operands already shortened.
+  Passes that change an operand replace its slice. Functions with shift
+  accounting, optimization markers, speed regions or inline assembly
+  use the full emitter. Register promotion and scheduling share the
+  incoming register masks for this placement. A different caller can
+  change those masks even for identical machine instructions.
+  A bank window can reuse scheduled instructions when only the store
+  sequence changes. Changing object order, bank slots, arithmetic mode
+  or promotion ranking requires another allocation. Each link gets
+  private instruction streams and interrupt metadata. If the operands
+  allow a size-only link, scheduled page refinement can set its size
+  threshold without formatting a listing or building the image map.
+  The chosen order still goes through a complete link.
 * [Assembly scratch storage](../../internal/mcs51/buffers.go) belongs to the
   build. Workers return cleared node arrays, page layouts and move graphs
   after their last reader finishes. Size classes separate helper streams
@@ -662,8 +673,10 @@ including frame sharing and stack reservation, with fresh placement data.
   for callers. Alias restrictions still apply at the point of use.
 * [Exclusion rounds](../../internal/mcs51/round.go) compare alternative
   inlining choices. Replay requires the same optimized program, search
-  options, retained helpers, ordered alternatives, and incumbent size and
-  flash fit. Source IDs and the payload bytes of opaque inline assembly
+  options, retained helpers, ordered alternatives, sampling mode and
+  incumbent size and flash fit. Sampled follow-up rounds also check
+  whether the incumbent leaves enough flash above its last byte.
+  Source IDs and the payload bytes of opaque inline assembly
   do not affect that comparison. Assembly widths, relocations, bindings
   and clobbers do. A round that found no improvement can skip every
   alternative. Otherwise the winner is rebuilt with current inputs,
@@ -788,17 +801,19 @@ instructions supply the final encoding and listing. The packing buffer
 holds the validated initial addresses until all ordering trials finish.
 A winning initial order copies its labels before the buffer returns to
 the pool.
-In packed streams of at most 65,535 nodes,
-the validated starting order gives each label and its references a common
-16-bit ID. Each permutation rebuilds the ID-to-position table while
-computing addresses. Only the binding survives a move. Branch widths,
-detours and page crossings still depend on the current addresses.
-Routine clustering uses the same IDs to find the routine owning each
-call target in the current permutation. Larger streams use the assembler's
-string lookup. Clustering, helper placement and short-call retries read
-PCs from the last relaxation. Helper placement counts calls by return
-page and keeps only the earliest eligible gap per page, preserving ties.
-Monotone instruction addresses establish disjointness
+
+[Page permutations](../../internal/mcs51/pageorder.go) move compact,
+pointer-free records. Each record indexes its starting order for the
+original operands, labels and source information. Packed streams of at
+most 65,535 nodes supply 16-bit label IDs directly. Other streams bind
+names to numeric IDs once per starting order. Each permutation rebuilds
+the ID-to-position table while computing addresses. Routine clustering
+uses the same IDs to find the routine owning each call target. Each
+trial runs the assembler's branch relaxation and validates the operands
+that depend on the new addresses. Clustering, helper placement and
+short-call retries read PCs from the last relaxation. Helper placement
+counts calls by return page and keeps only the earliest eligible gap per
+page, preserving ties. Monotone instruction addresses establish disjointness
 directly. Backward origins require a separate overlap check.
 
 Workers share complete layouts within each build. Shared memo tables
@@ -1021,8 +1036,9 @@ cannot improve the result. This greedy search can miss a pair of
 helpers that only saves space when retained together.
 
 With N eligible helpers the first round has N + 1 choices and subsequent
-rounds have at most N − 1, N − 2 and so on. Each choice can require
-placing and linking the whole program. Ordinary trials with reserved
+rounds have at most N − 1, N − 2 and so on. The search indexes eligible
+calls once and reuses that index across exclusions. Each choice can
+require placing and linking the whole program. Ordinary trials with reserved
 helper stack space can compare validated page layouts for both calling
 conventions without encoding an image or listing. Each layout can stop
 after validation if even the shortest legal transfers cannot improve
@@ -1030,7 +1046,7 @@ the result. The compiler links the winner with the current operands and
 checks its size and flash fit. A mismatch repeats the round with full
 links. Grouping decisions that need the highest address use a full image.
 
-In the first round of an unprofiled staged search with at least 64 helpers,
+In unprofiled rounds with at least 64 eligible helpers remaining,
 the compiler [groups leaf helpers](../../internal/mcs51/sample.go) by caller,
 operation sequence and temporary types. For groups of at least 24 it
 tests the first and last helpers in declaration order and divides the
@@ -1041,11 +1057,14 @@ family keeps the positions independent of map iteration, worker order
 and edits to constants. The varying gaps reduce the risk of sampling
 the same position in each cycle of a repeating pattern.
 It tests all other helpers, including those with calls, assembly, atomic
-operations or speed regions. Full inlining establishes the initial size
-cutoff before workers start.
+operations or speed regions. Sampling applies to the staged search and
+its fully optimized fallback, including later rounds on either search
+path. Profile-guided and hot-function trials test all alternatives.
 
-The search can skip the rest only if full inlining wins, leaves at least
-32 bytes of flash above the image and beats every sampled exclusion by
+Full inlining sets the first round's baseline. Later rounds use the
+previous winner and treat every remaining helper as an exclusion.
+The search can skip the rest only if the baseline wins, leaves at least
+32 bytes of flash above the image and beats every tested exclusion by
 more than two bytes. A failed placement or a close result triggers the
 remaining trials in the same round. Ties still follow source order.
 This heuristic can miss a smaller image because constants, sharing and

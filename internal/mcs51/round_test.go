@@ -188,12 +188,12 @@ func TestInlineSurveyFallback(t *testing.T) {
 			if got != tc.want || out.Image == nil || (m.stats.roundSkips.Load() == 1) != (got == 0) {
 				t.Fatalf("winner %d, want %d, skipped %d", got, tc.want, m.stats.roundSkips.Load())
 			}
-			if clearInlineWin([]int{out.size(), out.size() + inlineSlack}, out) || clearInlineWin([]int{out.size(), -1}, out) {
+			if clearInlineWin([]int{out.size() + inlineSlack}, out) || clearInlineWin([]int{-1}, out) {
 				t.Fatal("close or failed trial must trigger remaining tests")
 			}
 			out.Map.Target = out.Map.Device()
 			out.Map.Target.FlashBytes = out.size() + 1
-			if clearInlineWin([]int{out.size(), 0}, out) {
+			if clearInlineWin([]int{0}, out) {
 				t.Fatal("near-capacity image must trigger remaining tests")
 			}
 		})
@@ -224,7 +224,7 @@ func TestAdaptiveInlining(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Compare with the unstaged path, which prices every exclusion.
+	// Compare both sampling paths against a full exclusion search.
 	q, err := p.Evaluate()
 	if err != nil {
 		t.Fatal(err)
@@ -239,4 +239,83 @@ func TestAdaptiveInlining(t *testing.T) {
 	}
 	want = broad.trySchedule(want, false)
 	compareArtifacts(t, got, want)
+	fallback := &searchMemo{stats: NewBuildStats(), sampleFallback: true}
+	retry, err := fallback.comparePrograms(p, q, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallback.stats.roundSkips.Load() == 0 {
+		t.Fatal("fallback did not sample helpers")
+	}
+	compareArtifacts(t, fallback.trySchedule(retry, false), want)
+}
+
+func TestFollowUpSampling(t *testing.T) {
+	// Without the fully inlined sentinel, index zero is an exclusion.
+	p := &ir.Program{Funcs: []ir.Func{{Name: "main"}}}
+	var names []string
+	for i := range 64 {
+		name := fmt.Sprintf("leaf%d", i)
+		names = append(names, name)
+		p.Funcs[0].Code = append(p.Funcs[0].Code, ir.Inst{Op: ir.OpCall, Name: name})
+		p.Funcs = append(p.Funcs, ir.Func{Name: name, Code: []ir.Inst{{Op: ir.OpRet}}})
+	}
+	m := &searchMemo{stats: NewBuildStats(), slots: make(chan struct{}, 2)}
+	s := m.sampleRound(p, names, nil, false)
+	if s == nil || len(s.sample) != 12 || s.sample[0] != 0 || s.sample[11] != 63 || len(s.deferred) != 52 {
+		t.Fatal("expected a sample covering both ends of the remaining helpers")
+	}
+	parse := func(count int) *ir.Program {
+		q, err := ir.Parse([]byte("volatile unsigned char x;void main(void){" + strings.Repeat("x++;", count) + "}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	small, medium, large := parse(1), parse(4), parse(8)
+	incumbent, err := m.emitCandidate(medium, false, nil, nil, false, nil, 2*outlinePasses, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		first   *ir.Program
+		winner  int
+		skipped int64
+	}{
+		{large, -1, 52}, {medium, s.deferred[0], 0}, {small, 0, 0},
+	} {
+		variant := func(name string) (*ir.Program, []int) {
+			switch name {
+			case names[0]:
+				return tc.first, nil
+			case names[s.deferred[0]]:
+				return small, nil
+			default:
+				return large, nil
+			}
+		}
+		before := m.stats.roundSkips.Load()
+		m.scores.previous = map[digest]int{}
+		_, winner := m.searchRound(digest{1}, nil, names, variant, incumbent, false, false, nil, 4, s)
+		if winner != tc.winner || m.stats.roundSkips.Load()-before != tc.skipped {
+			t.Fatalf("winner %d, skipped %d", winner, m.stats.roundSkips.Load()-before)
+		}
+		if tc.skipped == 0 {
+			continue
+		}
+		// Keep the occupied size and flash fit, but move a byte up to
+		// the flash limit. The deferred improvement must now be tried.
+		near := incumbent
+		near.Image = maps.Clone(incumbent.Image)
+		addr := slices.Min(slices.Collect(maps.Keys(near.Image)))
+		near.Image[uint32(near.Map.Device().FlashBytes-1)] = near.Image[addr]
+		delete(near.Image, addr)
+		for _, v := range m.scores.save() {
+			m.scores.previous[v.Key] = v.Value
+		}
+		_, winner = m.searchRound(digest{1}, nil, names, variant, near, false, false, nil, 4, s)
+		if winner != s.deferred[0] {
+			t.Fatalf("replayed a sampled decision too close to the flash limit, winner %d", winner)
+		}
+	}
 }

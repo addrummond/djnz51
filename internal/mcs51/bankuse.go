@@ -8,9 +8,9 @@ import (
 	"github.com/addrummond/djnz51/internal/place"
 )
 
-// Each alternative starts from the ordinary winning graph. The whole
-// placement is rebuilt so initializers, pointers and debug locations
-// agree with the instructions that use the new addresses.
+// Changing slots or object order requires fresh placement so initializers,
+// pointers and debug locations agree. A window alone can reuse the same
+// scheduled instructions before bank selection and relocation.
 type bankOptions struct {
 	slots   map[string]int
 	windows bool

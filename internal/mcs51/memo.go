@@ -25,6 +25,7 @@ type searchMemo struct {
 	deferWordArithmetic       bool // Price word arithmetic separately on the winning graph.
 	upperFirst                atomic.Bool
 	regions                   *regionSurvey
+	sampleFallback            bool // Keep helper sampling when the preliminary link fails.
 	survey                    bool // Compare probes before optimizing the winning program.
 	slots                     chan struct{}
 	exactRAM                  bool // Only set for the placement failure retry.
@@ -48,6 +49,7 @@ type searchMemo struct {
 	plans          sync.Map
 	outlines       chan *outlineScratch
 
+	windowLink        *windowLink
 	collectBanks      *bankOptions
 	bankUse           *bankOptions
 	parent            *searchMemo // Project cache for isolated final placement searches.
@@ -172,39 +174,44 @@ type frameKey struct {
 	bounds string
 }
 
+type frameLayout struct {
+	fr           frame
+	size, origin int
+}
+
 func layoutFrame(f ir.Func, p plan, base int, leaf bool) (frame, int) {
+	r := frameAt(f, p, base, leaf)
+	return r.fr, r.size
+}
+
+func frameAt(f ir.Func, p plan, base int, leaf bool) *frameLayout {
 	if p.frames == nil {
-		return computeFrame(f, p, base, leaf)
+		fr, size := computeFrame(f, p, base, leaf)
+		return &frameLayout{fr, size, base}
 	}
 	var scratch [128]byte
 	buf := appendBounds(scratch[:0], p.frames.inputs, p.bounds)
 	key := frameKey{base, leaf, string(buf)}
-	type result struct {
-		fr     frame
-		size   int
-		origin int
-	}
 	if cached, ok := p.frames.entries.Load(key); ok {
-		r := cached.(result)
-		return r.fr, r.size
+		return cached.(*frameLayout)
 	}
 	var fr frame
 	var size int
 	template := frameKey{leaf: leaf, bounds: key.bounds}
 	if cached, ok := p.frames.templates.Load(template); ok && base >= 8 {
-		r := cached.(result)
+		r := cached.(*frameLayout)
 		fr, size = r.fr.rebase(base-r.origin), r.size
 	} else {
 		fr, size = computeFrame(f, p, base, leaf)
 	}
+	r := &frameLayout{fr, size, base}
 	if p.frames.owner == nil || p.frames.owner.planBudget.admit(&p.frames.owner.plans, int64(len(f.Code)+1)*96, 192<<20) {
-		r := result{fr, size, base}
 		if base >= 8 && base+size <= literalBase {
 			p.frames.templates.LoadOrStore(template, r)
 		}
 		p.frames.entries.Store(key, r)
 	}
-	return fr, size
+	return r
 }
 
 // Only physical frame locations move. Register numbers and literal pool

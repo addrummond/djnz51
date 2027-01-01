@@ -277,3 +277,25 @@ func TestFrameCacheRelocation(t *testing.T) {
 		t.Fatal("template mutated")
 	}
 }
+
+func TestFrameGraphRetry(t *testing.T) {
+	p := irqProgram(t, "volatile unsigned char x; unsigned char leaf(unsigned char n){return n+1;} void tick(void){x++;} void main(void){for(;;)x=leaf(x);}", map[int]string{1: "tick"})
+	m := &searchMemo{}
+	facts := make([]*functionFacts, len(p.Funcs))
+	_, _, plans, err := m.placeCandidate(p, nil, false, 0, nil, &overlayPlanner{original: p}, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := allocate(p, plans, 28, false, nil)
+	for _, overlap := range []bool{false, true} {
+		limit := plain.RAM + plain.Stack
+		if overlap {
+			limit--
+		}
+		got, frames := planFrames(p, facts).allocate(p, plans, 28, false, nil, limit)
+		want, expected := allocate(p, plans, 28, overlap, nil)
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(frames, expected) {
+			t.Fatalf("retry retained intermediate state, overlap %v", overlap)
+		}
+	}
+}

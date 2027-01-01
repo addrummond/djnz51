@@ -283,19 +283,28 @@ func computeFrame(f ir.Func, p plan, base int, leaf bool) (frame, int) {
 // frame above all its callers permits sibling reuse even in a diamond DAG.
 // Stack depth and frame bytes can have different worst paths.
 func allocate(p *ir.Program, plans map[string]plan, base int, reuse bool, banks bankPlan) (Map, map[string]frame) {
-	return allocateWithFacts(p, plans, base, reuse, banks, nil)
+	return planFrames(p, nil).allocate(p, plans, base, reuse, banks, 0)
 }
-func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse bool, banks bankPlan, facts []*functionFacts) (Map, map[string]frame) {
-	m := Map{Data: map[string]int{}, Frames: make(map[string]int, len(p.Funcs)), FrameBase: make(map[string]int, len(p.Funcs)), RAM: base}
-	// A candidate's function order supplies dense IDs. Resolve each call
-	// once and keep traversal state private to this allocation. Edges retain
-	// source order because equal-depth stack paths use the first encounter.
-	type vertex struct {
-		start, end          int
-		base, depth, parent int
-		seen, noHelperRoom  bool
-	}
-	vertices := make([]vertex, len(p.Funcs))
+
+// Resolve calls once for both ordinary and overlapping layouts. A retry
+// retains the edges and discards all base, depth and helper decisions.
+type frameGraph struct {
+	ids         map[string]int
+	edges       []int
+	vertices    []frameVertex
+	mainReturns bool
+}
+
+type frameVertex struct {
+	start, end                     int
+	base, depth, parent            int
+	seen, noHelperRoom, helperRoom bool
+	layout                         *frameLayout
+}
+
+func planFrames(p *ir.Program, facts []*functionFacts) *frameGraph {
+	vertices := make([]frameVertex, len(p.Funcs))
+	var mainReturns bool
 	ids := make(map[string]int, len(vertices))
 	for id := range p.Funcs {
 		ids[p.Funcs[id].Name] = id
@@ -309,12 +318,12 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 				edges = append(edges, ids[name])
 			}
 			if f.Name == "main" {
-				m.MainReturns = facts[id].returns
+				mainReturns = facts[id].returns
 			}
 		} else {
 			for _, i := range f.Code {
 				if f.Name == "main" && i.Op == ir.OpRet {
-					m.MainReturns = true
+					mainReturns = true
 				}
 				if i.Op == ir.OpCall {
 					edges = append(edges, ids[i.Name])
@@ -323,10 +332,14 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 		}
 		v.end = len(edges)
 	}
-	if reuse {
-		m.CallFloor = make(map[string]int, len(vertices))
-	}
-	frames := make(map[string]frame, len(vertices))
+	return &frameGraph{ids: ids, edges: edges, vertices: vertices, mainReturns: mainReturns}
+}
+
+// A nonzero limit requests a feasibility check. Publish the per-function
+// maps only for the layout that survives the stack reservation.
+func (g *frameGraph) allocate(p *ir.Program, plans map[string]plan, base int, reuse bool, banks bankPlan, limit int) (Map, map[string]frame) {
+	ids, edges, vertices := g.ids, g.edges, g.vertices
+	m := Map{RAM: base, MainReturns: g.mainReturns}
 	order := make([]int, 0, len(vertices))
 	graph := func(root string, start int) (int, []string) {
 		high := start
@@ -353,16 +366,13 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 			id := order[j]
 			v := &vertices[id]
 			name := p.Funcs[id].Name
-			m.FrameBase[name] = v.base
-			fr, size := layoutFrame(p.Funcs[id], plans[name], v.base, v.start == v.end)
-			frames[name], m.Frames[name] = fr, size
-			end := v.base + size
+			v.layout = frameAt(p.Funcs[id], plans[name], v.base, v.start == v.end)
+			end := v.base + v.layout.size
 			if !p.Funcs[id].SharedFrame {
 				high = max(high, end)
 			}
 			if reuse {
-				end = fr.keep
-				m.CallFloor[name] = end
+				end = v.layout.fr.keep
 			}
 			for _, child := range edges[v.start:v.end] {
 				w := &vertices[child]
@@ -384,8 +394,8 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 				}
 				v := &vertices[id]
 				name := p.Funcs[id].Name
-				fixed := m.CallFloor[name] - v.base
-				b := high - m.Frames[name]
+				fixed := v.layout.fr.keep - v.base
+				b := high - v.layout.size
 				for _, child := range edges[v.start:v.end] {
 					if !p.Funcs[child].SharedFrame {
 						b = min(b, vertices[child].base-fixed)
@@ -393,9 +403,7 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 				}
 				if b > v.base {
 					v.base = b
-					m.FrameBase[name] = b
-					frames[name], _ = layoutFrame(p.Funcs[id], plans[name], b, v.start == v.end)
-					m.CallFloor[name] = frames[name].keep
+					v.layout = frameAt(p.Funcs[id], plans[name], b, v.start == v.end)
 				}
 			}
 		}
@@ -404,11 +412,8 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 		for _, id := range order {
 			v := &vertices[id]
 			v.seen = false
-			name := p.Funcs[id].Name
-			fr := frames[name]
-			fr.helperRoom = v.depth < vertices[deepest].depth || p.FirmwareIRQs && root != "main" && len(p.ThreadRoots) == 0
-			v.noHelperRoom = v.noHelperRoom || !fr.helperRoom
-			frames[name] = fr
+			v.helperRoom = v.depth < vertices[deepest].depth || p.FirmwareIRQs && root != "main" && len(p.ThreadRoots) == 0
+			v.noHelperRoom = v.noHelperRoom || !v.helperRoom
 		}
 		path := make([]string, vertices[deepest].depth)
 		for j := len(path) - 1; j >= 0; j-- {
@@ -434,7 +439,7 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 			end, path := graph(root, start)
 			m.RAM = max(m.RAM, end)
 			depth := 2 * (len(path) - 1)
-			s.add(root, path, depth, m.FrameBase[root], end)
+			s.add(root, path, depth, vertices[ids[root]].base, end)
 			if depth > m.Stack {
 				m.Stack, m.StackPath = depth, path
 			}
@@ -453,11 +458,10 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 			for _, child := range edges[v.start:v.end] {
 				h = max(h, height(child))
 			}
-			name := p.Funcs[id].Name
-			size := m.Frames[name]
+			size := v.layout.size
 			keep := size
 			if reuse {
-				keep = frames[name].keep - m.FrameBase[name]
+				keep = v.layout.fr.keep - v.base
 			}
 			heights[id] = max(size, keep+h)
 			return heights[id]
@@ -471,14 +475,11 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 		for id, h := range heights {
 			f := p.Funcs[id]
 			start := m.RAM - h
-			m.FrameBase[f.Name] = start
-			fr, _ := layoutFrame(f, plans[f.Name], start, vertices[id].start == vertices[id].end)
+			v := &vertices[id]
+			v.base = start
+			v.layout = frameAt(f, plans[f.Name], start, v.start == v.end)
 			// A shared callee must fit the smallest slack of all its callers.
-			fr.helperRoom = !vertices[id].noHelperRoom
-			frames[f.Name] = fr
-			if reuse {
-				m.CallFloor[f.Name] = fr.keep
-			}
+			v.helperRoom = !v.noHelperRoom
 		}
 		if p.SwapThreadFrames {
 			s.SharedBytes = m.RAM - base
@@ -521,6 +522,32 @@ func allocateWithFacts(p *ir.Program, plans map[string]plan, base int, reuse boo
 		}
 		m.Stack += worst.Stack
 		m.StackPath = append(m.StackPath, worst.StackPath...)
+	}
+	if limit != 0 && m.RAM+m.Stack > limit {
+		for i, v := range vertices {
+			vertices[i] = frameVertex{start: v.start, end: v.end}
+		}
+		return g.allocate(p, plans, base, true, banks, 0)
+	}
+	m.Data = map[string]int{}
+	m.FrameBase = make(map[string]int, len(vertices))
+	m.Frames = make(map[string]int, len(vertices))
+	frames := make(map[string]frame, len(vertices))
+	if reuse {
+		m.CallFloor = make(map[string]int, len(vertices))
+	}
+	for i, v := range vertices {
+		if v.layout == nil {
+			continue
+		}
+		name := p.Funcs[i].Name
+		m.FrameBase[name], m.Frames[name] = v.base, v.layout.size
+		fr := v.layout.fr
+		fr.helperRoom = v.helperRoom
+		frames[name] = fr
+		if reuse {
+			m.CallFloor[name] = fr.keep
+		}
 	}
 	// Vector gaps must be filled in address order.
 	slices.SortFunc(m.Interrupts, func(a, b Interrupt) int { return a.Vector - b.Vector })

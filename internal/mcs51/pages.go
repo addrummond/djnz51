@@ -25,6 +25,11 @@ func (a *Asm) placeWith(memo *searchMemo, limit int) (ihex.Image, map[string]int
 	img, labels, lst, err := a.buildOrdered(memo, limit)
 	if tables != nil {
 		defer tables.releaseNodes()
+		// The table alternative must be strictly smaller. A refined
+		// search can improve an initially tied layout, so keep its gate.
+		if err == nil && (memo == nil || memo.refineSize == 0) {
+			limit = len(img)
+		}
 		if small, syms, listing, e := tables.buildOrdered(memo, limit); e == nil && (err != nil || len(small) < len(img)) {
 			return small, syms, listing, nil
 		}
@@ -41,6 +46,9 @@ func (a *Asm) measurePages(memo *searchMemo, limit int) (pageCost, error) {
 	_, _, _, err := a.linkOrder(memo, limit, &best)
 	if tables != nil {
 		defer tables.releaseNodes()
+		if err == nil {
+			limit = best.size
+		}
 		var alt pageCost
 		if _, _, _, fail := tables.linkOrder(memo, limit, &alt); fail == nil && (err != nil || alt.size < best.size) {
 			return alt, nil
@@ -60,6 +68,7 @@ type pageBuffer struct {
 	labels    map[string]int
 	pcs       []int
 	positions []int
+	steps     []pageStep
 }
 
 var pageBuffers [8]sync.Pool
@@ -94,7 +103,7 @@ func (b *pageBuffer) release() {
 	clear(b.labels)
 	if k := nodeClass(cap(b.asm.nodes)); k < len(pageBuffers) && cap(b.asm.nodes) == 512<<k {
 		if b.owner != nil {
-			retainBuffer(b.owner, &b.owner.pages[k], b, (nodeBytes+56)*cap(b.asm.nodes))
+			retainBuffer(b.owner, &b.owner.pages[k], b, (nodeBytes+56)*cap(b.asm.nodes)+pageStepBytes*cap(b.steps))
 		} else {
 			pageBuffers[k].Put(b)
 		}
@@ -142,7 +151,7 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 			// The checksummed layout records the exact occupied size.
 			// Fixed operands may invalidate this candidate, but cannot
 			// improve its score. Only prune optional inlining trials.
-			if cost == nil && limit > 0 && plan.Size >= limit {
+			if (cost == nil || !memo.survey) && limit > 0 && plan.Size >= limit {
 				if cache.stats != nil {
 					cache.stats.skipped.Add(1)
 					cache.stats.layoutReuse.hit(local)
@@ -205,7 +214,13 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 		}
 		a = &packed.asm
 	}
-	seed.original = pageOrder{a, initial, addresses, size}
+	seed.original = pageOrder{asm: a, symbols: initial, pcs: addresses, size: size}
+	numbered := packed != nil && len(a.nodes) <= 65535
+	if packed != nil {
+		seed.original.prepare(&packed.steps, numbered)
+	} else {
+		seed.original.prepare(&seed.original.steps, false)
+	}
 	// Bias affects only clustering. Place and relax the helper order
 	// once, then keep its instructions and symbol positions read-only
 	// until every search has finished. A larger seed may still win
@@ -214,6 +229,9 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 	defer near.release()
 	if alt := a.nearbyHelpers(initial, &near.asm); alt != nil {
 		seed.near = seed.measure(alt, near, 0)
+		if seed.near.asm != nil {
+			seed.near.prepare(&near.steps, len(seed.near.symbols.positions) > 0)
+		}
 	}
 	var save *savedLayout
 	if cacheable {
@@ -281,6 +299,7 @@ type pageSeed struct {
 }
 
 type pageOrder struct {
+	steps   []pageStep
 	asm     *Asm
 	symbols pageSymbols
 	pcs     []int
@@ -298,7 +317,7 @@ func (s *pageSeed) measure(alt *Asm, buf *pageBuffer, bound int) pageOrder {
 	if err != nil {
 		return pageOrder{}
 	}
-	return pageOrder{alt, syms, pcs, size}
+	return pageOrder{asm: alt, symbols: syms, pcs: pcs, size: size}
 }
 
 // Packed trials refer to the validated seed's symbols by number. Their
@@ -322,20 +341,14 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 	_, halt := best.symbols.names["@halt"]
 	retries := 0
 	buffers := memo.assemblyPool()
-	scratch := buffers.pagesFor(len(best.asm.nodes))
-	other := buffers.pagesFor(len(best.asm.nodes))
+	scratch := buffers.borrowOrder(len(best.steps))
+	other := buffers.borrowOrder(len(best.steps))
 	defer scratch.release()
 	defer other.release()
 	graph := borrowCluster()
-	if seed.full != nil && len(best.asm.nodes) <= 65535 {
-		resizeScratch(&graph.byID, len(best.asm.nodes)+1)
-	}
 	defer graph.release()
-	try := func(alt *Asm) bool {
-		if alt == nil {
-			return false
-		}
-		trial := seed.measure(alt, scratch, best.size)
+	try := func(src *Asm, alt []pageStep) bool {
+		trial := scratch.measure(src, alt, best.size)
 		if trial.asm == nil || trial.size >= best.size {
 			return false
 		}
@@ -354,19 +367,19 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 			best, retries = order, 0
 		}
 		for pass := 0; pass < 2; pass++ {
-			if !try(graph.clusterCalls(memo, order.asm, order.symbols, halt, false, bias, &scratch.asm)) {
+			if !try(order.asm, graph.clusterCalls(memo, order, halt, false, bias, scratch.steps)) {
 				break
 			}
 			order = best
 		}
-		try(graph.clusterCalls(memo, best.asm, best.symbols, halt, true, bias, &scratch.asm))
+		try(best.asm, graph.clusterCalls(memo, best, halt, true, bias, scratch.steps))
 		next := retries + 1
-		if try(best.asm.retryLocal(best.symbols, &scratch.asm)) {
+		if try(best.asm, best.retry(scratch.steps)) {
 			retries = next
 		}
 	}
 	if save != nil && (bias == 0 || best.size < limit) {
-		*save = saveLayout(save.Key, best.asm, retries, best.size)
+		*save = saveLayout(save.Key, best, retries, best.size)
 	}
 	if limit > 0 && best.size >= limit {
 		return nil, nil, "", errNoGain
@@ -375,19 +388,29 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 		*cost = pageCost{best.size, best.symbols.end}
 		return nil, nil, "", nil
 	}
-	if seed.full != nil {
-		if best.asm == seed.original.asm {
+	if &best.steps[0] == &seed.original.steps[0] {
+		if seed.full != nil {
 			return seed.full.encode(maps.Clone(best.symbols.names), best.pcs)
 		}
-		expanded := buffers.pagesFor(len(seed.full.nodes))
-		defer expanded.release()
-		best.asm.expandPages(seed.full, &expanded.asm)
-		return expanded.asm.Build()
+		return best.asm.encode(best.symbols.names, best.pcs)
 	}
-	if best.asm != seed.original.asm {
-		best.symbols.names = maps.Clone(best.symbols.names)
+	count := len(best.steps)
+	if seed.full != nil {
+		count = len(seed.full.nodes)
 	}
-	return best.asm.encode(best.symbols.names, best.pcs)
+	expanded := Asm{owner: buffers, nodes: buffers.nodesFor(count)}
+	defer expanded.releaseNodes()
+	for i := range best.steps {
+		v := &best.steps[i]
+		n := best.asm.nodes[v.index]
+		n.branchForm = v.branchForm
+		if seed.full == nil {
+			expanded.nodes = append(expanded.nodes, n)
+		} else {
+			expanded.expandStep(seed.full, n)
+		}
+	}
+	return expanded.Build()
 }
 
 // Validate every order before it can seed another search. Only the winner
@@ -591,13 +614,7 @@ func (a *Asm) minimumSize() int {
 		if n.kind != instructionNode {
 			continue
 		}
-		if n.longBranch || n.pageBranch {
-			short := *n
-			short.longBranch, short.pageBranch = false, false
-			total += short.width()
-		} else {
-			total += n.width()
-		}
+		total += n.shortWidth()
 	}
 	return total
 }

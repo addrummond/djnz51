@@ -21,6 +21,7 @@ func BenchmarkPageInsertion(b *testing.B) {
 					a.connect(c, 2+r.Intn(a.size-1), r.Intn(c.size))
 				}
 			}
+			var graph clusterScratch
 			b.ReportAllocs()
 			for b.Loop() {
 				pc := 123
@@ -29,7 +30,7 @@ func BenchmarkPageInsertion(b *testing.B) {
 					all[i].addr = pc
 					pc += all[i].size
 				}
-				orderRoutines(order)
+				graph.orderRoutines(order)
 			}
 		})
 	}

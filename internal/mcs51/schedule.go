@@ -102,7 +102,8 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 		return best
 	}
 	var uses bankOptions
-	out := memo.scheduleVariant(best, trial, plan, plan.wordArithmetic, &uses, nil)
+	var ordinary windowLink
+	out := memo.scheduleWithWindow(best, trial, plan, plan.wordArithmetic, &uses, nil, &ordinary)
 	// Reorder promotions only on the winning graph. Different register
 	// choices can break sharing even when individual instructions shrink.
 	ranked := *plan
@@ -121,12 +122,16 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 	try := func(option bankOptions) {
 		variants = append(variants, variant{plan, plan.wordArithmetic, &option})
 	}
+	slotsIndex, windowIndex, bothIndex := -1, -1, -1
 	if len(uses.slots) > 0 {
+		slotsIndex = len(variants)
 		try(bankOptions{slots: uses.slots})
 	}
 	if uses.windows {
+		windowIndex = len(variants)
 		try(bankOptions{windows: true})
 		if len(uses.slots) > 0 {
+			bothIndex = len(variants)
 			try(bankOptions{slots: uses.slots, windows: true})
 		}
 	}
@@ -146,7 +151,18 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 	results := make([]Output, len(variants))
 	memo.parallel(len(variants), len(variants), func(i int) {
 		v := variants[i]
-		results[i] = memo.scheduleVariant(best, trial, v.plan, v.deferArithmetic, nil, v.use)
+		switch {
+		case i == windowIndex:
+			results[i] = memo.scheduleWithWindow(best, trial, v.plan, v.deferArithmetic, nil, v.use, &ordinary)
+		case i == bothIndex:
+			// The slots trial below fills both results in preference order.
+		case i == slotsIndex && bothIndex >= 0:
+			var slots windowLink
+			results[i] = memo.scheduleWithWindow(best, trial, v.plan, v.deferArithmetic, nil, v.use, &slots)
+			results[bothIndex] = memo.scheduleWithWindow(best, trial, v.plan, v.deferArithmetic, nil, variants[bothIndex].use, &slots)
+		default:
+			results[i] = memo.scheduleVariant(best, trial, v.plan, v.deferArithmetic, nil, v.use)
+		}
 	})
 	for _, alt := range results {
 		if compareImages(alt, out) < 0 {
@@ -156,9 +172,15 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 	return out
 }
 
-// Each form gets its own placement. Both compete against
-// the unscheduled image, including when one fails to fit.
+// A one-shot continuation belongs to one graph and one placement only.
+// Changing object order, arithmetic or promotion ranking requires a fresh trial.
+type windowLink func(*searchMemo) (Output, error)
+
 func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *schedulePlan, deferWordArithmetic bool, collect, use *bankOptions) Output {
+	return memo.scheduleWithWindow(best, trial, plan, deferWordArithmetic, collect, use, nil)
+}
+
+func (memo *searchMemo) scheduleWithWindow(best Output, trial bool, plan *schedulePlan, deferWordArithmetic bool, collect, use *bankOptions, window *windowLink) Output {
 	final := &searchMemo{
 		parent: memo, collectBanks: collect, bankUse: use, schedule: true,
 		rankRegisters: plan.rankRegisters, deferWordArithmetic: deferWordArithmetic,
@@ -171,7 +193,18 @@ func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *scheduleP
 	}
 	// The combined layout gets only the normal page search.
 	final.refineScheduled = !(use != nil && plan.wordArithmetic && !deferWordArithmetic)
-	opt, err := final.emitBanked(plan.program, trial, nil, nil, plan.upper, plan.borrowed, best.Map.HelperStack, true, 0, plan.banks)
+	var opt Output
+	var err error
+	if window != nil && *window != nil {
+		link := *window
+		*window = nil
+		opt, err = link(final)
+	} else {
+		if window != nil && (use == nil || !use.windows) {
+			final.windowLink = window
+		}
+		opt, err = final.emitBanked(plan.program, trial, nil, nil, plan.upper, plan.borrowed, best.Map.HelperStack, true, 0, plan.banks)
+	}
 	if err != nil {
 		return best
 	}

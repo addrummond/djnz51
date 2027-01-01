@@ -127,20 +127,40 @@ func reduceMoves(a *Asm, p *ir.Program, m Map) {
 // With frame assignments, a call consumes only its actual argument
 // locations and any borrowed bytes in its callers.
 func reduceFrameMoves(a *Asm, p *ir.Program, m Map, slots map[string]frame) {
-	reduceWithFacts(a, p, m, slots, nil, false)
+	reduceWithFacts(a, p, m, slots, nil, false, &registerContext{})
 }
 
-func reduceWithFacts(a *Asm, p *ir.Program, m Map, slots map[string]frame, facts []*functionFacts, ranked bool) {
-	for i := range a.nodes {
-		n := &a.nodes[i]
-		if n.op == opCJNE && n.label == "" {
+// One placement owns the input masks for its register cache key, move
+// analysis and scheduling. Promotion updates only this trial's call inputs.
+type registerContext struct {
+	safe   byteSet
+	inputs map[string]byteSet
+}
+
+func (c *registerContext) bind(p *ir.Program, m Map, facts []*functionFacts, slots map[string]frame) {
+	if c.inputs == nil {
+		c.inputs = make(map[string]byteSet, len(p.Funcs))
+		c.safe = registerInputs(p, m, facts, slots, c.inputs)
+	}
+}
+
+func reduceWithFacts(a *Asm, p *ir.Program, m Map, slots map[string]frame, facts []*functionFacts, ranked bool, context *registerContext) {
+	if a.refs != nil {
+		if a.refs.rawCJNE {
 			return
+		}
+	} else {
+		for i := range a.nodes {
+			n := &a.nodes[i]
+			if n.op == opCJNE && n.label == "" {
+				return
+			}
 		}
 	}
 	// Reads from a caller frame keep borrowed arguments live at the
 	// call, including the original loads of a forwarding function.
-	inputs := make(map[string]byteSet, len(p.Funcs))
-	safe := registerInputs(p, m, facts, slots, inputs)
+	context.bind(p, m, facts, slots)
+	safe, inputs := context.safe, context.inputs
 	// RET consumes only the registers in the enclosing function’s result.
 	// Outside C functions, conservatively preserve all four result bytes.
 	results := make(map[string]byte, 2*len(p.Funcs))

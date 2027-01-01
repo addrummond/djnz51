@@ -10,7 +10,7 @@ import (
 // source markers. The estimated offsets use the latest assembly's widths.
 type routine struct {
 	position   int // Mutable order during insertion sweeps.
-	body       []node
+	body       []pageStep
 	addr, size int
 	calls      []pageCall
 	indexed    bool
@@ -91,7 +91,7 @@ func (r *routine) move(delta int) int {
 // Try every insertion point for each routine. Keep the current order
 // on ties. A swap moves the two endpoints separately so a call between
 // the swapped routines is accounted for exactly once.
-func orderRoutines(order []*routine) bool {
+func (b *clusterScratch) orderRoutines(order []*routine) bool {
 	// Leave the order intact while probing. Inside a single page both
 	// endpoints of every affected edge keep their page number. Skip whole
 	// groups of such neighbours, recording only displacements which could
@@ -156,10 +156,10 @@ func orderRoutines(order []*routine) bool {
 		order[to] = r
 	}
 	score := 0
-	original := slices.Clone(order)
+	b.sweep = append(b.sweep[:0], order...)
 	for pass := 0; pass < 3; pass++ {
 		prev := score
-		for _, r := range original {
+		for _, r := range b.sweep {
 			start := r.position
 			best, at := score, start
 			// Scan left in reverse order. Among strict improvements
@@ -225,13 +225,13 @@ type pendingCall struct {
 }
 
 // A placement search repeatedly rebuilds the graph in different orders.
-// Keep adjacency lists with their slots. Only body and names can retain
-// references to the input assembly after a search.
+// Keep adjacency lists and sweep order with their slots. Clear the
+// routine bodies before returning the graph to the pool.
 type clusterScratch struct {
 	edges []pendingCall
-	names map[string]*routine
 	byID  []*routine
 	slots []*routine
+	sweep []*routine
 	tail  []int
 }
 
@@ -241,11 +241,10 @@ func borrowCluster() *clusterScratch {
 	if b, _ := clusterBuffers.Get().(*clusterScratch); b != nil {
 		return b
 	}
-	return &clusterScratch{names: make(map[string]*routine)}
+	return new(clusterScratch)
 }
 
 func (b *clusterScratch) release() {
-	clear(b.names)
 	b.byID = b.byID[:0]
 	for _, r := range b.slots {
 		r.body = nil
@@ -256,45 +255,20 @@ func (b *clusterScratch) release() {
 // The compiler emits startup, complete functions, interrupt wrappers,
 // tables and leaf helpers. Helpers can also occur between functions.
 // Keep startup in place and preserve fallthrough to a nonreturning main.
-func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbols, halt, tails bool, bias int, out *Asm) *Asm {
-	names := b.names
-	// Packed orders already bind each transfer to a numbered label.
-	// Only the routine owning that label changes between permutations.
-	byID := b.byID
-	if len(byID) > 0 {
-		clear(byID)
-	} else {
-		clear(names)
-		for i := range a.nodes {
-			n := &a.nodes[i]
-			if n.kind == labelNode && strings.HasPrefix(n.label, "@end.") {
-				names[strings.TrimPrefix(n.label, "@end.")] = nil
-			}
-		}
-	}
-	bind := func(n *node, r *routine) {
-		if len(byID) > 0 {
-			byID[n.symbol] = r
-		} else {
-			names[n.label] = r
-		}
-	}
-	entry := func(n *node) bool {
-		if len(byID) > 0 {
-			return n.pageEntry
-		}
-		_, ok := names[n.label]
-		return ok
-	}
+func (b *clusterScratch) clusterCalls(memo *searchMemo, order pageOrder, halt, tails bool, bias int, out []pageStep) []pageStep {
+	steps, labels := order.steps, order.symbols
+	label := func(v *pageStep) string { return order.asm.nodes[v.index].label }
+	byID := resizeScratch(&b.byID, len(steps)+1)
+	clear(byID)
 	routines := b.slots[:0]
 	prefixEnd := 0
 	b.edges = b.edges[:0]
 	b.tail = b.tail[:0]
 
-	for i := 0; i < len(a.nodes); {
-		n := &a.nodes[i]
-		helper := n.kind == labelNode && helperLabel(n.label)
-		if n.kind != labelNode || !helper && !entry(n) {
+	for i := 0; i < len(steps); {
+		n := &steps[i]
+		helper := n.kind == labelNode && helperLabel(label(n))
+		if n.kind != labelNode || !helper && !n.entry {
 			if len(routines) == 0 {
 				prefixEnd = i + 1
 			} else {
@@ -311,34 +285,34 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 		start := i
 		begin := labels.pcs[i]
 		*r = routine{addr: begin, calls: r.calls[:0]}
-		bind(n, r)
+		byID[n.symbol] = r
 		i++
-		for i < len(a.nodes) {
-			m := &a.nodes[i]
+		for i < len(steps) {
+			m := &steps[i]
 			if m.kind == orgNode {
 				return nil
 			}
 			if helper && m.kind == labelNode {
-				table := i+1 < len(a.nodes) && a.nodes[i+1].op == opDB
-				if entry(m) || helperLabel(m.label) || strings.HasPrefix(m.label, "@irq.") || table {
+				table := i+1 < len(steps) && steps[i+1].op == opDB
+				if m.entry || helperLabel(label(m)) || strings.HasPrefix(label(m), "@irq.") || table {
 					break
 				}
 			}
 			if m.kind == instructionNode && (m.op == opCALL || m.op == opJMP) {
 				b.edges = append(b.edges, pendingCall{r, i})
 			}
-			if tails && m.kind == labelNode && strings.HasPrefix(m.label, "@tail.") {
-				bind(m, r)
+			if tails && m.kind == labelNode && strings.HasPrefix(label(m), "@tail.") {
+				byID[m.symbol] = r
 			}
 			i++
-			if !helper && m.kind == labelNode && strings.HasPrefix(m.label, "@end.") && m.label[len("@end."):] == n.label {
+			if !helper && m.kind == labelNode && strings.HasPrefix(label(m), "@end.") && label(m)[len("@end."):] == label(n) {
 				break
 			}
 		}
-		r.body = a.nodes[start:i]
+		r.body = steps[start:i]
 		r.size = labels.pcs[i-1] - begin
-		if v := &a.nodes[i-1]; v.kind == instructionNode {
-			r.size += v.width()
+		if v := &steps[i-1]; v.kind == instructionNode {
+			r.size += v.width(v.op, int(v.base))
 		}
 	}
 	// Compute offsets while every routine still has its measured PC.
@@ -346,15 +320,10 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 	// was included separately when closing the body above.
 	for _, edge := range b.edges {
 		r := edge.from
-		n := &a.nodes[edge.index]
-		var k *routine
-		if len(byID) > 0 {
-			k = byID[n.symbol]
-		} else {
-			k = names[n.label]
-		}
+		n := &steps[edge.index]
+		k := byID[n.symbol]
 		if k != nil && k != r {
-			r.connect(k, labels.pcs[edge.index]-r.addr+2, labels.address(n)-k.addr)
+			r.connect(k, labels.pcs[edge.index]-r.addr+2, order.target(n)-k.addr)
 		}
 	}
 	// Score contiguous routine bodies starting at the biased origin.
@@ -368,7 +337,7 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 		}
 	}
 	pinned := 0
-	if !halt && len(routines) > 0 && routines[0].body[0].label == "main" {
+	if !halt && len(routines) > 0 && label(&routines[0].body[0]) == "main" {
 		prefixEnd += len(routines[0].body)
 		pinned = 1
 	}
@@ -379,23 +348,22 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, a *Asm, labels pageSymbo
 	if memo != nil && memo.stats != nil {
 		done = memo.stats.orderSearch.measure()
 	}
-	changed := orderRoutines(routines[pinned:])
+	changed := b.orderRoutines(routines[pinned:])
 	if done != nil {
 		done()
 	}
 	if !changed {
 		return nil
 	}
-	out.nodes = append(out.nodes[:0], a.nodes[:prefixEnd]...)
+	out = append(out[:0], steps[:prefixEnd]...)
 	for _, r := range routines[pinned:] {
-		out.nodes = append(out.nodes, r.body...)
+		out = append(out, r.body...)
 	}
 	for _, i := range b.tail {
-		out.nodes = append(out.nodes, a.nodes[i])
+		out = append(out, steps[i])
 	}
-	for i := range out.nodes {
-		out.nodes[i].longBranch = false
-		out.nodes[i].pageBranch = false
+	for i := range out {
+		out[i].branchForm = branchForm{}
 	}
 	return out
 }

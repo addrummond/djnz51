@@ -8,9 +8,9 @@ import (
 	"github.com/addrummond/djnz51/internal/ir"
 )
 
-// A round compares every possible exclusion against the same incumbent.
-// Only its occupied size and flash fit affect the result. In particular,
-// its own inlining choices, RAM map and branch positions need not match.
+// A round compares exclusions against the same incumbent. Its occupied
+// size and flash fit determine the comparison. A sampled round also
+// checks whether its highest address allows early termination.
 // Hash the program *after* folding and specialization, before inlining.
 // Numbering changes in other variants must not invalidate this search.
 func (m *searchMemo) roundProgram(p *ir.Program, trial, upper bool, hot hotSet) digest {
@@ -52,11 +52,16 @@ func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, va
 	if program == (digest{}) || len(names) > 65535 {
 		return m.inlineRound(names, variant, best, trial, upper, hot, first, runner)
 	}
-	data, _ := json.Marshal([]any{program, keep, names, best.Image != nil, best.size(), fitsFlash(best)})
+	// A sampled follow-up can skip exclusions only with enough flash
+	// above the incumbent. Equal byte counts can leave different holes.
+	sampled := runner != nil && len(runner.deferred) > 0
+	headroom := sampled && names[0] != "" && clearInlineWin(nil, best)
+	data, _ := json.Marshal([]any{program, keep, names, best.Image != nil, best.size(), fitsFlash(best), sampled, headroom})
 	key := sha256.Sum256(data)
 	// A partial cache may contain only one of the two decisions.
+	trackSecond := runner != nil && names[0] == ""
 	var secondKey digest
-	if runner != nil {
+	if trackSecond {
 		secondKey = sha256.Sum256(append(data, "runner"...))
 		saved := m.scores.previous[secondKey]
 		if saved >= 1 && saved <= len(names) {
@@ -68,7 +73,7 @@ func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, va
 	// 1 denotes a round where even the best exclusion lost. Otherwise
 	// rebuild the winning candidate and its ordinary-stack retry so the
 	// current invocation supplies every source location and emitted byte.
-	if saved := m.scores.previous[key]; saved >= 1 && saved <= len(names)+1 && (runner == nil || runner.second >= 0) {
+	if saved := m.scores.previous[key]; saved >= 1 && saved <= len(names)+1 && (!trackSecond || runner.second >= 0) {
 		winner := saved - 2
 		out := best
 		if winner >= 0 {
@@ -79,7 +84,7 @@ func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, va
 			}
 		}
 		m.scores.record(key, saved)
-		if runner != nil {
+		if trackSecond {
 			m.scores.record(secondKey, runner.second+1)
 		}
 		if m.stats != nil {
@@ -89,7 +94,7 @@ func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, va
 	}
 	out, winner := m.inlineRound(names, variant, best, trial, upper, hot, first, runner)
 	m.scores.record(key, winner+2)
-	if runner != nil {
+	if trackSecond {
 		m.scores.record(secondKey, runner.second+1)
 	}
 	return out, winner

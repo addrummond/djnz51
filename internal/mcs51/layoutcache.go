@@ -86,14 +86,20 @@ type savedLayout struct {
 	Size    int
 }
 
-func saveLayout(key digest, best *Asm, retries, size int) savedLayout {
+func saveLayout(key digest, best pageOrder, retries, size int) savedLayout {
+	at := func(i int) *node {
+		if best.steps != nil {
+			i = int(best.steps[i].index)
+		}
+		return &best.asm.nodes[i]
+	}
 	l := savedLayout{Key: key, Retries: retries, Size: size}
-	for i := 0; i < len(best.nodes); {
-		start := int(best.nodes[i].ordinal)
-		count := best.nodes[i].spanCount()
+	for i := 0; i < len(best.asm.nodes); {
+		start := int(at(i).ordinal)
+		count := at(i).spanCount()
 		j := i + 1
-		for j < len(best.nodes) && int(best.nodes[j].ordinal) == start+count {
-			count += best.nodes[j].spanCount()
+		for j < len(best.asm.nodes) && int(at(j).ordinal) == start+count {
+			count += at(j).spanCount()
 			j++
 		}
 		l.Runs = binary.AppendUvarint(l.Runs, uint64(start))
@@ -138,7 +144,7 @@ func (l savedLayout) replay(a *Asm) (ihex.Image, map[string]int, string, bool) {
 }
 
 func (l savedLayout) replayOrder(a *Asm, cost *pageCost) (ihex.Image, map[string]int, string, bool) {
-	buf := borrowPageBuffer(len(a.nodes))
+	buf := a.owner.pagesFor(len(a.nodes))
 	defer buf.release()
 	if !l.restore(a.nodes, &buf.asm) {
 		return nil, nil, "", false
@@ -146,7 +152,7 @@ func (l savedLayout) replayOrder(a *Asm, cost *pageCost) (ihex.Image, map[string
 	best := &buf.asm
 	var other *pageBuffer
 	if l.Retries > 0 {
-		other = borrowPageBuffer(len(a.nodes))
+		other = a.owner.pagesFor(len(a.nodes))
 		defer other.release()
 	}
 	for range l.Retries {

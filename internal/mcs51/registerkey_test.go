@@ -23,7 +23,7 @@ func TestRegisterKey(t *testing.T) {
 			suffix(&a)
 		}
 		a.emit(opRET)
-		k, _, ok := a.registerKey(p, m, slots, nil, false, nil)
+		k, _, ok := a.registerKey(p, m, slots, nil, false, nil, &registerContext{})
 		if !ok {
 			t.Fatal("unexpectedly ineligible")
 		}
@@ -103,7 +103,7 @@ func TestInlineRegisterKey(t *testing.T) {
 		a.emit(opMOVDI, 48, store)
 		a.emit(opADDI, add)
 		a.emit(opRET)
-		k, pins, ok := a.registerKey(p, m, slots, nil, true, borrowedParams{"f": {skip}})
+		k, pins, ok := a.registerKey(p, m, slots, nil, true, borrowedParams{"f": {skip}}, &registerContext{})
 		if !ok || !pins.has(1) || pins.has(44) {
 			t.Fatal("unexpected immediate restrictions")
 		}

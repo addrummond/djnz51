@@ -175,7 +175,13 @@ func foldRegisterMove(p, n *node, live byte) bool {
 func registerLiveness(a *Asm, positions []int, results map[int]byte) []byte {
 	// Solve backwards across both branch successors until loop headers
 	// agree with their back edges.
-	live := make([]byte, len(a.nodes)+1)
+	var live []byte
+	if a.refs != nil {
+		live = resizeScratch(&a.refs.live, len(a.nodes)+1)
+		clear(live)
+	} else {
+		live = make([]byte, len(a.nodes)+1)
+	}
 	solveLive(live, func(e branchEdge) bool { return live[e.to]&^live[e.from] != 0 }, func(i int) (byte, int) {
 		n := &a.nodes[i]
 		target := -1

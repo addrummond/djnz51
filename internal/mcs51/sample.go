@@ -23,6 +23,23 @@ type inlineSurvey struct {
 	sample, deferred []int
 }
 
+// A staged first round also tracks a close runner-up. Other rounds
+// need the survey only when a family is large enough to sample.
+func (m *searchMemo) sampleRound(p *ir.Program, names []string, hot hotSet, runner bool) *inlineSurvey {
+	var s inlineSurvey
+	helpers := len(names)
+	if helpers > 0 && names[0] == "" {
+		helpers--
+	}
+	if helpers >= 64 && m != nil && m.profile == nil && len(hot) == 0 {
+		s.groupHelpers(p, names, m.seed())
+	}
+	if runner || len(s.deferred) > 0 {
+		return &s
+	}
+	return nil
+}
+
 // Group single-use leaves by caller and typed instruction sequence.
 // Constants, names and call sites can change linked cost, so this is a
 // sampling heuristic only. Keep unusual bodies and both ends of each group.
@@ -40,7 +57,11 @@ func (s *inlineSurvey) groupHelpers(p *ir.Program, names []string, seed uint64) 
 		}
 	}
 	groups := make(map[shape][]int)
-	j := 1
+	start := 0
+	if names[0] == "" {
+		start = 1
+	}
+	j := start
 next:
 	for _, f := range p.Funcs {
 		if j == len(names) {
@@ -86,7 +107,7 @@ next:
 		}
 	}
 	if skip != nil {
-		for i := 1; i < len(names); i++ {
+		for i := start; i < len(names); i++ {
 			if skip[i] {
 				s.deferred = append(s.deferred, i)
 			} else {
@@ -109,7 +130,7 @@ func clearInlineWin(sizes []int, out Output) bool {
 		}
 	}
 	best := out.size()
-	for _, size := range sizes[1:] {
+	for _, size := range sizes {
 		if size != 0 && size <= best+inlineSlack {
 			return false
 		}

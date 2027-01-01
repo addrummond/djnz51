@@ -105,21 +105,23 @@ func (n *node) spanCount() int {
 func (a *Asm) expandPages(src *Asm, dst *Asm) {
 	dst.nodes = dst.nodes[:0]
 	for i := range a.nodes {
-		n := &a.nodes[i]
-		if n.op != pageSpan {
-			v := *n
-			if v.pageMarkers != 0 {
-				start := int(v.ordinal)
-				v.ordinal += v.pageMarkers
-				dst.nodes = append(dst.nodes, src.nodes[start:int(v.ordinal)]...)
-				v.pageMarkers = 0
-			}
-			v.symbol = 0
-			v.pageEntry = false
-			dst.nodes = append(dst.nodes, v)
-			continue
-		}
-		start := int(n.ordinal)
-		dst.nodes = append(dst.nodes, src.nodes[start:start+n.spanCount()]...)
+		dst.expandStep(src, a.nodes[i])
 	}
+}
+
+func (dst *Asm) expandStep(src *Asm, v node) {
+	if v.op == pageSpan {
+		start := int(v.ordinal)
+		dst.nodes = append(dst.nodes, src.nodes[start:start+v.spanCount()]...)
+		return
+	}
+	if v.pageMarkers != 0 {
+		start := int(v.ordinal)
+		v.ordinal += v.pageMarkers
+		dst.nodes = append(dst.nodes, src.nodes[start:int(v.ordinal)]...)
+		v.pageMarkers = 0
+	}
+	v.symbol = 0
+	v.pageEntry = false
+	dst.nodes = append(dst.nodes, v)
 }

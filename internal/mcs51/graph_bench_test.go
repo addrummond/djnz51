@@ -91,7 +91,7 @@ func BenchmarkAssemblyKeys(b *testing.B) {
 
 // Exercise the largest relaxed branch sequence in the page search.
 func BenchmarkEncodeLongBranch(b *testing.B) {
-	n := node{op: opCJNER, args: []int{3, 7}, longBranch: true}
+	n := node{op: opCJNER, args: []int{3, 7}, branchForm: branchForm{longBranch: true}}
 	var buf instructionBuffer
 	b.ReportAllocs()
 	for b.Loop() {

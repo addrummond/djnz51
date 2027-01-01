@@ -30,10 +30,10 @@ func TestLoweredBindings(t *testing.T) {
 			n := m.stats.loweringHits.Load()
 			d := lowerFunction(&got, f, layout, layout.Data, frames, plans[f.Name], nil, borrowed, facts[j])
 			fresh := lower(&want, f, layout, layout.Data, frames, plans[f.Name], nil, borrowed)
+			shortenRegisters(want.nodes)
 			if fresh != d || !reflect.DeepEqual(got.nodes, want.nodes) || (m.stats.loweringHits.Load() != n) != hit {
 				t.Fatalf("expected reuse %v, hits %d, nodes equal %v", hit, m.stats.loweringHits.Load()-n, reflect.DeepEqual(got.nodes, want.nodes))
 			}
-			shortenRegisters(got.nodes)
 			forwardRegisters(&got)
 		}
 		run(nil, false)

@@ -118,6 +118,7 @@ func TestMovePageScore(t *testing.T) {
 // Compare each sweep with a full rescore of every insertion, including
 // calls to and from the pinned prefix and jumps into a routine's interior.
 func TestInsertionScores(t *testing.T) {
+	var graph clusterScratch
 	rng := rand.New(rand.NewSource(51))
 	for trial := range 200 {
 		n, span := 3+rng.Intn(10), 2800
@@ -189,7 +190,7 @@ func TestInsertionScores(t *testing.T) {
 		}
 		improved := score(want) > initial
 		got := slices.Clone(all[1:])
-		if orderRoutines(got) != improved || !slices.Equal(got, want) {
+		if graph.orderRoutines(got) != improved || !slices.Equal(got, want) {
 			t.Fatalf("trial %d: incorrect insertion order", trial)
 		}
 		for _, r := range got {

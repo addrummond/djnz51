@@ -79,6 +79,11 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 		if staged.Image != nil && fitsFlash(staged) {
 			return staged, nil
 		}
+		// A preliminary link can exceed the address space before
+		// promotion and outlining. Sample the same helper families
+		// when retrying these programs with full optimization.
+		memo.sampleFallback = true
+		defer func() { memo.sampleFallback = false }()
 	}
 	out, err := memo.comparePrograms(p, q, trial)
 	// Ordinary candidate failures are common. Only pay for exhaustive

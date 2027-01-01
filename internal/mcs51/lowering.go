@@ -48,7 +48,15 @@ func (b *loweredBody) matches(a *Asm, m Map, data map[string]int, frames map[str
 }
 
 func lowerFunction(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]frame, p plan, spaces map[int]spaceMask, borrowed borrowedParams, x *functionFacts) bool {
-	emit := func() bool { return lower(a, f, m, data, frames, p, spaces, borrowed) }
+	// The initial register forms depend only on the bound operands.
+	// Cache them with this body. Forwarding, liveness and promotion
+	// still see the assembled program and its current callers.
+	emit := func() bool {
+		start := len(a.nodes)
+		deferred := lower(a, f, m, data, frames, p, spaces, borrowed)
+		shortenRegisters(a.nodes[start:])
+		return deferred
+	}
 	slots := frames[f.Name].slots
 	// Leave pointer provenance, interrupt prologues, shift accounting and
 	// listing sidecars to the full emitter. Small functions rarely repay
