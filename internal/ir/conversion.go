@@ -62,9 +62,12 @@ func (p *frontend) matchesSlot(x *checkedExpr, l lvalue) bool {
 	}
 	// The byte-string extension also permits unsigned char elements.
 	// It applies to array decay only, never to &"..." or nested pointers.
-	if x.kind == exString && x.ctype.kind == cArray && l.ctype != nil && l.ctype.kind == cPointer {
+	if x.kind == exString && x.ctype.kind == cArray && x.ctype.element.scalar == Byte && l.ctype != nil && l.ctype.kind == cPointer {
 		t := l.ctype.element
 		if t.kind == cScalar && t.scalar == Byte && t.atomic == 0 {
+			if t.source != plainChar {
+				p.extension(x.at, "C11 requires a cast from a string literal to an unsigned char pointer")
+			}
 			return true
 		}
 	}

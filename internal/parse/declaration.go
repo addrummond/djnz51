@@ -1,5 +1,7 @@
 package parse
 
+import "slices"
+
 type Unit struct{ Declarations []*Declaration }
 
 type Declaration struct {
@@ -104,7 +106,7 @@ func (p *Parser) declaration(ctx Context) *Declaration {
 	for p.Message == "" {
 		itemStart := p.Tokens
 		item := InitDeclarator{Declarator: p.Declarator(ctx)}
-		if ctx == Named && len(p.scopes) <= 1 && len(d.Attributes) == 1 && d.Attributes[0].private() {
+		if ctx == Named && len(p.scopes) <= 1 && slices.ContainsFunc(d.Attributes, Attribute.private) {
 			// Hide an outer typedef only in the declaring source file.
 			if len(p.scopes) == 0 {
 				p.push()

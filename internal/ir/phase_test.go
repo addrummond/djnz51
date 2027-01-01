@@ -68,13 +68,13 @@ func TestCheckedStringWrites(t *testing.T) {
 			t.Fatalf("unexpected expression payload %+v", w)
 		}
 	}
-	if byIndex[0].raw != 'a' || byIndex[0].at.Text != `"ab"` || byIndex[2].at.Text != `"\0c"` || byIndex[1].kind != sourceValue || byIndex[1].checked.bits != 0 || byIndex[2].kind != knownByte || byIndex[2].terminator || byIndex[3].raw != 'c' || !byIndex[4].terminator || byIndex[5].kind != omittedZero {
+	if byIndex[0].raw != 'a' || byIndex[0].at.Text != `"ab"` || byIndex[2].at.Text != `"\0c"` || byIndex[1].kind != sourceValue || byIndex[1].checked.bits != 0 || byIndex[2].kind != knownUnit || byIndex[2].terminator || byIndex[3].raw != 'c' || !byIndex[4].terminator || byIndex[5].kind != omittedZero {
 		t.Fatalf("lost provenance or explicit zeros: %+v", writes)
 	}
 	writes = items[1].action.locals[0].writes
 	var data [6]byte
 	for _, w := range writes {
-		data[w.index] = w.raw
+		data[w.index] = byte(w.raw)
 	}
 	if len(writes) != len(data) || string(data[:]) != "y\x00\x00abc" {
 		t.Fatalf("replacement writes %+v", writes)

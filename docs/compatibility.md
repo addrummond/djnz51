@@ -14,7 +14,7 @@ It does not implement the full C11 or C23 standard. See
 | Area | Supported examples | Boundaries and diagnostics |
 | --- | --- | --- |
 | Preprocessing | Token pasting, variadic macros with `__VA_OPT__`, header inclusion, `__has_include`, `#warning`, `#pragma once`, `_Pragma`, macro-expanded `#line` and optional filename | `#line` adjusts diagnostics, `__FILE__` and `__LINE__`. Quoted includes still resolve relative to the physical source. |
-| Tokens and strings | Octal and hex character escapes, adjacent string literals, string indexing and `__func__` | Byte strings, including UTF-8 literals and universal escapes. CODE tables can span multiple pages. See [binary resources](compiler.md#binary-resources) for C23 `#embed` and `__has_embed`. |
+| Tokens and strings | Octal and hex character escapes, adjacent string literals, string indexing and `__func__` | [UTF-8, UTF-16 and UTF-32 literals](#character-and-string-literals) and universal escapes. CODE tables can span multiple pages. See [binary resources](compiler.md#binary-resources) for C23 `#embed` and `__has_embed`. |
 | Integer model | Mixed signedness comparisons, byte promotions and boolean conversion | See [target widths and 24-bit extensions](firmware.md#data-layout). |
 | Expressions | Assignment values, comma, conditional expressions, `_Generic`, unevaluated operands and string sizes | See [signed arithmetic](compiler.md#integer-semantics) for overflow guarantees. |
 | Declarations | C23 `typeof` and `typeof_unqual`, block `extern`, block-scope function prototypes with or without `extern`, static locals, tentative definitions, repeated typedefs for compatible types that are not variably modified, enums, static inline functions and [djnz51 inline functions and variables](compiler.md#header-definitions) | See [RAM placement](compiler.md#placement) for storage and lifetime constraints. |
@@ -27,7 +27,7 @@ It does not implement the full C11 or C23 standard. See
 
 ## Intentional exclusions
 
-djnz51 excludes digraphs, trigraphs and wide-character literals. Complex
+djnz51 excludes digraphs and trigraphs. Complex
 arithmetic is optional in C11 and djnz51 defines `__STDC_NO_COMPLEX__`.
 [C11 threads](threads.md) require a slot count via `-max-threads` and a
 `djnz51_tick_hz` definition in the firmware.
@@ -41,11 +41,45 @@ Use ordinary punctuation such as `[`, `]` and `#`. Neither the digraph
 `%:` nor the trigraph `??=` starts a directive. Trigraphs remain literal
 in strings, and `??/` at the end of a line does not join it to the next.
 
-Use ordinary or `u8` strings for UTF-8 text. Both accept universal
-character names such as `\u00B5`. The target provides a 16-bit
-`wchar_t` in `<stddef.h>` for declarations. Wide character and string
-literals such as `L'A'` and `L"text"`, UTF-16 and UTF-32 literals, and
-wide-character library routines are outside the supported subset.
+## Character and string literals
+
+| Prefix | Character constant type | String element type | Encoding |
+| --- | --- | --- | --- |
+| None | `int` | `char` | UTF-8 bytes |
+| `u8` | Strings only | `char` | UTF-8 bytes |
+| `L` | `wchar_t` | `wchar_t` | UTF-16 |
+| `u` | `char16_t` | `char16_t` | UTF-16 |
+| `U` | `char32_t` | `char32_t` | UTF-32 |
+
+Include `<stddef.h>` for `wchar_t` and `<uchar.h>` for `char16_t` and
+`char32_t`. The first two types are `unsigned int` and the last is
+`unsigned long`. The compiler defines `__STDC_UTF_16__` and
+`__STDC_UTF_32__` to 1. The wide-character library and multibyte
+conversion functions are outside the supplied headers.
+
+```c
+#include <uchar.h>
+
+const char16_t label[] = u"A\U0001F642";
+const char32_t point[] = U"\U0001F642";
+_Static_assert(sizeof label == 8, "A, surrogate pair and terminator");
+_Static_assert(sizeof point == 8, "one character and terminator");
+```
+
+An unprefixed string next to a prefixed one takes the same encoding.
+Distinct explicit prefixes in one sequence are rejected. A universal
+character name such as `\u03A9` encodes a Unicode scalar. An octal or
+hexadecimal escape supplies one code unit and must fit the element width.
+For example, `u"\xD83D\xDE42"` has the same contents as `u"\U0001F642"`.
+Wide character constants that produce multiple units take the final
+unit, including the low surrogate of a UTF-16 pair. Use `U'\U0001F642'`
+to keep the full value in a single constant. These rules also apply
+in `#if` and `#elif`.
+
+A string includes one zero element at the end. An array with an explicit
+bound can omit that element if the other units fill the array exactly.
+An inferred bound counts code units including the terminator. `sizeof`
+counts bytes. See [array initialization](compiler.md#character-array-initialization).
 
 ## Typed constants and integer operations
 
@@ -107,13 +141,25 @@ Unix timestamp in seconds. The compiler then formats both macros in UTC.
 
 The C23 extensions below are available with the C11 version macro.
 
+Apostrophes can separate digits in numeric literals such as `1'000`,
+`0b1010'0011`, `0xFF'00u` and `3.14'15`. Integer separators work in
+`#if` and `#elif`. Macro stringification preserves the apostrophes.
+
+When `true` or `false` remains after macro expansion in an active `#if`
+or `#elif`, djnz51 warns once per condition and uses the C23 values 1 and 0.
+C11 treats both identifiers as 0 without macro definitions. Use `1` and
+`0` directly or include `<stdbool.h>` before the condition. A test such
+as `defined(true)` only checks whether a macro exists.
+
 * In `#if` and `#elif`, `__has_include("config.h")` and
   `__has_include(<stdint.h>)` use the same search as `#include`. A probe
   checks availability without preprocessing the header.
 * In a variadic macro, `__VA_OPT__(tokens)` contributes its contents only
   when the expanded variadic argument contains tokens. For example,
   `#define LOG(fmt, ...) log_msg(fmt __VA_OPT__(,) __VA_ARGS__)` accepts
-  both `LOG("ready")` and `LOG("code %d", code)`.
+  both `LOG("ready")` and `LOG("code %d", code)`. For macros with named
+  parameters that omit `__VA_OPT__` from the replacement list, supply the
+  separating comma even when the variadic argument is empty.
 * An active `#warning` writes its message and presumed source location to
   standard error and allows compilation to continue.
 
@@ -152,8 +198,8 @@ environment and performs no implicit contraction. Unknown pragmas are ignored.
   addition, subtraction, multiplication and negation.
 * djnz51 diagnoses division or remainder by zero and signed minimum divided
   by −1 in integer constant expressions. It emits no runtime checks.
-* `inline` affects [linkage](compiler.md#header-definitions). djnz51 accepts
-  [some inline extensions without a C11 diagnostic](compiler.md#c11-portability).
+* `inline` affects [linkage](compiler.md#header-definitions). djnz51 warns about
+  [inline extensions](compiler.md#c11-portability) and retains their behavior.
   The compiler decides which calls to inline. It can [reuse loads through restricted
   pointer parameters](development/optimizer.md#load-reuse-with-restrict).
   Use `restrict` only when the caller satisfies its aliasing requirements.
@@ -181,6 +227,7 @@ the subset of `<stdio.h>`. Public functions defined in these headers use
 | `<stddef.h>` | 16-bit `size_t`, signed 24-bit `ptrdiff_t`, `NULL` and member `offsetof` are provided. `max_align_t` has byte alignment and `wchar_t` is unsigned 16-bit. |
 | `<string.h>` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strspn`, `strcspn`, `strpbrk` and `strstr`. Sources can live in RAM or CODE. Use `memmove` for overlapping ranges. |
 | `<stdlib.h>` | Integer arithmetic (`abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`) and decimal conversion (`atoi`, `atol`, `atoll`). Input values and results must fit the destination type. `rand` and `srand` share a deterministic stream across translation units, with default seed 1 and `RAND_MAX` 32767. No heap or hosted process services. |
+| `<uchar.h>` | `char16_t` and `char32_t` only. |
 | `<stdarg.h>` | See [argument types, limits and cursor semantics](facilities.md#variadic-functions). |
 | `<stdio.h>` | Firmware binds [console I/O](firmware.md#console-io) with `[[djnz51::putchar]]` and/or `[[djnz51::getchar]]`. `puts` appends a newline. `printf` and `vprintf` support `%%`, `%c`, `%s` and integer conversions `d i u o x X` with optional `l`. They return the byte count (must fit in `int`) or `EOF` on output failure or unsupported format. [Floating-point conversions and precision](floating-point.md#formatted-output) are available automatically. [Semihosting](firmware.md#semihosting) and [blocking C2D](firmware.md#blocking-c2d-output) supply the output hook, stdout and fflush. The same conversions work in `sprintf`, `snprintf`, `vsprintf` and `vsnprintf` without a console hook. Supports `-`, `0`, literal width and precision up to 255. No file I/O. |
 | `<stdatomic.h>` | [Atomic operations](interrupts.md#atomics) on RAM at all supported interrupt priorities. |

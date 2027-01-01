@@ -3,6 +3,8 @@ package cpp
 import (
 	"fmt"
 	"strings"
+
+	"github.com/addrummond/djnz51/internal/literal"
 )
 
 func (p *processor) pragma(path, text string) error {
@@ -62,6 +64,9 @@ func (p *processor) expandLine(path, file, line string, breaks []int) (string, e
 		close := next()
 		if open == "" || arg == "" || close == "" {
 			return "", errOpenMacro
+		}
+		if q := literal.Quote(arg); q > 0 {
+			arg = arg[q:]
 		}
 		if open != "(" || len(arg) < 2 || arg[0] != '"' || arg[len(arg)-1] != '"' || close != ")" {
 			return "", fmt.Errorf("expected _Pragma(string literal)")

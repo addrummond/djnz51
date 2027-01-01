@@ -300,15 +300,15 @@ func (r *Parser) primary() *Expr {
 	default:
 		if at.Text == "nullptr" {
 			x.Kind = ExprLiteral
-		} else if at.Text[0] == '"' {
+		} else if at.IsString() {
 			x.Kind = ExprString
-			for len(r.Peek().Text) > 0 && r.Peek().Text[0] == '"' {
+			for r.Peek().IsString() {
 				r.Tokens = r.Tokens[1:]
 			}
 			x.Strings = append([]Token(nil), start[:len(start)-len(r.Tokens)]...)
 		} else if at.Identifier() {
 			x.Kind = ExprName
-		} else if digit(at.Text[0]) || at.Text[0] == '.' || at.Text[0] == '\'' || at.Text == "true" || at.Text == "false" {
+		} else if digit(at.Text[0]) || at.Text[0] == '.' || at.IsCharacter() || at.Text == "true" || at.Text == "false" {
 			x.Kind = ExprLiteral
 		} else {
 			r.Tokens = start
@@ -414,7 +414,7 @@ func (r *Parser) Selection(x *Expr) bool {
 
 func (p *Parser) strings() []Token {
 	var out []Token
-	for t := p.Peek(); len(t.Text) > 0 && t.Text[0] == '"'; t = p.Peek() {
+	for t := p.Peek(); t.IsString(); t = p.Peek() {
 		out = append(out, t)
 		p.Tokens = p.Tokens[1:]
 	}

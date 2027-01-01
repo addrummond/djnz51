@@ -116,3 +116,23 @@ __LINE__
 		t.Fatal(got)
 	}
 }
+
+func TestDigitSeparators(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "digits.c")
+	writeFile(t, path, `#define STR(x) #x
+#define UL(x) x##UL
+#define N 1'000
+#if N != 1000 || UL(0xff'ff) != 65535
+#error bad value
+#endif
+STR(1'000) UL(1'000) // ignored
+int x=1'000 /* ignored */ + \u03B1;
+int y=1'000/'2'; const char *s="1'000//";
+`)
+	got := process(t, path, nil, nil)
+	for _, part := range []string{`"1'000" 1'000UL`, `int x=1'000`, "+ α;", `int y=1'000/'2';`, `"1'000//"`} {
+		if !strings.Contains(got, part) || strings.Contains(got, "ignored") {
+			t.Errorf("missing %s or retained comment in %s", part, got)
+		}
+	}
+}

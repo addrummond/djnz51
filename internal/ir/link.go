@@ -97,9 +97,13 @@ type phaseContext struct {
 
 // frontend checks a translation unit and records its definitions in the module.
 type frontend struct {
-	functionUses map[string]bool // External function references during inline linkage replay.
-	unitName     string
-	recordTags   []map[string]string
+	// During linkage replay, report constraints even for an inline
+	// definition checked in a scratch module and discarded at link time.
+	inlineDiagnostics *checkedModule
+	inlineWarningName string
+	functionUses      map[string]bool // External function references during inline linkage replay.
+	unitName          string
+	recordTags        []map[string]string
 	phaseContext
 	module        *checkedModule
 	stringsByExpr map[*parse.Expr]decodedString
@@ -617,7 +621,7 @@ func (p *frontend) constrainRAM(d declaration, attr string) {
 	p.module.RAMRegions[d.name] = region
 }
 
-func (p *frontend) declaration(linked map[string]declaration, hot map[string]int, node *parse.Declaration) {
+func (p *frontend) declaration(linked map[string]declaration, hot map[string]int, node *parse.Declaration, extended bool) {
 	tree := node.Body
 	if tree != nil && len(node.Declarators) != 1 {
 		p.fail(node.At, "function definition cannot share a declaration")
@@ -627,12 +631,24 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 	address := -1
 	var vector, irqPriority, codeAddress uint64
 	priority, depth := 2, 0
-	if len(node.Attributes) > 1 {
-		p.fail(node.At, "only one djnz51 attribute is supported per declaration")
+	attrs := node.Attributes
+	if extended {
+		if attrs[0].Name.Text == "extended_inline" {
+			attrs = attrs[1:]
+		} else {
+			attrs = attrs[:len(attrs)-1]
+		}
+	}
+	if len(attrs) > 1 {
+		p.fail(node.At, "only one djnz51 code generation attribute is supported per declaration")
 		return
 	}
-	if len(node.Attributes) == 1 {
-		a := node.Attributes[0]
+	if len(attrs) == 1 {
+		a := attrs[0]
+		if extended && (a.Name.Text == "sfr" || a.Name.Text == "sbit" || a.Name.Text == "xdata_at" || a.Name.Text == "code_at") {
+			p.fail(a.Name, "extended_inline cannot accompany %s", a.Name.Text)
+			return
+		}
 		attribute = a.Name.Text
 		if a.Namespace.Text != "djnz51" {
 			p.fail(a.Name, "expected djnz51 attribute")
@@ -770,6 +786,13 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 			fallback, alternative = p.module.fallback[inlineKey{p.prefix, item.Name.Text}]
 		}
 		variable := inline && t.kind != cFunction
+		if extended && !(variable || inline && body) {
+			p.fail(item.Name, "extended_inline requires an inline function definition or inline variable")
+			return
+		}
+		if variable && !extended {
+			p.module.warnInline(item.Name, p.unitName, item.Name.Text, "C11 permits inline only on functions")
+		}
 		shared := fallback || variable && !static && (!extern || item.Init != nil)
 		if variable && (tls || attribute != "" || p.actionPlan != nil) {
 			p.fail(item.Name, "inline variables require file scope without placement attributes or thread storage")
@@ -784,6 +807,13 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 			if capture.parent != p.module {
 				defer func(parent *checkedModule) { p.module = parent }(capture.parent)
 			}
+		}
+		if alternative {
+			p.inlineDiagnostics = capture.parent
+			if !extended {
+				p.inlineWarningName = item.Name.Text
+			}
+			defer func() { p.inlineDiagnostics, p.inlineWarningName = nil, "" }()
 		}
 		d, names := p.linkedDeclarator(spec, static || ce && !variable, extern || attribute == "code_at", attribute, item, body, t, tls)
 		if p.failed {
@@ -916,7 +946,7 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 		}
 		if capture != nil {
 			if shared {
-				p.finishInline(capture, d, item.InlineTokens)
+				p.finishInline(capture, d, item.InlineTokens, extended)
 			}
 			p.module = capture.parent
 		}
@@ -1165,6 +1195,9 @@ func (p *frontend) linkedDeclarator(spec declaration, static, extern bool, attri
 func (p *frontend) parameters(fn *declaration, op *parse.Operator) ([]Type, map[string]int) {
 	fn.parameterInfo = &parameterInfo{}
 	fn.variadic = op.Variadic
+	if op.Variadic && len(op.Params) == 0 {
+		p.extension(op.At, "C11 requires a parameter before ...")
+	}
 	names := map[string]int{}
 	count := len(op.Params)
 	var ordered []parameterDeclaration

@@ -144,12 +144,13 @@ func (p *lowerer) copyParameters(d declaration, names []string) {
 	p.fn.Code = append(p.fn.Code, body...)
 }
 
-func (p *lowerer) poolString(id token, parts []byte) string {
-	return poolString(&p.program.Tables, parts)
-}
-
-func poolString(tables *[]Table, parts []byte) string {
-	data := append(slices.Clone(parts), 0)
+func poolString(tables *[]Table, x *checkedExpr) string {
+	width := 1
+	if x.array != nil {
+		width = x.array.typ.Width()
+	}
+	data := make([]byte, len(x.stringArg)+width)
+	copy(data, x.stringArg)
 	for _, t := range *tables {
 		if strings.HasPrefix(t.Name, "literal.") && slices.Equal(t.Data, data) {
 			return t.Name

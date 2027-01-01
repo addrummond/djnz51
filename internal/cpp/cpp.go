@@ -23,7 +23,7 @@ import (
 //go:embed include/device.h include/efm8sb1.h include/efm8bb3.h include/efm8lb1.h include/efm8ub1.h include/efm8ub2.h
 //go:embed include/assert.h include/djnz51.h include/iso646.h include/limits.h
 //go:embed include/stdalign.h include/stdarg.h include/stdbool.h include/stddef.h
-//go:embed include/stdint.h include/stdnoreturn.h include/stdatomic.h include/string.h include/stdlib.h include/stdio.h include/djnz51/format.h
+//go:embed include/uchar.h include/stdint.h include/stdnoreturn.h include/stdatomic.h include/string.h include/stdlib.h include/stdio.h include/djnz51/format.h
 //go:embed include/stdbit.h include/stdckdint.h
 //go:embed include/fenv.h include/float.h include/float24.h include/math.h include/tgmath.h
 var targetHeaders embed.FS
@@ -135,6 +135,8 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 		"__STDC_VERSION__":         {body: "201112L"},
 		"__DJNZ51__":               {body: "1"},
 		"__STDC_HOSTED__":          {body: "0"},
+		"__STDC_UTF_16__":          {body: "1"},
+		"__STDC_UTF_32__":          {body: "1"},
 		"__STDC_NO_COMPLEX__":      {body: "1"},
 		"__STDC_NO_THREADS__":      {body: "1"},
 	}, overlay: overlay}
@@ -244,7 +246,7 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 						condition = !defined
 					case "if":
 						var err error
-						condition, err = p.conditionAt(rest, resources{clean, includes})
+						condition, err = p.conditionAt(rest, resources{clean, includes}, file)
 						if err != nil {
 							return p.fail(file, lineNo, err.Error())
 						}
@@ -261,7 +263,7 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 				active = false
 				if current.parentActive && !current.taken {
 					var err error
-					active, err = p.conditionAt(rest, resources{clean, includes})
+					active, err = p.conditionAt(rest, resources{clean, includes}, file)
 					if err != nil {
 						return p.fail(file, lineNo, err.Error())
 					}
@@ -533,29 +535,12 @@ func (p *processor) install(name string, m *macro) error {
 
 func protected(name string) bool {
 	switch name {
-	case "__STDC_NO_COMPLEX__", "__STDC_NO_THREADS__", "__STDC_NO_VLA__", "__STDC_EMBED_FOUND__", "__STDC_EMBED_NOT_FOUND__", "__STDC_EMBED_EMPTY__":
+	case "__STDC_UTF_16__", "__STDC_UTF_32__", "__STDC_NO_COMPLEX__", "__STDC_NO_THREADS__", "__STDC_NO_VLA__", "__STDC_EMBED_FOUND__", "__STDC_EMBED_NOT_FOUND__", "__STDC_EMBED_EMPTY__":
 		return true
 	case "defined", "__FILE__", "__LINE__", "__DATE__", "__TIME__", "__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__", "__has_include", "__has_embed", "__VA_ARGS__", "__VA_OPT__":
 		return true
 	}
 	return false
-}
-
-func scanPPNumber(text string, start int) int {
-	i := start + 1
-	for i < len(text) {
-		ch := text[i]
-		if identifierByte(ch) || ch == '.' {
-			i++
-			continue
-		}
-		if (ch == '+' || ch == '-') && i > start && strings.ContainsRune("eEpP", rune(text[i-1])) {
-			i++
-			continue
-		}
-		break
-	}
-	return i
 }
 
 func parseHeader(text string) (name string, angled bool, err error) {
@@ -676,24 +661,6 @@ func stripComments(line string, inBlock *bool) string {
 			}
 			continue
 		}
-		if line[i] == '"' || line[i] == '\'' {
-			quote := line[i]
-			start := i
-			i++
-			for i < len(line) {
-				if line[i] == '\\' && i+1 < len(line) {
-					i += 2
-					continue
-				}
-				if line[i] == quote {
-					i++
-					break
-				}
-				i++
-			}
-			out.WriteString(line[start:i])
-			continue
-		}
 		if i+1 < len(line) && line[i:i+2] == "/*" {
 			*inBlock = true
 			out.WriteString("  ")
@@ -704,8 +671,9 @@ func stripComments(line string, inBlock *bool) string {
 			out.WriteString(strings.Repeat(" ", len(line)-i))
 			break
 		}
-		out.WriteByte(line[i])
-		i++
+		end := tokenEnd(line, i)
+		out.WriteString(line[i:end])
+		i = end
 	}
 	return out.String()
 }

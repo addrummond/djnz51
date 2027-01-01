@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -14,6 +15,7 @@ type sharedDefinition struct {
 	at              token
 	objects, tables int
 	part            *checkedModule
+	extended        bool
 }
 
 type inlineCapture struct {
@@ -49,7 +51,7 @@ func (p *frontend) beginInline(id token, shared bool) *inlineCapture {
 	return &inlineCapture{m, *p.module, len(*p.errors)}
 }
 
-func (p *frontend) finishInline(c *inlineCapture, d declaration, tokens []string) {
+func (p *frontend) finishInline(c *inlineCapture, d declaration, tokens []string, extended bool) {
 	if p.failed || len(*p.errors) != c.errors {
 		return
 	}
@@ -95,7 +97,10 @@ func (p *frontend) finishInline(c *inlineCapture, d declaration, tokens []string
 		piece.XDataLayout[t.Name] = part.XDataLayout[t.Name]
 		piece.RAMRegions[t.Name] = part.RAMRegions[t.Name]
 	}
-	m.shared[id.Text] = append(prior, sharedDefinition{tokens, p.unitName, id, len(before.objects), len(before.tables), piece})
+	m.shared[id.Text] = append(prior, sharedDefinition{
+		tokens: tokens, unit: p.unitName, at: id,
+		objects: len(before.objects), tables: len(before.tables), part: piece, extended: extended,
+	})
 }
 
 type definitionShape struct {
@@ -140,7 +145,17 @@ func (m *checkedModule) checkShared(plan *addressPlan, errs *diagnostics, used m
 		// Objects must agree even when unused. Only functions
 		// used by the program need matching fallback definitions.
 		function := len(defs[0].part.functions) > 0
-		if len(defs) < 2 || (used == nil && function) || (used != nil && (!function || !used[name])) {
+		if (used == nil && function) || (used != nil && (!function || !used[name])) {
+			continue
+		}
+		if function {
+			for _, def := range defs {
+				if !def.extended {
+					m.warnInline(def.at, def.unit, name, fmt.Sprintf("using shared inline function %q without a separate external definition", name))
+				}
+			}
+		}
+		if len(defs) < 2 {
 			continue
 		}
 		first := defs[0]

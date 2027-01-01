@@ -20,6 +20,10 @@ func IdentifierNamesAt(s string, breaks []int) string {
 	var out strings.Builder
 	start := 0
 	for i := 0; i < len(s); i++ {
+		if decimal(s[i]) && (i == 0 || !numberChar(s[i-1])) {
+			i = NumberEnd(s, i) - 1
+			continue
+		}
 		switch s[i] {
 		case '"', '\'':
 			quote := s[i]

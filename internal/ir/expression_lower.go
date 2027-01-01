@@ -156,7 +156,7 @@ func (p *lowerer) lowerExpression(x *checkedExpr) int {
 	case exSize:
 		return p.extentValue(x.size, t)
 	case exString:
-		base := p.poolString(t, x.stringArg)
+		base := poolString(&p.program.Tables, x)
 		return p.address(base, p.value(Byte, Inst{Op: OpConst, Line: t.Line}), t)
 	case exLiteral:
 		return p.value(x.typ, Inst{Op: OpConst, Value: x.bits, Line: t.Line})
@@ -429,7 +429,7 @@ func (p *lowerer) lowerCall(x *checkedExpr, result int) int {
 			if bases == nil {
 				bases = make([]string, len(d.params))
 			}
-			base := p.poolString(arg.at, arg.stringArg)
+			base := poolString(&p.program.Tables, arg)
 			off := p.value(Byte, Inst{Op: OpConst, Line: arg.at.Line})
 			if p.wideBase(base) {
 				off = p.address(base, off, arg.at)

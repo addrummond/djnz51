@@ -10,6 +10,7 @@ func TestConditionArithmetic(t *testing.T) {
 	p := processor{macros: map[string]*macro{"RATE": {body: "1200UL"}}}
 	for _, expr := range []string{
 		"'ab' == 0x6162 && 'abc' == 0x6263", "defined(RATE) && (RATE / 100 + 1) * 2 == 26",
+		"1'2 == 12 && 0xA'B == 171 && 0b1'0 == 2 && 0'77 == 63",
 		"1 + 2 * 3 << 2 == 28 && 10 - 5 - 2 == 3",
 		"(-7 / 3 == -2) && (-7 % 3 == -1) && (-8 >> 2 == -2)",
 		"4 >= 4 && 5 > 1 && 2 <= 2 && -1 < 0",
@@ -35,7 +36,7 @@ func TestConditionArithmetic(t *testing.T) {
 
 func TestInvalidConditions(t *testing.T) {
 	p := processor{}
-	for _, expr := range []string{"1 / 0", "1%0", "0 ? 1 : 1/0", "1 && (1 / 0)", "1||()", "1?0", "1<<-1", "0>>64", "1<<63", "1 ? 2 : !", "08", "0o10", "0x1p+2", "0b2", "1i24", "0xffffffui24", "1lL", "--1", "++1", "2 +", "0x", "1'2", "'\\x100'", "'a", "9223372036854775807+1", "-9223372036854775807 - 2", "9223372036854775807*2", "(-9223372036854775807-1)/-1", strings.Repeat("!", maxExpansionDepth+1) + "1"} {
+	for _, expr := range []string{"1 / 0", "1%0", "0 ? 1 : 1/0", "1 && (1 / 0)", "1||()", "1?0", "1<<-1", "0>>64", "1<<63", "1 ? 2 : !", "08", "0o10", "0x1p+2", "0b2", "1i24", "0xffffffui24", "1lL", "--1", "++1", "2 +", "0x", "1'u", "1''2", "0x'a", "0b'1", "'\\x100'", "'a", "9223372036854775807+1", "-9223372036854775807 - 2", "9223372036854775807*2", "(-9223372036854775807-1)/-1", strings.Repeat("!", maxExpansionDepth+1) + "1"} {
 		if _, err := p.condition(expr); err == nil {
 			t.Errorf("accepted %q", expr)
 		}
@@ -70,6 +71,53 @@ func TestDefinedConditions(t *testing.T) {
 	for _, raw := range []string{"defined(1)", "defined(", "defined(ENABLED", "0 ||", "1 && 0 1", "1 || (0"} {
 		if _, err := p.condition(raw); err == nil {
 			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
+func TestBooleanConditionWarnings(t *testing.T) {
+	var warnings, out strings.Builder
+	p := processor{macros: map[string]*macro{}, warnings: &warnings}
+	err := p.processFile("test.c", []byte(`#define FLAG true
+#line 40 "virtual.c"
+#if true
+yes
+#elif false
+unreachable
+#endif
+#if defined(true)
+unreachable
+#elif !false && FLAG
+also_yes
+#endif
+#if 1 || FLAG
+short_circuit
+#endif
+#if 0
+#if true
+unreachable
+#endif
+#endif
+#define true 1
+#define false 0
+#if true && !false
+numeric
+#endif
+`), nil, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(strings.Fields(out.String()), " "); got != `#line 40 "virtual.c" yes also_yes short_circuit numeric` {
+		t.Fatal(got)
+	}
+	lines := strings.Split(strings.TrimSpace(warnings.String()), "\n")
+	want := []string{"virtual.c:40: warning: true ", "virtual.c:47: warning: false ", "virtual.c:50: warning: true "}
+	if len(lines) != len(want) {
+		t.Fatal(lines)
+	}
+	for i, prefix := range want {
+		if !strings.HasPrefix(lines[i], prefix) || !strings.Contains(lines[i], "C11") {
+			t.Errorf("got %q, want %q", lines[i], prefix)
 		}
 	}
 }

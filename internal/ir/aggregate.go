@@ -1,16 +1,20 @@
 package ir
 
-import "github.com/addrummond/djnz51/internal/parse"
+import (
+	"github.com/addrummond/djnz51/internal/literal"
+	"github.com/addrummond/djnz51/internal/parse"
+)
 
 // An initializer cursor walks scalar leaves. Explicit braces and designators
 // select subobjects, and a compatible record expression consumes a whole subobject.
 type initPart struct {
-	layout                   *recordLayout
-	selected                 bool // active alternative in the parent union
-	first, end               int
-	children                 []initPart
-	union, array, characters bool
-	after                    int // cursor after completing this subobject
+	layout       *recordLayout
+	selected     bool // active alternative in the parent union
+	first, end   int
+	children     []initPart
+	union, array bool
+	characters   Type
+	after        int // cursor after completing this subobject
 }
 
 func (d declaration) initializerTree() initPart {
@@ -21,7 +25,7 @@ func (d declaration) initializerTree() initPart {
 		switch t.kind {
 		case cArray:
 			node.array = true
-			node.characters = t.element.kind == cScalar && t.element.scalar.IsByte() && t.element.scalar != boolPointee
+			node.characters = t.element.characterType()
 			for range t.bound {
 				node.children = append(node.children, build(t.element))
 			}
@@ -118,14 +122,14 @@ const (
 	omittedZero writeKind = iota
 	sourceValue
 	recordValue
-	knownByte
+	knownUnit
 )
 
 type initWrite struct {
 	index      int
 	kind       writeKind
 	at         token
-	raw        byte
+	raw        uint32
 	terminator bool
 	checked    *checkedExpr
 	record     *checkedRecord
@@ -156,21 +160,33 @@ type stringChunk struct {
 	at   token
 	data []byte
 }
+
+// The character array initializer rules also apply to types compatible
+// with wchar_t, char16_t and char32_t.
+func (t *sourceType) characterType() Type {
+	if t.kind != cScalar || t.enumeration || t.source == shortInt || t.atomic != 0 {
+		return Void
+	}
+	switch t.scalar {
+	case Byte, Sbyte:
+		return Byte
+	case Uint, Ulong:
+		return t.scalar
+	}
+	return Void
+}
+
 type decodedString struct {
+	typ    Type
 	chunks []stringChunk
-	size   int
+	size   int // code units, excluding the implicit terminator
 }
 
 func (p *frontend) decodeString(e *parse.Expr) decodedString {
 	if d, ok := p.stringsByExpr[e]; ok {
 		return d
 	}
-	var d decodedString
-	for _, t := range e.Strings {
-		data := p.stringChunk(t)
-		d.chunks = append(d.chunks, stringChunk{t, data})
-		d.size += len(data)
-	}
+	d := p.decodeParts(e.Strings)
 	if p.stringsByExpr == nil {
 		p.stringsByExpr = make(map[*parse.Expr]decodedString)
 	}
@@ -178,10 +194,42 @@ func (p *frontend) decodeString(e *parse.Expr) decodedString {
 	return d
 }
 
+func (p *frontend) decodeParts(parts []token) decodedString {
+	d := decodedString{typ: Byte}
+	var prefix string
+	for _, t := range parts {
+		q := literal.Quote(t.Text)
+		if q <= 0 {
+			continue
+		}
+		if prefix != "" && prefix != t.Text[:q] {
+			p.fail(t, "incompatible string literal prefixes")
+			return d
+		}
+		prefix = t.Text[:q]
+	}
+	switch prefix {
+	case "L", "u":
+		d.typ = Uint
+	case "U":
+		d.typ = Ulong
+	}
+	for _, t := range parts {
+		data := p.stringChunk(t, d.typ.Width())
+		d.chunks = append(d.chunks, stringChunk{t, data})
+		d.size += len(data) / d.typ.Width()
+	}
+	return d
+}
+
 // A string consumes the entire selected array, even when it contains no
 // characters. Its implicit terminator occupies a slot only if it fits.
 func (p *frontend) initString(target initPart, e *parse.Expr, plan *initPlan) {
 	d := p.decodeString(e)
+	if d.typ != target.characters {
+		p.fail(e.At, "incompatible string literal and array element type")
+		return
+	}
 	if d.size > target.end-target.first {
 		p.fail(e.At, "string too long for character array")
 		return
@@ -192,13 +240,18 @@ func (p *frontend) initString(target initPart, e *parse.Expr, plan *initPlan) {
 	clear(plan.seen[target.first:target.end])
 	i := target.first
 	for _, chunk := range d.chunks {
-		for _, b := range chunk.data {
-			plan.add(initWrite{index: i, kind: knownByte, at: chunk.at, raw: b})
+		width := d.typ.Width()
+		for off := 0; off < len(chunk.data); off += width {
+			var b uint32
+			for j := range width {
+				b |= uint32(chunk.data[off+j]) << (8 * j)
+			}
+			plan.add(initWrite{index: i, kind: knownUnit, at: chunk.at, raw: b})
 			i++
 		}
 	}
 	if i < target.end {
-		plan.add(initWrite{index: i, kind: knownByte, terminator: true, at: e.Strings[len(e.Strings)-1]})
+		plan.add(initWrite{index: i, kind: knownUnit, terminator: true, at: e.Strings[len(e.Strings)-1]})
 	}
 }
 
@@ -262,7 +315,7 @@ func (p *frontend) initList(node initPart, list *parse.Initializer, plan *initPl
 					}
 					return
 				}
-				if target.first >= next && (value.List || target.layout != nil || target.characters && isString(value)) {
+				if target.first >= next && (value.List || target.layout != nil || target.characters != Void && isString(value)) {
 					break
 				}
 			}
@@ -271,7 +324,7 @@ func (p *frontend) initList(node initPart, list *parse.Initializer, plan *initPl
 				return
 			}
 		}
-		if next == node.first && node.characters && isString(value) {
+		if next == node.first && node.characters != Void && isString(value) {
 			target = node
 		}
 		// With elided braces, test the record before descending to
@@ -279,7 +332,7 @@ func (p *frontend) initList(node initPart, list *parse.Initializer, plan *initPl
 		var record *checkedRecord
 		if !value.List {
 			checked := false
-			for len(target.children) > 0 && !(target.characters && isString(value)) {
+			for len(target.children) > 0 && !(target.characters != Void && isString(value)) {
 				if target.layout != nil {
 					if !checked {
 						record = p.checkRecord(value.Expr, 0)
@@ -293,7 +346,7 @@ func (p *frontend) initList(node initPart, list *parse.Initializer, plan *initPl
 			}
 		}
 		switch {
-		case target.characters && isString(value):
+		case target.characters != Void && isString(value):
 			p.initString(target, value.Expr, plan)
 		case value.List:
 			if seen != nil {
@@ -336,7 +389,7 @@ func initializerCapacity(n *parse.Initializer, limit int) int {
 
 // A character array accepts a single string with or without braces.
 func (d declaration) characterString(init *parse.Initializer) *parse.Initializer {
-	if init == nil || d.tag != "" || !d.typ.IsByte() || d.boolean || len(d.dims) > 1 {
+	if init == nil || len(d.dims) > 1 || d.sourceType().leaf().characterType() == Void {
 		return nil
 	}
 	if init.List && len(init.Items) == 1 && len(init.Items[0].Path) == 0 {
@@ -350,8 +403,9 @@ func (d declaration) characterString(init *parse.Initializer) *parse.Initializer
 
 func (p *frontend) outerLength(d declaration, inner, limit int, init *parse.Initializer) int {
 	if str := d.characterString(init); str != nil {
-		size := p.decodeString(str.Expr).size + 1
-		if size > limit {
+		text := p.decodeString(str.Expr)
+		size := text.size + 1
+		if size > limit/d.typ.Width() {
 			p.fail(str.At, "array size exceeds %d bytes", limit)
 			return 0
 		}
@@ -379,18 +433,17 @@ func (d decodedString) bytes() []byte {
 	if len(d.chunks) == 1 {
 		return d.chunks[0].data
 	}
-	out := make([]byte, 0, d.size)
+	out := make([]byte, 0, d.size*d.typ.Width())
 	for _, chunk := range d.chunks {
 		out = append(out, chunk.data...)
 	}
 	return out
 }
 
-func (p *frontend) literalData(e *parse.Expr) []byte {
-	d := p.decodeString(e)
-	if d.size >= maxCodeObject {
-		p.fail(e.At, "string too long for table")
-		return nil
+func (d decodedString) declaration() declaration {
+	obj := declaration{typ: d.typ, length: d.size + 1}
+	if d.typ == Byte {
+		obj.source = plainChar
 	}
-	return d.bytes()
+	return obj
 }

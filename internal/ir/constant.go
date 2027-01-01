@@ -80,12 +80,18 @@ func (p *frontend) evaluateConstant(f *Func, result int, at token) uint64 {
 	return uint64(vals[result]) & (1<<(8*scalarSize(f.Temps[result])) - 1)
 }
 
-func (p *frontend) character(t token) uint64 {
-	v, ok := literal.Character(t.Text)
+func (p *frontend) character(t token) (uint64, Type) {
+	v, width, ok := literal.Character(t.Text)
 	if !ok {
 		p.fail(t, "invalid character constant")
 	}
-	return uint64(uint16(v))
+	switch width {
+	case 2:
+		return v, Uint
+	case 4:
+		return v, Ulong
+	}
+	return uint64(uint16(v)), Int
 }
 
 // Executable expressions wrap at the promoted width, including during

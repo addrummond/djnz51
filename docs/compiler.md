@@ -314,6 +314,11 @@ signed byte tables, numeric initializers and bytes in string rows of
 multidimensional arrays must fit −128 to 127. A one-dimensional signed
 byte table can still use raw bytes such as `\xff` in a string initializer.
 
+For [wide literals](compatibility.md#character-and-string-literals), use
+an array of the corresponding unsigned element type. Array bounds,
+indices and pointer arithmetic count elements. CODE placement and RAM
+budgets count bytes, including the full width of any terminator.
+
 ## Binary resources
 
 `#embed` reads a regular file as raw bytes. Each byte becomes an integer
@@ -379,6 +384,7 @@ including its definition.
 #include <stdint.h>
 
 [[djnz51::private]] int16_t twice(int16_t x) { return x + x; }
+[[djnz51::extended_inline]]
 inline int16_t scale(int16_t x) { return twice(x) + 1; }
 ```
 
@@ -407,8 +413,10 @@ In this header, all callers advance one counter and use one lookup table.
 
 #include <stdint.h>
 
+[[djnz51::extended_inline]]
 inline const uint8_t steps[] = {1, 3, 7};
 
+[[djnz51::extended_inline]]
 inline uint8_t next_sequence(void) {
     static uint8_t counter;
     return ++counter;
@@ -430,15 +438,32 @@ storage. Inline variables cannot have placement attributes or thread storage.
 
 ### C11 portability
 
-Both the inline variable `steps` and the mutable static local `counter`
-in the example rely on extensions. djnz51 accepts the following without
-the diagnostic required by C11 (§§5.1.1.3 and 6.7.4).
+Applying `inline` to a typedef or a standalone tag declaration is an
+error. A typedef can name a function type. For example, after
+`typedef int F(void);`, the declaration `inline F f;` declares a function.
+
+By default, djnz51 warns about three C11 constraint violations in user
+code (C11 §§5.1.1.3 and 6.7.4).
 
 * Applying `inline` to a variable.
-* Defining a modifiable static local in an inline definition with external linkage.
+* Defining a modifiable static or thread-local object in an inline definition with external linkage.
 * Referring to a file-private function or object in such a definition.
 
-The last two restrictions do not apply to `static inline` functions.
+The last two restrictions do not apply to `static inline` functions or
+to a body that supplies the C external definition. A later file-scope
+`extern` declaration in the same translation unit can make that distinction.
+
+djnz51 also warns when the program uses a shared inline function without
+a separate external definition. An unused function avoids this warning,
+but its body still gets the checks above.
+
+If you intend to use these extensions, put `[[djnz51::extended_inline]]`
+before the inline function definition or inline variable as shown above.
+The attribute takes no arguments. On `next_sequence` it silences both the
+warning about `counter` and the warning about the missing external definition.
+It leaves other diagnostics, linkage and inlining decisions unchanged.
+Keep the attribute consistent across [matching definitions](#when-definitions-must-match).
+
 For portable C11 with one shared counter, put the function body in a
 single C file and its prototype in the header.
 

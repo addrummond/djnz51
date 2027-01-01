@@ -23,7 +23,7 @@ func (p *frontend) planInitializer(d declaration, n *parse.Initializer) initPlan
 	plan.seen = make([]bool, tree.end)
 	plan.table = d.table
 	plan.writes = make([]initWrite, 0, tree.end)
-	if str != nil && tree.characters {
+	if str != nil && tree.characters != Void {
 		p.initString(tree, str.Expr, &plan)
 		plan.used = tree.end
 	} else {
@@ -141,7 +141,11 @@ func (p *lowerer) lowerWrites(d declaration, writes []initWrite) {
 		var x int
 		switch {
 		case w.kind != sourceValue:
-			x = p.value(Int, Inst{Op: OpConst, Value: uint64(w.raw), Line: w.at.Line})
+			typ := Int
+			if w.kind == knownUnit && !l.typ.IsByte() {
+				typ = l.typ
+			}
+			x = p.value(typ, Inst{Op: OpConst, Value: uint64(w.raw), Line: w.at.Line})
 		case l.callback != nil:
 			x = p.lowerCallback(w.checked, l.callbackKey)
 		default:

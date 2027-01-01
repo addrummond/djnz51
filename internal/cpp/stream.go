@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/addrummond/djnz51/internal/literal"
 )
 
 // Tokens retain the presumed line until argument prescan. The hide set
@@ -267,7 +269,7 @@ func (p *processor) recordConstants(file string, tokens []ppToken) {
 		if t.text == "" || t.text[0] < '0' || t.text[0] > '9' {
 			continue
 		}
-		v, err := strconv.ParseUint(strings.TrimRight(t.text, "uUlL"), 0, 8)
+		v, err := strconv.ParseUint(literal.NumberText(strings.TrimRight(t.text, "uUlL")), 0, 8)
 		if err != nil {
 			continue
 		}

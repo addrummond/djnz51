@@ -39,13 +39,36 @@ func (p *frontend) visitUnit(unit *parse.Unit, hot map[string]int) {
 }
 
 func (p *frontend) visitDeclaration(d *parse.Declaration, hot map[string]int) {
+	if len(d.Functions) > 0 && (d.Typedef || len(d.Declarators) == 0) {
+		spec := d.Functions[0]
+		p.fail(spec, "%s requires a function declaration", spec.Text)
+		return
+	}
 	for _, v := range d.Storage {
 		if v.Text == "constexpr" && (d.Typedef || len(d.Declarators) != 1) {
 			p.fail(v, "constexpr requires a single object definition")
 			return
 		}
 	}
+	// The intent marker can accompany a code generation attribute. Keep
+	// the original declaration intact for subsequent linkage passes.
+	extended := false
 	for _, a := range d.Attributes {
+		if a.Namespace.Text == "djnz51" && a.Name.Text == "extended_inline" {
+			if extended {
+				p.fail(a.Name, "duplicate extended_inline attribute")
+				return
+			}
+			if a.Parenthesized {
+				p.fail(a.Name, "extended_inline takes no arguments")
+				return
+			}
+			if d.Typedef || len(d.Declarators) == 0 || p.actionPlan != nil {
+				p.fail(a.Name, "extended_inline requires a file-scope inline definition")
+				return
+			}
+			extended = true
+		}
 		if a.Namespace.Text == "djnz51" && a.Name.Text == "private" && (d.Typedef || len(d.Declarators) == 0 || p.actionPlan != nil) {
 			p.fail(a.Name, "private requires a file-scope function declaration")
 			return
@@ -61,7 +84,7 @@ func (p *frontend) visitDeclaration(d *parse.Declaration, hot map[string]int) {
 	case d.Typedef:
 		p.aliasDeclaration(d)
 	case len(d.Declarators) > 0:
-		p.declaration(p.linked, hot, d)
+		p.declaration(p.linked, hot, d, extended)
 	case d.Operand().Underlying != nil && !d.Operand().Defined:
 		p.enumSpec(&d.Specifiers)
 	case d.Operand().Defined || len(d.Keywords) == 1 && d.Keywords[0].Text == "enum":
@@ -177,6 +200,10 @@ func (p *frontend) ramAlignment(n *parse.Declaration, attr string) int {
 }
 
 func (p *frontend) checkAssertion(n *parse.Declaration) {
+	if n.At.Text == "_Static_assert" && len(n.Message) == 0 {
+		p.extension(n.At, "C11 requires a message in _Static_assert")
+	}
+	message := p.stringParts(n.Message)
 	test := p.checkExpression(n.Assertion, 0)
 	if test == nil || test.typ == Void {
 		p.fail(n.At, "invalid static assertion condition")
@@ -194,7 +221,7 @@ func (p *frontend) checkAssertion(n *parse.Declaration) {
 	if p.evaluateConstant(q.fn, -1, n.At) == 0 {
 		msg := "static assertion failed"
 		if len(n.Message) > 0 {
-			msg += ": " + string(p.stringParts(n.Message))
+			msg += ": " + string(message)
 		}
 		p.fail(n.At, "%s", msg)
 	}

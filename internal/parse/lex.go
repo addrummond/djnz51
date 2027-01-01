@@ -119,30 +119,22 @@ func lex(s, file string, report func(Token, string), raw map[int]string) []Token
 			}
 			line, file, s = n, name, rest
 			continue
-		case strings.HasPrefix(s, "u8\""), s[0] == '"' || s[0] == '\'':
-			utf8 := s[0] == 'u'
-			if utf8 {
-				step()
-				step()
-				start.Col += 2
-			}
-			n := 1
-			for n < len(s) && s[n] != s[0] && s[n] != '\n' {
+		case literal.Quote(s) >= 0:
+			q := literal.Quote(s)
+			n := q + 1
+			for n < len(s) && s[n] != s[q] && s[n] != '\n' {
 				if s[n] == '\\' {
 					n++
 				}
 				n++
 			}
-			if n >= len(s) || s[n] != s[0] {
+			if n >= len(s) || s[n] != s[q] {
 				report(start, "unterminated quoted literal")
 				s = s[min(n, len(s)):]
 				col += n
 				continue
 			}
 			start.Text = s[:n+1]
-			if utf8 && raw != nil {
-				raw[len(out)] = "u8" + start.Text
-			}
 			out = append(out, start)
 			col += n + 1
 			s = s[n+1:]
@@ -156,25 +148,7 @@ func lex(s, file string, report func(Token, string), raw map[int]string) []Token
 		}
 		n := 1
 		if digit(s[0]) || s[0] == '.' && len(s) > 1 && digit(s[1]) {
-			hex := strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X")
-			mantissa := hex
-			validDigit := func(b byte) bool { return digit(b) || mantissa && ('a' <= b && b <= 'f' || 'A' <= b && b <= 'F') }
-			for n < len(s) {
-				b := s[n]
-				prev := s[n-1]
-				exponent := prev == 'p' || prev == 'P' || !hex && (prev == 'e' || prev == 'E')
-				if exponent {
-					mantissa = false
-				}
-				if b == '\'' && n+1 < len(s) && validDigit(s[n-1]) && validDigit(s[n+1]) {
-					n++
-					continue
-				}
-				if !digit(b) && !letter(b) && b != '.' && !(exponent && (b == '+' || b == '-')) {
-					break
-				}
-				n++
-			}
+			n = literal.NumberEnd(s, 0)
 		} else if letter(s[0]) {
 			for n < len(s) && (letter(s[n]) || digit(s[n])) {
 				n++
@@ -189,7 +163,7 @@ func lex(s, file string, report func(Token, string), raw map[int]string) []Token
 		}
 		start.Text = s[:n]
 		if digit(s[0]) || s[0] == '.' && n > 1 && digit(s[1]) {
-			start.Text = strings.ReplaceAll(start.Text, "'", "")
+			start.Text = literal.NumberText(start.Text)
 			if len(start.Text) != n && raw != nil {
 				raw[len(out)] = s[:n]
 			}
@@ -208,7 +182,7 @@ func lex(s, file string, report func(Token, string), raw map[int]string) []Token
 }
 
 func (t Token) Identifier() bool {
-	if t.Text == "" || !letter(t.Text[0]) {
+	if t.Text == "" || !letter(t.Text[0]) || literal.Quote(t.Text) >= 0 {
 		return false
 	}
 	switch t.Text {
@@ -218,3 +192,13 @@ func (t Token) Identifier() bool {
 	return true
 }
 func (t Token) BooleanType() bool { return t.Text == "bool" || t.Text == "_Bool" }
+
+func (t Token) IsString() bool {
+	q := literal.Quote(t.Text)
+	return q >= 0 && t.Text[q] == '"'
+}
+
+func (t Token) IsCharacter() bool {
+	q := literal.Quote(t.Text)
+	return q >= 0 && t.Text[q] == '\''
+}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/addrummond/djnz51/internal/literal"
 )
 
 // Use longest-match punctuation so ## joins complete preprocessing
@@ -24,17 +26,12 @@ func punctuatorEnd(s string, i int) int {
 	return i + 1
 }
 
-func literalTokenEnd(s string, i int) (end int, literal, closed bool) {
-	if i >= len(s) {
+func literalTokenEnd(s string, i int) (end int, quoted, closed bool) {
+	q := literal.Quote(s[i:])
+	if q < 0 {
 		return i, false, false
 	}
-	if strings.HasPrefix(s[i:], `u8"`) {
-		i += 2
-	} else if i+1 < len(s) && (s[i] == 'L' || s[i] == 'u' || s[i] == 'U') && (s[i+1] == '"' || s[i+1] == '\'') {
-		i++
-	} else if s[i] != '"' && s[i] != '\'' {
-		return i, false, false
-	}
+	i += q
 	quote := s[i]
 	i++
 	for i < len(s) {
@@ -62,7 +59,7 @@ func tokenEnd(s string, i int) int {
 			i++
 		}
 	case ch >= '0' && ch <= '9' || ch == '.' && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9':
-		i = scanPPNumber(s, i)
+		i = literal.NumberEnd(s, i)
 	default:
 		return punctuatorEnd(s, i)
 	}

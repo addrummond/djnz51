@@ -156,6 +156,9 @@ func (p *frontend) localDeclaration(n *parse.Declaration, a *checkedAction, forI
 			return
 		}
 		if static {
+			if p.inlineWarningName != "" && !d.immutableRecord() {
+				p.inlineDiagnostics.warnInline(id, p.unitName, p.inlineWarningName, "C11 forbids modifiable static or thread-local objects in an external-linkage inline definition")
+			}
 			d.static = true
 			d.name = fmt.Sprintf("static.%s.%d.%s", p.signature.name, len(p.module.objects)+len(p.module.tables), id.Text)
 

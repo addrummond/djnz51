@@ -3,9 +3,28 @@ package ir
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/addrummond/djnz51/internal/parse"
 )
+
+// Keep extensions available while diagnosing C11 constraints at user
+// sites. Bundled headers use the compiler's native dialect.
+func (p *frontend) extension(at token, message string) {
+	if !strings.HasPrefix(at.Source, "<djnz51/") {
+		p.warn(at, message)
+	}
+}
+
+func (m *checkedModule) warnInline(at token, unit, name, message string) {
+	if strings.HasPrefix(at.Source, "<djnz51/") {
+		return
+	}
+	if at.File == "" {
+		at.File = unit
+	}
+	m.warn(at, fmt.Sprintf("%s. Add [[djnz51::extended_inline]] to the definition of %q to silence this warning", message, name))
+}
 
 func (p *frontend) warn(at token, message string) {
 	if p.failed || p.module == nil {
@@ -14,7 +33,11 @@ func (p *frontend) warn(at token, message string) {
 	if at.File == "" {
 		at.File = p.unitName
 	}
-	p.module.warn(at, message)
+	dst := p.module
+	if p.inlineDiagnostics != nil {
+		dst = p.inlineDiagnostics
+	}
+	dst.warn(at, message)
 }
 
 func (m *checkedModule) warn(at token, message string) {

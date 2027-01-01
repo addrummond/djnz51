@@ -133,7 +133,7 @@ func (p *frontend) addressConstant(r *AddressInit, x *checkedExpr, address bool)
 		r.Base = x.array.name
 		return true
 	case x.kind == exString:
-		r.Base = poolString(&p.module.tables, x.stringArg)
+		r.Base = poolString(&p.module.tables, x)
 		return true
 	case x.kind == exCast:
 		return p.addressConstant(r, x.left, false)

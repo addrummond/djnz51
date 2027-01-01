@@ -70,3 +70,19 @@ foo value;`)
 		t.Fatal(u.Declarations[0])
 	}
 }
+
+func TestDigitSeparators(t *testing.T) {
+	for input, want := range map[string]string{
+		"1'000": "1000", "1'000'000L": "1000000L", "0xAB'CDu": "0xABCDu", "0b10'01": "0b1001", "1.2'5e1'0": "1.25e10", "0x1.a'fp-1'0": "0x1.afp-10",
+	} {
+		u := unit(t, "int x="+input+";")
+		if got := u.Declarations[0].Declarators[0].Init.Expr.At.Text; got != want {
+			t.Errorf("%s: got %q, want %q", input, got, want)
+		}
+	}
+	for _, input := range []string{"1''2", "1'", "0x'1", "1'e3", "1e'2", "1.'0", "0x1p1'a", "1'u"} {
+		if _, err := Parse("int x="+input+";", "input.c"); err == nil {
+			t.Errorf("accepted %s", input)
+		}
+	}
+}

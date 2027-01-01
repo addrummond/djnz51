@@ -13,10 +13,13 @@ func (p *Parser) attributeStart() bool {
 	return p.Peek().Text == "[" && len(p.Tokens) > 1 && p.Tokens[1].Text == "["
 }
 
-// A misplaced privacy attribute must never silently publish the name.
+// Declaration-only attributes must not silently disappear on a declarator.
 func (p *Parser) attributes() []Attribute {
 	attrs := p.declarationAttributes()
 	for _, a := range attrs {
+		if a.Namespace.Text == "djnz51" && a.Name.Text == "extended_inline" {
+			p.fail(a.Name, "extended_inline must precede the inline definition")
+		}
 		if a.private() {
 			p.fail(a.Name, "private requires a file-scope function declaration")
 		}

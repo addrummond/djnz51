@@ -87,7 +87,7 @@ func (p *frontend) operandTypeFor(s *parse.Expr, depth int, use operandUse) *sou
 		}
 		return nil
 	case parse.ExprString:
-		return (&sourceType{scalar: Byte, source: plainChar}).array([]int{p.stringLength(s)}, nil)
+		return p.decodeString(s).declaration().sourceType()
 	case parse.ExprGeneric:
 		if a := p.selectAssociation(s, depth+1); a != nil {
 			return p.operandTypeFor(a.Value, depth+1, use)

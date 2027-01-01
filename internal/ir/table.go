@@ -1,7 +1,10 @@
 package ir
 
 import (
+	"encoding/binary"
 	"slices"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/addrummond/djnz51/internal/literal"
 	"github.com/addrummond/djnz51/internal/parse"
@@ -65,7 +68,12 @@ func (p *frontend) defineTable(d declaration, n *parse.Initializer, attr string)
 
 func (p *frontend) tableBytes(d declaration, n *parse.Initializer, limit int) []byte {
 	if value := d.characterString(n); value != nil {
-		return p.stringBytes(d, p.decodeString(value.Expr).bytes(), limit)
+		text := p.decodeString(value.Expr)
+		if text.typ != Byte {
+			p.fail(value.At, "incompatible string literal and array element type")
+			return nil
+		}
+		return p.stringBytes(d, text.bytes(), limit)
 	}
 	data := make([]byte, d.length)
 	plan := p.planInitializer(d, n)
@@ -114,18 +122,33 @@ func (p *frontend) stringBytes(d declaration, data []byte, limit int) []byte {
 	return append(data, make([]byte, d.length-len(data))...)
 }
 
-func (p *frontend) stringChunk(t token) []byte {
-	data, ok := literal.Bytes(t.Text[1 : len(t.Text)-1])
+func (p *frontend) stringChunk(t token, width int) []byte {
+	q := literal.Quote(t.Text)
+	data, ok := literal.Encode(t.Text[q+1:len(t.Text)-1], width)
 	if !ok {
 		p.fail(t, "invalid escape in character constant or string")
 	}
 	return data
 }
 
+// Convert target code units to UTF-8 for diagnostics and assembly templates.
 func (p *frontend) stringParts(parts []token) []byte {
-	var data []byte
-	for _, t := range parts {
-		data = append(data, p.stringChunk(t)...)
+	d := p.decodeParts(parts)
+	data := d.bytes()
+	switch d.typ {
+	case Uint:
+		units := make([]uint16, len(data)/2)
+		for i := range units {
+			units[i] = binary.LittleEndian.Uint16(data[2*i:])
+		}
+		return []byte(string(utf16.Decode(units)))
+	case Ulong:
+		var out []byte
+		for len(data) > 0 {
+			out = utf8.AppendRune(out, rune(binary.LittleEndian.Uint32(data)))
+			data = data[4:]
+		}
+		return out
 	}
 	return data
 }

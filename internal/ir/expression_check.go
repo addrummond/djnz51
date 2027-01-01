@@ -307,11 +307,14 @@ func (p *frontend) checkOperation(s *parse.Expr, depth int) *checkedExpr {
 	child := func(s *parse.Expr) *checkedExpr { return p.checkExpression(s, depth+1) }
 	switch s.Kind {
 	case parse.ExprString:
-		// C literals decay to char * even though modifying one is undefined.
-		data := p.literalData(s)
-		d := declaration{typ: Byte, source: plainChar, length: len(data) + 1}
+		text := p.decodeString(s)
+		d := text.declaration()
+		if d.objectSize() > maxCodeObject {
+			p.fail(t, "string too long for table")
+			return nil
+		}
 		x = p.arrayValue(d, t)
-		x.kind, x.stringArg = exString, data
+		x.kind, x.stringArg = exString, text.bytes()
 		return x
 	case parse.ExprCompound:
 		plan := p.compoundPlan(s)
@@ -401,8 +404,8 @@ func (p *frontend) checkOperation(s *parse.Expr, depth int) *checkedExpr {
 		case "false":
 			x.typ = Byte
 		default:
-			if t.Text[0] == '\'' {
-				x.bits, x.typ = p.character(t), Int
+			if t.IsCharacter() {
+				x.bits, x.typ = p.character(t)
 			} else {
 				x.bits, x.typ = integer(t)
 				if x.typ == Void && isFloatLiteral(t.Text) {
@@ -746,10 +749,6 @@ func compatiblePointers(a, b *checkedExpr) bool {
 	}
 	t, u := a.ctype.decay(), b.ctype.decay()
 	return t.kind == cPointer && u.kind == cPointer && compatibleTargets(t, u)
-}
-
-func (p *frontend) stringLength(s *parse.Expr) int {
-	return p.decodeString(s).size + 1
 }
 
 func (p *frontend) checkSize(s *parse.Expr, depth int) *checkedExpr {

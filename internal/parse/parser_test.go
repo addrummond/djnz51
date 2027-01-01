@@ -440,3 +440,19 @@ func TestInlineDefinitionTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteralPrefixes(t *testing.T) {
+	u := unit(t, `int a=U'京'; unsigned b[]=L"京" "!" L"\0"; unsigned c=u'x';`)
+	a := u.Declarations[0].Declarators[0].Init.Expr
+	if a.Kind != ExprLiteral || a.At.Text != "U'京'" || a.At.Identifier() {
+		t.Fatal(a)
+	}
+	b := u.Declarations[1].Declarators[0].Init.Expr
+	if b.Kind != ExprString || len(b.Strings) != 3 || b.Strings[0].Text != `L"京"` || b.Strings[2].Text != `L"\0"` {
+		t.Fatal(b)
+	}
+	c := u.Declarations[2].Declarators[0].Init.Expr
+	if c.Kind != ExprLiteral || c.At.Text != "u'x'" {
+		t.Fatal(c)
+	}
+}

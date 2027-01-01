@@ -152,6 +152,9 @@ func (p *frontend) checkCursorCall(e *parse.Expr) *cursorAction {
 		if len(e.Args) > 2 {
 			return nil
 		}
+		if len(e.Args) == 1 {
+			p.extension(at, "C11 requires the final named parameter in va_start")
+		}
 		if len(e.Args) == 2 {
 			last := e.Args[1]
 			if n, ok := p.params[last.At.Text]; last.Kind != parse.ExprName || !ok || n != k-1 {

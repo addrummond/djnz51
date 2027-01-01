@@ -9,12 +9,12 @@ import (
 )
 
 func (p *processor) condition(raw string) (bool, error) {
-	return p.conditionAt(raw, resources{})
+	return p.conditionAt(raw, resources{}, "")
 }
 
 // Resolve defined and literal probes before macro expansion. A macro
 // can also produce a probe during expansion.
-func (p *processor) conditionAt(raw string, r resources) (bool, error) {
+func (p *processor) conditionAt(raw string, r resources, file string) (bool, error) {
 	s, err := p.conditionOperators(raw, r, true)
 	if err != nil {
 		return false, err
@@ -42,6 +42,9 @@ func (p *processor) conditionAt(raw string, r resources) (bool, error) {
 	}
 	if strings.TrimSpace(c.rest) != "" {
 		return false, fmt.Errorf("unsupported #if condition")
+	}
+	if c.boolean != "" && p.warnings != nil {
+		fmt.Fprintf(p.warnings, "%s:%d: warning: %s in preprocessor condition uses C23 rules. C11 treats both true and false as 0 without macro definitions. Use 1 or 0 for portability\n", file, p.line, c.boolean)
 	}
 	return v.bits != 0, nil
 }
@@ -125,8 +128,9 @@ func truth(b bool) ppValue {
 }
 
 type predicate struct {
-	rest string
-	err  error
+	boolean string
+	rest    string
+	err     error
 }
 
 func (c *predicate) fail(reason string) ppValue {
@@ -225,16 +229,19 @@ func (c *predicate) atom(depth int, live bool) ppValue {
 		return v
 	}
 	if identifier(tok) {
+		if c.boolean == "" && (tok == "true" || tok == "false") {
+			c.boolean = tok
+		}
 		return truth(tok == "true")
 	}
-	if strings.HasPrefix(tok, "'") {
-		v, ok := literal.Character(tok)
+	if q := literal.Quote(tok); q >= 0 && tok[q] == '\'' {
+		v, width, ok := literal.Character(tok)
 		if !ok {
 			return c.fail("invalid character constant")
 		}
-		return ppValue{bits: uint64(v)}
+		return ppValue{bits: v, unsigned: width > 1}
 	}
-	v, base, suffix, ok := literal.Integer(tok)
+	v, base, suffix, ok := literal.Integer(literal.NumberText(tok))
 	unsigned := strings.Contains(suffix, "u") || base != 10 && v > math.MaxInt64
 	if !ok || !unsigned && v > math.MaxInt64 {
 		return c.fail("invalid integer or missing operand")

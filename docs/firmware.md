@@ -98,9 +98,9 @@ declarations, SDK headers and assembly replacements.
   The compiler can [eliminate some promotions](floating-point.md#choosing-a-precision)
   to six-byte `double`. Most math functions use single precision.
   [Square root](floating-point.md#arithmetic-and-headers) also supports `double`.
-* Use ordinary or `u8` strings for UTF-8 text. Wide-character support,
-  complex arithmetic, digraphs and trigraphs are excluded
-  from the [language subset](compatibility.md#intentional-exclusions).
+* Use ordinary or `u8` strings for UTF-8 text, `L` or `u` for UTF-16 and
+  `U` for UTF-32. See [character and string literals](compatibility.md#character-and-string-literals)
+  for element types and array sizes.
 
 ### Data layout
 
