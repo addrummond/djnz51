@@ -439,7 +439,7 @@ func beforeMove(n *node, v, safe byteSet, bases map[string]int) (byteSet, bool) 
 // Promotion can put both ends of an accumulator update in the same
 // register. If A is live, reload it from the updated register.
 func shortenRegisterUpdates(a *Asm, live []byteSet, drop []bool) {
-	before, prev := -1, -1
+	save, before, prev := -1, -1, -1
 	for j := range a.nodes {
 		n := &a.nodes[j]
 		if n.marker || drop[j] {
@@ -447,7 +447,8 @@ func shortenRegisterUpdates(a *Asm, live []byteSet, drop []bool) {
 		}
 		if n.op == opMOVRA && before >= 0 {
 			x, op := a.nodes[before], a.nodes[prev]
-			if x.op == opMOVAR && x.args[0] == n.args[0] && (op.op == opINCA || op.op == opDECA) {
+			if x.op == opMOVAR && (op.op == opINCA || op.op == opDECA) &&
+				(x.args[0] == n.args[0] || shortenPostfixCopy(a, live, drop, save, before, j)) {
 				a.nodes[j].op = opINCR
 				if op.op == opDECA {
 					a.nodes[j].op = opDECR
@@ -465,6 +466,35 @@ func shortenRegisterUpdates(a *Asm, live []byteSet, drop []bool) {
 				}
 			}
 		}
-		before, prev = prev, j
+		save, before, prev = before, prev, j
 	}
+}
+
+// A postfix update saves the old register before loading A. Update
+// the original in place if the accumulator is dead. Forward the saved
+// value directly to its final register when the temporary dies at the copy.
+func shortenPostfixCopy(a *Asm, live []byteSet, drop []bool, save, load, update int) bool {
+	if save < 0 || live[update+1].has(acc) {
+		return false
+	}
+	old := &a.nodes[save]
+	if old.op != opMOVRD || old.args[0] != a.nodes[load].args[0] || old.args[1] != a.nodes[update].args[0] {
+		return false
+	}
+	for j := update + 1; j < len(a.nodes); j++ {
+		n := a.nodes[j]
+		if n.marker || drop[j] {
+			continue
+		}
+		if n.op == opMOVDR && n.args[0] < 8 && n.args[0] != old.args[1] && n.args[1] == old.args[0] && !live[j+1].has(old.args[0]) {
+			old.args = []int{n.args[0], old.args[1]}
+			if a.multi {
+				old.mergeSources(n)
+			}
+			drop[j] = true
+			return true
+		}
+		break
+	}
+	return false
 }

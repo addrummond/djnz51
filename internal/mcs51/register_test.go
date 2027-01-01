@@ -232,3 +232,46 @@ func TestPreservingCallLiveness(t *testing.T) {
 		}
 	}
 }
+
+func TestPostfixRegisterUpdates(t *testing.T) {
+	for _, tc := range []string{"forward", "live temporary", "live accumulator", "different source", "branch"} {
+		var a Asm
+		if tc == "branch" {
+			a.Jump("JZ", "load")
+		}
+		source := 6
+		if tc == "different source" {
+			source = 5
+		}
+		a.Emit("MOVRD", 2, source)
+		if tc == "branch" {
+			a.Label("load")
+		}
+		a.Emit("MOVAR", 2)
+		a.Emit("DECA")
+		a.Emit("MOVRA", 6)
+		a.Emit("MOVDR", 4, 2)
+		a.Emit("MOVDR", 10, 4)
+		a.Emit("MOVDR", 11, 6)
+		if tc == "live temporary" {
+			a.Emit("MOVDR", 12, 2)
+		}
+		if tc == "live accumulator" {
+			a.Emit("MOVDA", 13)
+		}
+		a.Emit("RET")
+		reduceMoves(&a, &ir.Program{}, Map{RAM: 32, Placement: place.Result{DirectEnd: 32}})
+		update, forward := false, false
+		for _, n := range a.nodes {
+			if n.op == opDECR && n.args[0] == 6 {
+				update = true
+			}
+			if n.op == opMOVRD && n.args[0] == 4 && n.args[1] == 6 {
+				forward = true
+			}
+		}
+		if update != (tc == "forward") || forward != (tc == "forward") {
+			t.Errorf("%s: %v", tc, a.nodes)
+		}
+	}
+}

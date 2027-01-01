@@ -190,3 +190,63 @@ func TestPairSafety(t *testing.T) {
 		}
 	}
 }
+
+func TestUnrollBitScan(t *testing.T) {
+	for _, tc := range []struct {
+		name, qualifier, extra string
+		shifts                 int
+	}{
+		{"scan", "", "", 1},
+		{"volatile", "volatile", "", 5},
+		{"observe", "", "out=bits;", 5},
+		{"skip", "", "if(i==1)continue;", 5},
+		{"modify", "", "bits^=4;", 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := mustParseIR(t, "volatile unsigned char out; [[djnz51::hot(3)]] void main(void){"+tc.qualifier+` unsigned char bits=173;
+				for(unsigned char i=0;i<5;++i){
+					if(bits&1)out=i;
+					`+tc.extra+`
+					bits>>=1;
+				}
+				out=bits;
+			}`)
+			sites := p.SpeedSites()
+			j := slices.IndexFunc(sites, func(s SpeedSite) bool { return s.Kind == "loop" })
+			if j < 0 {
+				t.Fatal(sites)
+			}
+			q, _ := p.ApplySpeed(sites[j])
+			if q == nil {
+				t.Fatal("failed to unroll")
+			}
+			shifts := 0
+			for _, i := range q.Funcs[0].Code {
+				if i.Op == OpShr {
+					shifts++
+				}
+			}
+			if shifts != tc.shifts {
+				t.Fatalf("got %d shifts, want %d", shifts, tc.shifts)
+			}
+			trace := func(prog *Program) []uint64 {
+				m := newMachine(prog)
+				if _, err := m.run("main"); err != nil {
+					t.Fatal(err)
+				}
+				var values []uint64
+				for _, v := range m.trace {
+					values = append(values, v.value)
+				}
+				return values
+			}
+			want := trace(p)
+			if tc.name == "scan" {
+				want = []uint64{0, 2, 3, 5}
+			}
+			if got := trace(q); !slices.Equal(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		})
+	}
+}

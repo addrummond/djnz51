@@ -174,6 +174,51 @@ func (l *countedLoop) canPair(f Func) bool {
 	return true
 }
 
+// In a fully unrolled byte scan, test successive bits of the original
+// byte. Keep a single final shift so the value after the loop is exact.
+func (l *countedLoop) bitScan(p *Program, f Func) bool {
+	if len(l.values) > 8 || l.latch-l.body < 11 || l.returns {
+		return false
+	}
+	test, update := f.Code[l.body:l.body+5], f.Code[l.latch-6:l.latch]
+	name := test[0].Name
+	// Integer promotions produce (int)byte & 1 and (int)byte >> 1.
+	match := func(c []Inst, op Operation) bool {
+		return c[0].Op == OpLoad && c[0].Name == name && f.Temps[c[0].Dst] == Byte &&
+			c[1].Op == OpConst && c[1].Value == 1 && f.Temps[c[1].Dst] == Int &&
+			c[2].Op == OpConv && c[2].X == c[0].Dst && f.Temps[c[2].Dst] == Int &&
+			c[3].Op == op && c[3].X == c[2].Dst && c[3].Y == c[1].Dst && c[4].X == c[3].Dst
+	}
+	if !match(test, OpAnd) || test[4].Op != OpJz || !match(update, OpShr) ||
+		update[4].Op != OpConv || f.Temps[update[4].Dst] != Byte || update[5].Op != OpStore ||
+		update[5].Name != name || update[5].X != update[4].Dst || name == l.local.Name {
+		return false
+	}
+	if p.PrivateScalars()[name] != f.Name {
+		return false
+	}
+	// No other observations or edges skipping the shift. A jump to its
+	// first instruction lands at the end of a shortened copy.
+	uses := make([]int, len(f.Temps))
+	for pc, i := range f.Code {
+		if pc >= l.head && pc <= l.end && i.Name == name && pc != l.body && pc != l.latch-6 && pc != l.latch-1 {
+			return false
+		}
+		if pc >= l.body && pc < l.latch && (i.Op == OpJmp || i.Op == OpJz) && (i.Target < l.body+5 || i.Target > l.latch-6) {
+			return false
+		}
+		i.operands(func(x *int) { uses[*x]++ })
+	}
+	for _, seq := range [][]Inst{test[:4], update[:5]} {
+		for _, i := range seq {
+			if uses[i.Dst] != 1 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Append a fragment with fresh temporary IDs. Arguments
 // and the returned value retain the caller's IDs.
 func (f *Func) copyBody(src Func, body []Inst, args []int, counter string, k uint64) ([]Inst, map[int]int) {
@@ -273,8 +318,20 @@ func (p *Program) ApplySpeed(site SpeedSite) (*Program, []int) {
 		if p.Listing {
 			info = l.description(f, "unrolled")
 		}
+		payload := src.Code[l.body:l.latch]
+		scan := l.bitScan(p, src)
 		for iter, v := range l.values {
-			part, _ := f.copyBody(src, src.Code[l.body:l.latch], nil, l.local.Name, v)
+			fragment := payload
+			if scan && iter+1 < site.Trips {
+				fragment = fragment[:len(fragment)-6]
+			}
+			part, _ := f.copyBody(src, fragment, nil, l.local.Name, v)
+			if scan {
+				part[1].Value <<= iter
+				if iter+1 == site.Trips {
+					part[len(part)-5].Value = uint64(site.Trips)
+				}
+			}
 			if info != nil {
 				copy := *info
 				copy.Iteration = iter + 1
