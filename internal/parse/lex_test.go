@@ -47,3 +47,26 @@ func TestReject24BitLiteralSuffixes(t *testing.T) {
 		}
 	}
 }
+
+func TestIncludeIdentity(t *testing.T) {
+	u := unit(t, `#line 1 "one.h" 1
+#line 8 "shown.c"
+[[djnz51::private]] int foo(void);
+#line 1 "two.h" 1
+typedef int foo;
+#line 9 "shown.c" 2
+int call(void) {return foo();}
+#line 2 "test.c" 2
+foo value;`)
+	if len(u.Declarations) != 4 {
+		t.Fatal(len(u.Declarations))
+	}
+	for i, want := range []string{"one.h", "two.h", "one.h", "test.c"} {
+		if got := u.Declarations[i].At.Source; got != want {
+			t.Fatalf("%d: got %q want %q", i, got, want)
+		}
+	}
+	if u.Declarations[0].At.File != "shown.c" || u.Declarations[0].Attributes[0].Name.Text != "private" {
+		t.Fatal(u.Declarations[0])
+	}
+}

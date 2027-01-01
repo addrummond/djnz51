@@ -99,6 +99,7 @@ func (p *frontend) finishInline(c *inlineCapture, d declaration, tokens []string
 }
 
 type definitionShape struct {
+	private   map[string]Func
 	body      []Func
 	globals   []Global
 	objects   []Object
@@ -113,7 +114,7 @@ type definitionShape struct {
 	bools     map[string]bool
 }
 
-func (m *checkedModule) sharedShape(part *checkedModule, plan *addressPlan, errs *diagnostics) definitionShape {
+func (m *checkedModule) sharedShape(part *checkedModule, plan *addressPlan, errs *diagnostics, bodies map[string]Func) definitionShape {
 	part.wide = m.wide
 	p := &Program{Bools: map[string]bool{}, FarPointers: m.model.FarPointers}
 	g := newCallbacks()
@@ -121,17 +122,19 @@ func (m *checkedModule) sharedShape(part *checkedModule, plan *addressPlan, errs
 	maps.Copy(scratch.full, plan.current)
 
 	part.lower(p, g, scratch, errs)
+	private := map[string]Func{}
 	for j, f := range p.Funcs {
 		p.Funcs[j] = functionShape(f, nil)
+		m.comparePrivateCalls(&p.Funcs[j], bodies, private)
 	}
 	return definitionShape{
-		body: p.Funcs, globals: p.Globals, objects: p.Objects, tables: p.Tables,
+		private: private, body: p.Funcs, globals: p.Globals, objects: p.Objects, tables: p.Tables,
 		initial: p.Initial, addresses: p.Addresses, regions: p.RAMRegions, layout: p.XDataLayout,
 		flows: g.flows, selectors: g.ids, constants: p.constants, bools: p.Bools,
 	}
 }
 
-func (m *checkedModule) checkShared(plan *addressPlan, errs *diagnostics, used map[string]bool) {
+func (m *checkedModule) checkShared(plan *addressPlan, errs *diagnostics, used map[string]bool, bodies map[string]Func) {
 	for _, name := range slices.Sorted(maps.Keys(m.shared)) {
 		defs := m.shared[name]
 		// Objects must agree even when unused. Only functions
@@ -141,13 +144,13 @@ func (m *checkedModule) checkShared(plan *addressPlan, errs *diagnostics, used m
 			continue
 		}
 		first := defs[0]
-		want := m.sharedShape(first.part, plan, errs)
+		want := m.sharedShape(first.part, plan, errs, bodies)
 		for _, other := range defs[1:] {
 			part := other.part
 			part.linked, part.assertHandler = m.linked, m.assertHandler
 			part.bindRecordAddresses()
 			part.bindAssertions(errs)
-			got := m.sharedShape(part, plan, errs)
+			got := m.sharedShape(part, plan, errs, bodies)
 			sameTokens := slices.Equal(first.tokens, other.tokens)
 			if !sameTokens || !reflect.DeepEqual(got, want) {
 				detail := "body or referenced storage differs"

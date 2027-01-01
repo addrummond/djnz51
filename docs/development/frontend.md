@@ -26,6 +26,12 @@ file and line information. A splice keeps its byte offset until tokenization.
 A token spanning the splice belongs to its starting line. The next token
 can have a different line number even with no intervening whitespace.
 
+The internal line markers carry a trailing `1` on include entry and
+`2` on return. The lexer uses these flags to maintain the physical
+source stack. An ordinary `#line` changes the token's reported `File`
+and `Line` while leaving `Source` intact. Macro expansions use the
+invocation's source file.
+
 [Macro expansion](../../internal/cpp/stream.go) scans ordinary lines between
 directives as one token stream. Each token carries a presumed line and the
 macros suppressed during rescanning. Argument prescan uses the argument's
@@ -245,6 +251,16 @@ address through the [address plan](../../internal/ir/stored.go), which
 also tracks forwarded parameters.
 
 ## Scope and control flow
+
+[Private functions](../../internal/ir/private.go) use a per-source-file
+name map within each translation unit. The parser tracks private names
+when deciding whether a spelling still denotes a typedef. The checker
+looks for a local or parameter first, then a private name, then an
+ordinary file-scope declaration. Internal names use source ordinals
+in declaration order so filesystem paths stay out of linked symbols.
+For [shared inline definitions](../compiler.md#when-definitions-must-match),
+compare the private callees before specialization or reachability pruning
+can erase differences between copies.
 
 [Statement syntax](../../internal/parse/statement.go) records blocks, labels,
 loop clauses and nested statements. [Name resolution](../../internal/ir/statement_check.go)

@@ -235,7 +235,7 @@ inline float hypotf(float x,float y) {
 
 // Reduce to a short interval around 1 and sum the odd series for
 // 2*atanh((m-1)/(m+1)). The exponent contributes an integer to log2.
-inline float __log_series(float z) {
+[[djnz51::private]] inline float __log_series(float z) {
     const float w = z*z;
     float r = 1.0f/11;
     r = 1.0f/9+w*r;
@@ -263,7 +263,7 @@ inline float log1pf(float x) {
     if (fabsf(x) < 0.25f) return __log_series(x/(2+x));
     return 0.69314718f*log2f(1+x);
 }
-inline float __exp_series(float r) {
+[[djnz51::private]] inline float __exp_series(float r) {
     float y = 1;
     for (int k = 8; k > 1; k--) y = 1 + r*y/k;
     return r*y;
@@ -309,7 +309,7 @@ inline float cbrtf(float x) {
 
 // Binary long division keeps the remainder exact even when the quotient
 // exceeds the integer range. Retain seven low bits for remquo.
-inline float __rem(float x,float y,int nearest,int *quo) {
+[[djnz51::private]] inline float __rem(float x,float y,int nearest,int *quo) {
     *quo = 0;
     if (!y || !isfinite(x) || isnan(y)) return NAN;
     if (isinf(y) || !x) return x;
@@ -345,7 +345,7 @@ inline const unsigned char __two_over_pi[24] = {
 
 // Multiply the 24-bit significand one byte at a time. Keep only the
 // quadrant and 54 fractional bits, even for the largest finite inputs.
-inline float __reduce_angle(float x,int *quadrant) {
+[[djnz51::private]] inline float __reduce_angle(float x,int *quadrant) {
     *quadrant = 0;
     if (x <= 0.78539816f) return x;
     const unsigned long bits = __fp_bits(x);
@@ -364,7 +364,7 @@ inline float __reduce_angle(float x,int *quadrant) {
     const long long fraction = (long long)(window << 10) >> 10;
     return (float)fraction*0x1.921fb6p-54f;
 }
-inline float __trig(float x,int cosine) {
+[[djnz51::private]] inline float __trig(float x,int cosine) {
     if (!isfinite(x)) return NAN;
     int q;
     const float r = __reduce_angle(fabsf(x),&q);
@@ -451,12 +451,12 @@ inline float atanhf(float x) {
 inline float nanf(const char *tag) { return NAN; }
 
 // Represent a finite magnitude as M * 2^(E-150), including subnormals.
-inline unsigned long __sig(unsigned long u) {
+[[djnz51::private]] inline unsigned long __sig(unsigned long u) {
     unsigned long m = u & 0x7fffffUL;
     if ((unsigned char)(u >> 23)) m |= 0x800000UL;
     return m;
 }
-inline int __exponent(unsigned long u) {
+[[djnz51::private]] inline int __exponent(unsigned long u) {
     const int e = (unsigned char)(u >> 23);
     return e ? e : 1;
 }
@@ -503,13 +503,13 @@ inline float fmaf(float x,float y,float z) {
 
 // For small arguments use the series for exp(x*x)*erf(x). In the
 // positive tail evaluate the continued fraction for erfc directly.
-inline float __erf_small(float a) {
+[[djnz51::private]] inline float __erf_small(float a) {
     const float z = a*a;
     float s = 1;
     for (int i = 22; i > 0; i--) s = 1+2*z*s/(2*i+1);
     return 1.128379167f*a*expf(-z)*s;
 }
-inline float __error_function(float x,int complement) {
+[[djnz51::private]] inline float __error_function(float x,int complement) {
     const float a = fabsf(x);
     float r;
     if (a < 1.75f) {
@@ -531,7 +531,7 @@ inline float erfcf(float x) { return __error_function(x,1); }
 
 // Shift into the asymptotic region before applying Stirling's series.
 // Reflection reduces negative arguments to a positive argument.
-inline float __lg_positive(float a) {
+[[djnz51::private]] inline float __lg_positive(float a) {
     if (a == 1 || a == 2) return 0;
     float product = 1;
     while (a < 8) { product *= a; a++; }

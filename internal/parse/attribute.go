@@ -7,11 +7,24 @@ type Attribute struct {
 	Parenthesized   bool
 }
 
+func (a Attribute) private() bool { return a.Namespace.Text == "djnz51" && a.Name.Text == "private" }
+
 func (p *Parser) attributeStart() bool {
 	return p.Peek().Text == "[" && len(p.Tokens) > 1 && p.Tokens[1].Text == "["
 }
 
+// A misplaced privacy attribute must never silently publish the name.
 func (p *Parser) attributes() []Attribute {
+	attrs := p.declarationAttributes()
+	for _, a := range attrs {
+		if a.private() {
+			p.fail(a.Name, "private requires a file-scope function declaration")
+		}
+	}
+	return attrs
+}
+
+func (p *Parser) declarationAttributes() []Attribute {
 	var list []Attribute
 	for p.attributeStart() {
 		p.Tokens = p.Tokens[2:]

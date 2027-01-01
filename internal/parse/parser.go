@@ -10,6 +10,7 @@ type Parser struct {
 	raw        map[int]string
 	tokenCount int
 	scopes     []map[string]bool
+	private    map[sourceName]bool
 	Tokens     []Token
 	Err        Token
 	Message    string
@@ -68,6 +69,10 @@ func (p *Parser) leave() { p.depth-- }
 
 func (p *Parser) push() { p.scopes = append(p.scopes, nil) }
 func (p *Parser) pop()  { p.scopes = p.scopes[:len(p.scopes)-1] }
+
+// sourceName identifies a spelling within one physical file of a unit.
+type sourceName struct{ source, name string }
+
 func (p *Parser) bind(t Token, alias bool) {
 	if t.Text == "" {
 		return
@@ -96,6 +101,9 @@ func (p *Parser) typeStart(t Token) bool {
 		return true
 	}
 	for i := len(p.scopes) - 1; i >= 0; i-- {
+		if i == 0 && p.private[sourceName{t.Source, t.Text}] {
+			return false
+		}
 		if alias, ok := p.scopes[i][t.Text]; ok {
 			return alias
 		}

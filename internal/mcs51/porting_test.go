@@ -45,7 +45,7 @@ void main(void){printf("x=%1.2f %.0f %f",value,3.5,0.25f);}`)
 	if got := string(m.slot("s")[:m.read("n")]); got != "x=-1.12 4 0.250000" {
 		t.Fatalf("printf %q", got)
 	}
-	if m.out.Map.FunctionBytes["__fixed_real"] == 0 || m.out.Map.FunctionBytes["__print_real"] != 0 {
+	if m.out.Map.FunctionBytes["private1.__fixed_real"] == 0 || m.out.Map.FunctionBytes["private1.__print_real"] != 0 {
 		t.Fatal(m.out.Map.FunctionBytes)
 	}
 }
@@ -147,7 +147,7 @@ void main(void){
 	if got := string(m.slot("b")[:m.read("n")+1]); got != "-32768 and 65535\x00" {
 		t.Fatal(got)
 	}
-	if m.out.Map.FunctionBytes["vprintf"] != 0 || m.out.Map.FunctionBytes["__buffer_format"] != 0 {
+	if m.out.Map.FunctionBytes["vprintf"] != 0 || m.out.Map.FunctionBytes["private1.__buffer_format"] != 0 {
 		t.Fatal(m.out.Map.FunctionBytes)
 	}
 }

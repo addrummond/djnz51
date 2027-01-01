@@ -9,10 +9,10 @@
 #ifndef __DJNZ51_FIXED
 // The checker restricts this path to text and decimal int conversions.
 #ifdef __DJNZ51_BUFFER
-static int __decimal_sprintf(char *dst, const char *fmt, ...) {
+[[djnz51::private]] int __decimal_sprintf(char *dst, const char *fmt, ...) {
     const unsigned limit = (unsigned)-1;
 #else
-static int __decimal_printf(const char *fmt, ...) {
+[[djnz51::private]] int __decimal_printf(const char *fmt, ...) {
 #endif
     va_list args;
     va_start(args, fmt);
@@ -49,9 +49,9 @@ static int __decimal_printf(const char *fmt, ...) {
 }
 
 #ifdef __DJNZ51_BUFFER
-inline int __buffer_real(double value, unsigned char fmt, int precision, char *dst, unsigned limit, unsigned char width, unsigned char pad) {
+[[djnz51::private]] inline int __buffer_real(double value, unsigned char fmt, int precision, char *dst, unsigned limit, unsigned char width, unsigned char pad) {
 #else
-inline int __print_real(double value, unsigned char fmt, int precision, unsigned char width, unsigned char pad) {
+[[djnz51::private]] inline int __print_real(double value, unsigned char fmt, int precision, unsigned char width, unsigned char pad) {
 #endif
     union { double number; unsigned char bytes[6]; } bits;
     bits.number = value;
@@ -205,7 +205,7 @@ inline int __print_real(double value, unsigned char fmt, int precision, unsigned
 // Compute the exact decimal coefficient from the significand, then
 // round once. The largest coefficient has 128 digits. Its decimal
 // point can lie as far as 165 places from the least significant digit.
-static int __fixed_real(double value, unsigned char precision) {
+[[djnz51::private]] int __fixed_real(double value, unsigned char precision) {
     union { double number; unsigned char b[6]; } u;
     u.number = value;
     int count = 0;
@@ -281,7 +281,7 @@ static int __fixed_real(double value, unsigned char precision) {
 }
 
 // Only %x and %X, optionally zero padded. Emit high nibbles first.
-static int __hex_printf(const char *fmt, ...) {
+[[djnz51::private]] int __hex_printf(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     unsigned count = 0;
@@ -312,7 +312,7 @@ static int __hex_printf(const char *fmt, ...) {
 }
 
 // The checker has validated every conversion and precision in this literal.
-static int __fixed_printf(const char *fmt, ...) {
+[[djnz51::private]] int __fixed_printf(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     int count = 0;
@@ -330,7 +330,7 @@ static int __fixed_printf(const char *fmt, ...) {
 }
 #else
 #ifdef __DJNZ51_BUFFER
-inline int __buffer_format(char *dst, unsigned limit, const char *fmt, va_list args) {
+[[djnz51::private]] inline int __buffer_format(char *dst, unsigned limit, const char *fmt, va_list args) {
 #else
 inline int vprintf(const char *fmt, va_list args) {
 #endif

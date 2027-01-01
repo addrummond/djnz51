@@ -43,6 +43,7 @@ func (d declaration) formalType(k int) *formalType {
 }
 
 type declaration struct {
+	private     bool
 	constexpr   bool
 	constant    *constantObject
 	threadLocal bool
@@ -111,6 +112,7 @@ type frontend struct {
 	fullParams    map[string]bool
 	enumTags      []map[string]*enumTag
 	decls         map[string]declaration
+	private       map[string]privateScope
 	params        map[string]int
 	scopes        []map[string]declaration
 	tags          map[string][]field
@@ -203,12 +205,15 @@ func compileWithPlan(trees []syntaxUnit, interrupts map[int]string, checkOnly bo
 	if plan.full == nil {
 		plan.full = map[string]bool{}
 	}
-	for {
+	for pass := 0; ; pass++ {
 		plan.changed = false
 		plan.current = maps.Clone(plan.full)
 		m, err := checkUnits(trees, interrupts, model, plan)
 		if err != nil {
 			return nil, err
+		}
+		if pass == 0 && !checkOnly && len(trees) > 1 && len(m.shared) > 0 {
+			m.linkPrivateParameters(plan)
 		}
 		prog, err := m.build(plan, checkOnly, len(trees))
 		if err != nil || checkOnly || !plan.changed {
@@ -247,7 +252,7 @@ func checkUnits(units []syntaxUnit, interrupts map[int]string, model MemoryModel
 		m.bindRecordAddresses()
 		m.bindAssertions(&errs)
 		if len(errs) == 0 {
-			m.checkShared(plan, &errs, nil)
+			m.checkShared(plan, &errs, nil, nil)
 		}
 	}
 	if len(errs) != 0 {
@@ -264,6 +269,10 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 	prog := &Program{recursionStack: model.RecursionStack, FarPointers: model.FarPointers, xdataBytes: model.XDATABytes, Bools: map[string]bool{}}
 	callbacks := newCallbacks()
 	m.lower(prog, callbacks, plan, &errs)
+	var private map[string]Func
+	if !checkOnly && !plan.changed && len(m.shared) > 0 && unitCount > 1 {
+		private = m.indexPrivate(prog)
+	}
 	if !checkOnly && !plan.changed && len(errs) == 0 {
 		values := m.scalarConstants()
 		if model.Threads > 0 {
@@ -331,7 +340,7 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 		for name := range callbacks.ids {
 			used[name] = true
 		}
-		m.checkShared(plan, &errs, used)
+		m.checkShared(plan, &errs, used, private)
 		if len(errs) != 0 {
 			return nil, errors.Join(errs...)
 		}
@@ -679,7 +688,7 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 					return
 				}
 			}
-		case "assert_handler", "putchar", "getchar":
+		case "assert_handler", "putchar", "getchar", "private":
 			if a.Parenthesized {
 				p.fail(a.Name, "%s takes no arguments", attribute)
 				return
@@ -717,6 +726,13 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 		static = t.Text == "static"
 		extern = t.Text == "extern"
 	}
+	if attribute == "private" {
+		if extern || ce || tls {
+			p.fail(node.At, "private requires an internal function declaration")
+			return
+		}
+		static = true
+	}
 	if ce && (extern || tls || tree != nil) {
 		p.fail(node.At, "invalid constexpr declaration")
 		return
@@ -733,6 +749,19 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 	for i, item := range node.Declarators {
 		body := tree != nil
 		t, _ := p.composeType(spec, item.Declarator)
+		if p.failed {
+			return
+		}
+		if attribute == "private" {
+			if t.kind != cFunction {
+				p.fail(item.Name, "private requires a function declaration")
+				return
+			}
+			p.declarePrivate(item.Name)
+		} else if p.private[item.Name.Source].names[item.Name.Text] != "" {
+			p.fail(item.Name, "redeclaration of %q must also be private", item.Name.Text)
+			return
+		}
 		if p.failed {
 			return
 		}
@@ -862,8 +891,10 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 			}
 			d.defined = true
 		}
-		wasInline := p.decls[d.pos.Text].inlineOnly
-		p.decls[d.pos.Text] = d
+		key := p.fileKey(d.pos)
+		d.private = attribute == "private"
+		wasInline := p.decls[key].inlineOnly
+		p.decls[key] = d
 		if prev, ok := linked[d.name]; ok {
 			if !d.compatibleWith(prev, p.anonymous) {
 				p.fail(d.pos, "conflicting declaration of %q", d.name)
@@ -926,7 +957,8 @@ func (p *frontend) linkedDeclarator(spec declaration, static, extern bool, attri
 	if p.failed {
 		return declaration{}, nil
 	}
-	prev, exists := p.decls[id.Text]
+	key := p.fileKey(id)
+	prev, exists := p.decls[key]
 	if exists && (prev.alias || prev.enumerator) {
 		p.fail(id, "conflicting declaration of %q", id.Text)
 		return declaration{}, nil
@@ -977,7 +1009,7 @@ func (p *frontend) linkedDeclarator(spec declaration, static, extern bool, attri
 	d.boolean = boolean
 	d.vaList = spec.vaList
 	if static {
-		d.name = p.prefix + id.Text
+		d.name = p.prefix + key
 	}
 	// Only a const pointer to a single object can be a fixed alias.
 	d.threadLocal = tls

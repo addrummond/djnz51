@@ -79,7 +79,8 @@ func (p *frontend) specializeFormat(d declaration, name string, args []*checkedE
 	default:
 		return d
 	}
-	if alt, ok := p.decls[prefix+name]; ok && alt.function && alt.compatible(d) {
+	key := p.private["<djnz51/djnz51/format.h>"].names[prefix+name]
+	if alt, ok := p.decls[key]; ok && alt.function && alt.compatible(d) {
 		if compiled != nil {
 			args[index].stringArg = compiled
 		}

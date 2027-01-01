@@ -80,7 +80,11 @@ func (p *Parser) declaration(ctx Context) *Declaration {
 		return d
 	}
 	if p.attributeStart() {
-		d.addAttributes(p.attributes())
+		if ctx == Named {
+			d.addAttributes(p.declarationAttributes())
+		} else {
+			d.addAttributes(p.attributes())
+		}
 		if ctx != Parameter && p.take(";") {
 			d.AttributeOnly = true
 			return d
@@ -100,7 +104,16 @@ func (p *Parser) declaration(ctx Context) *Declaration {
 	for p.Message == "" {
 		itemStart := p.Tokens
 		item := InitDeclarator{Declarator: p.Declarator(ctx)}
-		if ctx != Member {
+		if ctx == Named && len(p.scopes) <= 1 && len(d.Attributes) == 1 && d.Attributes[0].private() {
+			// Hide an outer typedef only in the declaring source file.
+			if len(p.scopes) == 0 {
+				p.push()
+			}
+			if p.private == nil {
+				p.private = map[sourceName]bool{}
+			}
+			p.private[sourceName{item.Name.Source, item.Name.Text}] = true
+		} else if ctx != Member {
 			p.bind(item.Name, d.Typedef)
 		}
 		if ctx == Member && p.take(":") {

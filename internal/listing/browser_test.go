@@ -368,11 +368,12 @@ func TestOfflinePrimes(t *testing.T) {
   s.selectedIndex=[...s.options].find(o=>o.text==='composite').index;
   s.onchange();
   if(!el('dump').querySelector('b'))throw Error('missing selection');
-  for(const [fn,file,fragment] of [['u0.__decimal_printf','<djnz51/format.h>','int __decimal_printf('],['__c2_trap','<semihosting>','void __c2_trap(']]){
+  const decimal=[...el('fn').options].find(o=>o.value.endsWith('.__decimal_printf')).value;
+  for(const [fn,file,fragment] of [[decimal,'<djnz51/format.h>','int __decimal_printf('],['__c2_trap','<semihosting>','void __c2_trap(']]){
    el('fn').value=fn;el('fn').dispatchEvent(new Event('change'));
    if(el('file').selectedOptions[0].text!==file||!el('c').textContent.includes(fragment))throw Error('source for '+fn);
   }
-  el('fn').value='u0.__decimal_printf';el('fn').dispatchEvent(new Event('change'));
+  el('fn').value=decimal;el('fn').dispatchEvent(new Event('change'));
   if(!el('fn').selectedOptions[0].text.includes('Specialized')||
      !el('asm').querySelector('.specialized')||!el('asm').textContent.includes('fmt = "%d\\n"'))throw Error('missing specialization');
   const dim=[...el('c').querySelectorAll('.unmapped .code')];
@@ -392,7 +393,7 @@ func TestOfflinePrimes(t *testing.T) {
      document.querySelector('header>a').hash!=='#listing')throw Error('memory navigation');
   for(const section of ['table[aria-label="CODE"]','table[aria-label="Frames"]','.stack code']){
    const badges=[...map.querySelectorAll(section+' .specialized')];
-   if(badges.length!==1||!badges.some(b=>b.title.includes('fmt = "%d\\n"')&&b.previousSibling.textContent.includes('u0.__decimal_printf')))throw Error('specialization in '+section);
+   if(badges.length!==1||!badges.some(b=>b.title.includes('fmt = "%d\\n"')&&b.previousSibling.textContent.includes(decimal)))throw Error('specialization in '+section);
   }
   if(!map.querySelector('details').textContent.includes('composite starts at XDATA 0x0000')||
      !map.textContent.includes('0xFE00')||!map.textContent.includes('Semihosted output'))throw Error('memory explanation');

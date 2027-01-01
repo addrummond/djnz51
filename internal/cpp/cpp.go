@@ -357,12 +357,12 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 				if err != nil {
 					return p.fail(file, lineNo, err.Error())
 				}
-				fmt.Fprintf(out, "#line 1 %q\n", included)
+				fmt.Fprintf(out, "#line 1 %q 1\n", included)
 				if err := p.processFile(included, contents, includes, out); err != nil {
 					return err
 				}
 				p.macros["__FILE__"] = fileMacro
-				fmt.Fprintf(out, "#line %d %q\n", index+2+delta, file)
+				fmt.Fprintf(out, "#line %d %q 2\n", index+2+delta, file)
 			default:
 				if active {
 					if word == "error" {

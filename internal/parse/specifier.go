@@ -168,7 +168,11 @@ func (p *Parser) specifiers(d *Specifiers, declaration bool) {
 			continue
 		default:
 			if p.attributeStart() {
-				d.addAttributes(p.attributes())
+				if declaration {
+					d.addAttributes(p.declarationAttributes())
+				} else {
+					d.addAttributes(p.attributes())
+				}
 				continue
 			}
 			if !p.typeStart(t) || haveType && t.Identifier() {

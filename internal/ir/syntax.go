@@ -46,6 +46,10 @@ func (p *frontend) visitDeclaration(d *parse.Declaration, hot map[string]int) {
 		}
 	}
 	for _, a := range d.Attributes {
+		if a.Namespace.Text == "djnz51" && a.Name.Text == "private" && (d.Typedef || len(d.Declarators) == 0 || p.actionPlan != nil) {
+			p.fail(a.Name, "private requires a file-scope function declaration")
+			return
+		}
 		if a.Namespace.Text == "djnz51" && (a.Name.Text == "assert_handler" || stdioName(a.Name.Text)) && d.Body == nil {
 			p.fail(a.Name, "%s requires a function definition", a.Name.Text)
 			return

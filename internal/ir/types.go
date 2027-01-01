@@ -22,7 +22,7 @@ func (p *frontend) lookupName(t token) (declaration, bool) {
 	if t.Text == "__func__" && len(p.scopes) > 0 && p.signature.function {
 		return p.functionName(t), true
 	}
-	d, ok := p.decls[t.Text]
+	d, ok := p.decls[p.fileKey(t)]
 	return p.completed(d), ok
 }
 
@@ -49,6 +49,10 @@ func (p *frontend) registerType(id token, d declaration) {
 
 func (p *frontend) bindConstantOrAlias(id token, d declaration) {
 	if p.failed {
+		return
+	}
+	if len(p.scopes) == 0 && p.private[id.Source].names[id.Text] != "" {
+		p.fail(id, "conflicting declaration of %q", id.Text)
 		return
 	}
 	scope := p.decls

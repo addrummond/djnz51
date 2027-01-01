@@ -68,7 +68,7 @@ func (p *frontend) registerDeclaration(r Register, node *parse.Declaration) {
 		p.fail(id, "invalid register address")
 		return
 	}
-	if _, exists := p.decls[id.Text]; exists {
+	if _, exists := p.decls[p.fileKey(id)]; exists {
 		p.fail(id, "duplicate register declaration %q", id.Text)
 		return
 	}

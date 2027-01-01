@@ -10,6 +10,7 @@ import (
 type Token struct {
 	Text, File string
 	Line, Col  int
+	Source     string // Physical source file, independent of #line.
 }
 
 func digit(b byte) bool  { return b >= '0' && b <= '9' }
@@ -50,6 +51,8 @@ func lex(s, file string, report func(Token, string), raw map[int]string) []Token
 	size := len(s)
 	var out []Token
 	line, col := 1, 1
+	source := file
+	var parents []string
 	step := func() {
 		if s[0] == '\n' {
 			line++
@@ -68,7 +71,7 @@ func lex(s, file string, report func(Token, string), raw map[int]string) []Token
 		if len(s) == 0 {
 			break
 		}
-		start := Token{Line: line, Col: col, File: file}
+		start := Token{Line: line, Col: col, File: file, Source: source}
 		switch {
 		case strings.ContainsRune(" \n\r\t\v\f", rune(s[0])):
 			step()
@@ -96,12 +99,23 @@ func lex(s, file string, report func(Token, string), raw map[int]string) []Token
 			marker, rest, _ := strings.Cut(s[6:], "\n")
 			number, path, _ := strings.Cut(marker, " ")
 			n, err := strconv.Atoi(number)
+			// Include markers carry entry and return flags. A user
+			// #line directive changes only the presumed location.
+			path, enter := strings.CutSuffix(path, " 1")
+			path, leave := strings.CutSuffix(path, " 2")
 			name, pathErr := strconv.Unquote(path)
-			if err != nil || n <= 0 || pathErr != nil {
+			if err != nil || n <= 0 || pathErr != nil || leave && (enter || len(parents) == 0) {
 				report(start, "invalid source marker")
 				s = rest
 				line++
 				continue
+			}
+			if enter {
+				parents = append(parents, source)
+				source = name
+			} else if leave {
+				source = parents[len(parents)-1]
+				parents = parents[:len(parents)-1]
 			}
 			line, file, s = n, name, rest
 			continue
@@ -190,7 +204,7 @@ func lex(s, file string, report func(Token, string), raw map[int]string) []Token
 		s = s[n:]
 		col += n
 	}
-	return append(out, Token{Line: line, Col: col, File: file})
+	return append(out, Token{Line: line, Col: col, File: file, Source: source})
 }
 
 func (t Token) Identifier() bool {

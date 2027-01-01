@@ -73,7 +73,7 @@ void main(void) { printf(format, -42); }
 	if got := string(m.slot("output")[:m.read("used")]); got != "-42" {
 		t.Fatalf("got %q", got)
 	}
-	if _, retained := m.out.Map.FunctionBytes["__print_real"]; retained || len(m.out.Image) > 1800 {
+	if _, retained := m.out.Map.FunctionBytes["private1.__print_real"]; retained || len(m.out.Image) > 1800 {
 		t.Fatalf("integer formatting retained float conversion: %d bytes", len(m.out.Image))
 	}
 }

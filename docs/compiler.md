@@ -360,6 +360,37 @@ portable headers. The [whole-program optimizer](development/optimizer.md#whole-p
 can share code and tables when the result is smaller. Each file still
 has its own static objects and function identities.
 
+### Source-file-private functions
+
+Use `[[djnz51::private]]` to keep a helper's name inside the source file
+that declares it. This djnz51 extension works with any filename extension.
+It implies internal linkage and accepts an explicit `static` or `inline`.
+Put the attribute on every file-scope declaration of the function,
+including its definition.
+
+```c
+// scale.h
+[[djnz51::private]] int twice(int x) { return x + x; }
+inline int scale(int x) { return twice(x) + 1; }
+```
+
+```c
+// main.c
+#include "scale.h"
+int twice(int x) { return x * 2; }  // An independent function
+```
+
+The call in `scale` binds to the helper in `scale.h`. An includer and
+an included file cannot see each other's private names. Including the
+same file again resumes its declarations. Normal declaration order and
+local shadowing apply. A `#line` directive only changes reported locations.
+
+Macros use the scope where they expand. A macro intended for callers
+in other files therefore needs a visible function or wrapper. Privacy
+controls name lookup only. A function pointer can still pass between files.
+
+### Shared definitions
+
 In this header, all callers advance one counter and use one lookup table.
 
 ```c
@@ -415,6 +446,12 @@ but changing a parameter name or writing `return (1);` in one file and
 diagnostic points to the same header in both files. djnz51 also compares
 types, initializers and referenced storage. Identical spelling can still
 refer to different file-private helpers or objects.
+
+When a shared inline function directly calls a `[[djnz51::private]]`
+helper, the compiler checks that the helper comes from the same source
+file and has matching code and storage references in each translation
+unit. This check follows calls to other private helpers. Taking the
+address of a private function retains its per-unit identity.
 
 ### Differences from C++
 

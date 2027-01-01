@@ -626,7 +626,7 @@ func TestSpecializedPrimes(t *testing.T) {
 	}
 	found, removed := false, false
 	for _, f := range r.Functions {
-		if f.Name == "u0.__decimal_printf" && f.Specialized && f.End > f.Line && f.Arguments[0] == `fmt = "%d\n"` {
+		if strings.HasSuffix(f.Name, ".__decimal_printf") && f.Specialized && f.End > f.Line && f.Arguments[0] == `fmt = "%d\n"` {
 			found = true
 		}
 	}

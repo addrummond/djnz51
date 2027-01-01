@@ -388,7 +388,7 @@ func TestStdioAttributes(t *testing.T) {
 
 func TestSplicedTokenPositions(t *testing.T) {
 	tokens := Lex("in\\\nt x=\\\r\n42;\n", "test.c", func(at Token, msg string) { t.Fatal(at, msg) })
-	for i, want := range []Token{{"int", "test.c", 1, 1}, {"x", "test.c", 2, 3}, {"=", "test.c", 2, 4}, {"42", "test.c", 3, 1}, {";", "test.c", 3, 3}, {"", "test.c", 4, 1}} {
+	for i, want := range []Token{{"int", "test.c", 1, 1, "test.c"}, {"x", "test.c", 2, 3, "test.c"}, {"=", "test.c", 2, 4, "test.c"}, {"42", "test.c", 3, 1, "test.c"}, {";", "test.c", 3, 3, "test.c"}, {"", "test.c", 4, 1, "test.c"}} {
 		if tokens[i] != want {
 			t.Fatalf("token %d: got %+v, want %+v", i, tokens[i], want)
 		}
