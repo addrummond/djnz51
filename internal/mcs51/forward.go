@@ -60,6 +60,7 @@ func forwardRegisters(a *Asm) {
 				out = append(out[:older], out[older+1:]...)
 				prev--
 				if n.op == opADDI {
+					a.forwardedAdds.include(n.args[0])
 					out = append(out[:prev], out[prev+1:]...)
 					prev = -1
 				}
@@ -162,10 +163,10 @@ func foldRegisterMove(p, n *node, live byte) bool {
 		p.args = []int{d}
 	case opMOVRD:
 		p.op = opMOVDD
-		p.args[0] = d
+		p.args = []int{d, p.args[1]}
 	case opMOVRI:
 		p.op = opMOVDI
-		p.args[0] = d
+		p.args = []int{d, p.args[1]}
 	}
 	shortenRegister(p)
 	return true

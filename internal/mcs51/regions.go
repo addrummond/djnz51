@@ -3,6 +3,8 @@ package mcs51
 import (
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/addrummond/djnz51/internal/ir"
 )
@@ -66,7 +68,7 @@ func (memo *searchMemo) measureRegions(p, q *ir.Program, trial bool) (Output, er
 	screen := len(edits) > 1 && len(p.ThreadRoots) == 0 && stageSearch(p) && !memo.exactRAM
 	if screen {
 		previous := memo.regions
-		memo.regions = new(regionSurvey)
+		memo.regions = &regionSurvey{programs: new(regionPrograms)}
 		defer func() { memo.regions = previous }()
 	}
 	base, err := memo.measureProgram(p, q, trial)
@@ -89,14 +91,14 @@ func (memo *searchMemo) measureRegions(p, q *ir.Program, trial bool) (Output, er
 			weights[k] *= int(min(peaks[k], 1<<16))
 		}
 	}
+	var programs *regionPrograms
+	if memo.regions != nil {
+		programs = memo.regions.programs
+	}
 	report := &SpeedReport{Function: strings.Join(names, ", "), DefaultBytes: len(base.Image), Decision: "no profitable speed changes", Weights: weights}
 	build := func(choices []ir.SpeedSite) (Output, bool) {
-		candidate, _, pcs := speedProgram(p, choices)
-		if candidate == nil {
-			return Output{}, false
-		}
-		evaluated, err := candidate.Evaluate()
-		if err != nil {
+		candidate, evaluated, pcs := programs.prepare(p, choices)
+		if evaluated == nil {
 			return Output{}, false
 		}
 		out, err := memo.measureProgram(candidate, evaluated, trial)
@@ -107,10 +109,10 @@ func (memo *searchMemo) measureRegions(p, q *ir.Program, trial bool) (Output, er
 		return out, true
 	}
 	var plan []speedOption
-	if screen {
+	if screen && memo.regions != nil {
 		plan = memo.screenRegions(p, q, base, edits, weights, budgets, trial)
 	}
-	best, _ := (speedSearch{edits, build}).selectSpeed(base, report, budgets, plan)
+	best, _ := (speedSearch{edits: edits, build: build}).selectSpeed(base, report, budgets, plan)
 	best.regions = nil
 	return best, nil
 }
@@ -141,26 +143,22 @@ func (memo *searchMemo) screenRegions(p, q *ir.Program, base Output, edits []ir.
 	if err != nil {
 		return nil
 	}
-	failed := false
+	var failed atomic.Bool
 	build := func(choices []ir.SpeedSite) (Output, bool) {
-		v, _, _ := speedProgram(p, choices)
+		_, v, _ := memo.regions.programs.prepare(p, choices)
 		if v == nil {
-			return Output{}, false
-		}
-		v, err := v.Evaluate()
-		if err != nil {
 			return Output{}, false
 		}
 		out, err := emit(v)
 		if err != nil {
-			failed = true
+			failed.Store(true)
 		}
 		return out, err == nil
 	}
 	report := &SpeedReport{Weights: weights}
-	search := speedSearch{edits, build}
+	search := speedSearch{edits: edits, build: build, workers: memo}
 	_, plan := search.selectSpeed(ref, report, nil, nil)
-	if failed {
+	if failed.Load() {
 		// A fixed stack or inlining choice may prevent a legal placement.
 		return nil
 	}
@@ -192,7 +190,7 @@ func (memo *searchMemo) screenRegions(p, q *ir.Program, base Output, edits []ir.
 		return plan
 	}
 	_, revised := search.selectSpeed(ref, &SpeedReport{Weights: weights}, nil, nil)
-	if failed || len(revised) == 0 {
+	if failed.Load() || len(revised) == 0 {
 		return plan
 	}
 	return revised
@@ -202,11 +200,7 @@ func (memo *searchMemo) screenRegions(p, q *ir.Program, base Output, edits []ir.
 // placement only for screening. Final links independently prove each slot.
 func (memo *searchMemo) screenProgram(q *ir.Program, m Map, trial bool) *ir.Program {
 	r := memo.regions
-	bits, err := q.PropagateBits()
-	if err != nil {
-		return q
-	}
-	variants, err := memo.programVariants(q, bits, trial)
+	variants, err := memo.rewrites(q, trial)
 	if err != nil {
 		return q
 	}
@@ -216,10 +210,7 @@ func (memo *searchMemo) screenProgram(q *ir.Program, m Map, trial bool) *ir.Prog
 		}
 		candidate := *v.p
 		candidate.DirectLimit = r.direct
-		p := &candidate
-		if r.loop != nil {
-			p, _ = r.loop(p)
-		}
+		p, _ := r.loop.apply(&candidate)
 		if len(m.PointerBytes) > 0 {
 			if slots := compactSlots(p, m, nil); len(slots) > 0 {
 				if narrow, _ := compactStorage(p, slots); narrow.Verify() == nil {
@@ -230,4 +221,88 @@ func (memo *searchMemo) screenProgram(q *ir.Program, m Map, trial bool) *ir.Prog
 		return p
 	}
 	return q
+}
+
+// A region search has one input and one trial mode. Share immutable IR
+// across the cheap link, scheduled ranking and full size search. Retain
+// neither placement decisions nor scores across these different searches.
+type regionPrograms struct {
+	mu       sync.Mutex
+	edits    []regionEdit
+	variants map[*ir.Program][]programVariant
+	retained int
+}
+
+const regionInstructionBudget = 128 << 10
+
+type regionEdit struct {
+	choices           []ir.SpeedSite
+	source, evaluated *ir.Program
+	pcs               []int
+}
+
+func (r *regionPrograms) prepare(p *ir.Program, choices []ir.SpeedSite) (*ir.Program, *ir.Program, []int) {
+	if r != nil {
+		r.mu.Lock()
+		for _, e := range r.edits {
+			if slices.Equal(e.choices, choices) {
+				r.mu.Unlock()
+				return e.source, e.evaluated, e.pcs
+			}
+		}
+		r.mu.Unlock()
+	}
+	v, _, pcs := speedProgram(p, choices)
+	if v == nil {
+		return nil, nil, nil
+	}
+	q, err := v.Evaluate()
+	if err != nil {
+		return nil, nil, nil
+	}
+	if r != nil {
+		r.mu.Lock()
+		if n := irInstructionCount(v) + irInstructionCount(q); len(r.edits) < 32 && r.retained+n <= regionInstructionBudget {
+			r.retained += n
+			r.edits = append(r.edits, regionEdit{slices.Clone(choices), v, q, pcs})
+		}
+		r.mu.Unlock()
+	}
+	return v, q, pcs
+}
+
+func (memo *searchMemo) rewrites(q *ir.Program, trial bool) ([]programVariant, error) {
+	var r *regionPrograms
+	if memo != nil && memo.regions != nil {
+		r = memo.regions.programs
+	}
+	if r != nil {
+		r.mu.Lock()
+		hit := r.variants[q]
+		r.mu.Unlock()
+		if hit != nil {
+			return hit, nil
+		}
+	}
+	bits, err := q.PropagateBits()
+	if err != nil {
+		return nil, err
+	}
+	vs, err := memo.programVariants(q, bits, trial)
+	if err == nil && r != nil {
+		n := 0
+		for _, v := range vs {
+			n += irInstructionCount(v.p)
+		}
+		r.mu.Lock()
+		if r.retained+n <= regionInstructionBudget {
+			if r.variants == nil {
+				r.variants = make(map[*ir.Program][]programVariant)
+			}
+			r.retained += n
+			r.variants[q] = vs
+		}
+		r.mu.Unlock()
+	}
+	return vs, err
 }

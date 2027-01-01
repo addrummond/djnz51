@@ -177,7 +177,7 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 	}
 	// Stack selection needs proof that the lower placement links.
 	// Only skip permutations after validating its original order.
-	if cost != nil && limit > 0 && a.minimumSize() >= limit {
+	if limit > 0 && a.minimumSize() >= limit {
 		return nil, nil, "", errNoGain
 	}
 	if size <= 2048 {
@@ -558,7 +558,11 @@ func (m *searchMemo) saveLayout(plan savedLayout) {
 }
 
 func (c pageCost) output() Output {
-	return Output{probe: &probe{size: c.size, overflow: c.end > (Map{}).Device().FlashBytes}}
+	return c.onTarget(Map{})
+}
+
+func (c pageCost) onTarget(m Map) Output {
+	return Output{probe: &probe{size: c.size, overflow: c.end > m.Device().FlashBytes}}
 }
 
 // Relaxation checks the 16-bit address limit. Only a backward origin

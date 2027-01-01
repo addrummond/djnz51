@@ -503,22 +503,27 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 		}
 		return nil
 	}
-	build := func(b *Asm, compact bool) (ihex.Image, map[string]int, string, error) {
+	build := func(b *Asm, compact bool, cost *pageCost) (ihex.Image, map[string]int, string, error) {
 		if err := prepare(b, compact); err != nil {
 			return nil, nil, "", err
 		}
 		if memo != nil && memo.stats != nil {
 			defer memo.stats.linking.measure()()
 		}
+		if cost != nil {
+			measured, err := b.measurePages(memo, limit)
+			*cost = measured
+			return nil, nil, "", err
+		}
 		return b.placeWith(memo, limit)
 	}
 	if m.HelperStack > 0 {
 		if limit == 0 || memo == nil || memo.scores.previous == nil || len(hot) != 0 || memo.schedule || memo.refineSize != 0 {
-			return build(a, true)
+			return build(a, true, cost)
 		}
 		key, ok := memo.assemblyKey(a, eligible, nil)
 		if !ok {
-			return build(a, true)
+			return build(a, true, cost)
 		}
 		if floor := memo.scores.lookupScore(key, memo.stats); floor >= limit {
 			memo.scores.record(key, floor)
@@ -527,9 +532,13 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 			}
 			return nil, nil, "", errNoGain
 		}
-		img, labels, lst, err := build(a, true)
+		img, labels, lst, err := build(a, true, cost)
 		if err == nil {
-			memo.scores.record(key, len(img))
+			size := len(img)
+			if cost != nil {
+				size = cost.size
+			}
+			memo.scores.record(key, size)
 		} else if err == errNoGain {
 			memo.scores.record(key, limit)
 		}
@@ -539,18 +548,9 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 	plain := Asm{owner: a.owner, nodes: append(a.owner.nodesFor(len(a.nodes)), a.nodes...), multi: a.multi}
 	defer plain.releaseNodes()
 	if cost != nil {
-		measure := func(b *Asm, compact bool) (pageCost, error) {
-			if err := prepare(b, compact); err != nil {
-				return pageCost{}, err
-			}
-			if memo.stats != nil {
-				defer memo.stats.linking.measure()()
-			}
-			return b.measurePages(memo, limit)
-		}
 		var first, second pageCost
 		var err, fail error
-		memo.pair(func() { first, err = measure(&plain, false) }, func() { second, fail = measure(a, true) })
+		memo.pair(func() { _, _, _, err = build(&plain, false, &first) }, func() { _, _, _, fail = build(a, true, &second) })
 		pruned := err == errNoGain || fail == errNoGain
 		// buildOutlined compares the two encodings on the classic target.
 		if fail == nil && (err != nil || compareImages(second.output(), first.output()) < 0) {
@@ -569,7 +569,7 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 	var labels, syms map[string]int
 	var lst, listing string
 	var err, fail error
-	memo.pair(func() { img, labels, lst, err = build(&plain, false) }, func() { small, syms, listing, fail = build(a, true) })
+	memo.pair(func() { img, labels, lst, err = build(&plain, false, nil) }, func() { small, syms, listing, fail = build(a, true, nil) })
 	if fail == nil && (err != nil || compareImages(Output{Image: small}, Output{Image: img}) < 0) {
 		return small, syms, listing, nil
 	}

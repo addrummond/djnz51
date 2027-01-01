@@ -4,21 +4,48 @@ import "github.com/addrummond/djnz51/internal/ir"
 
 const surveyWindow = 32
 
-type loopRewrite func(*ir.Program) (*ir.Program, []int)
+type loopRewrite uint8
+
+const (
+	originalLoop loopRewrite = 1 << iota
+	countdownLoop
+	inductionLoop
+)
+
+func (l loopRewrite) apply(p *ir.Program) (*ir.Program, []int) {
+	switch l {
+	case countdownLoop:
+		return p.Countdowns()
+	case inductionLoop:
+		return p.ReduceInduction()
+	}
+	return p, nil
+}
+
+type regionRewrite struct {
+	family string
+	loops  loopRewrite
+	direct int
+}
+
+func (f *finalist) rewrite() regionRewrite {
+	return regionRewrite{f.family, f.closeLoops, f.p.DirectLimit}
+}
 
 // Region edits usually leave the relative costs of whole-program rewrites
 // close to the baseline. Keep four runner-up windows and widen the search
 // if the best probe moves by more than one window.
 type regionSurvey struct {
+	programs *regionPrograms
 	size     int
 	skip     map[string]bool
 	reduced  bool
-	replay   bool
-	families []string
-	primary  string
-	family   string
-	loop     loopRewrite
-	direct   int
+
+	shortlist []regionRewrite
+	families  []string
+	family    string
+	loop      loopRewrite
+	direct    int
 }
 
 func (r *regionSurvey) close(out Output) bool {
@@ -51,12 +78,12 @@ func stageSearch(p *ir.Program) bool {
 }
 
 type finalist struct {
-	family    string
-	loop      loopRewrite
-	alternate *Output
-	p         *ir.Program
-	mappings  [][]int
-	pointers  map[string]*compactPointer
+	family           string
+	loop, closeLoops loopRewrite
+	alternate        *Output
+	p                *ir.Program
+	mappings         [][]int
+	pointers         map[string]*compactPointer
 }
 
 // Loop expansion uses the direct-memory budget of an unexpanded
@@ -102,7 +129,21 @@ func (m *searchMemo) finishSurvey(out Output, trial bool) Output {
 		best = m.finishSearch(out, trial)
 	}
 	if r := m.regions; r != nil && winner != nil && !r.reduced {
-		r.replay = out.finalist.alternate == nil && winner.family != "" && winner.family != "table" && r.size > 0 && winner.family == r.primary
+		r.shortlist = nil
+		if winner.family != "" && winner.family != "table" && r.size > 0 {
+			r.shortlist = append(r.shortlist, winner.rewrite())
+			if alt := out.finalist.alternate; alt != nil {
+				second := alt.finalist
+				if winner == second {
+					second = out.finalist
+				}
+				if second.family == "" || second.family == "table" || second.family == winner.family {
+					r.shortlist = nil
+				} else {
+					r.shortlist = append(r.shortlist, second.rewrite())
+				}
+			}
+		}
 		r.family = winner.family
 		r.loop = winner.loop
 		r.direct = winner.p.DirectLimit
@@ -225,44 +266,64 @@ func (m *searchMemo) screenFamilies(variants []programVariant, budget Output, tr
 	return skip
 }
 
-// A speed edit with a single clear baseline finalist can start from its
-// rewrite and loop choice. Recompute pointer eligibility and placement,
-// and widen the search when the linked cost moves outside the window.
+// Keep both baseline finalists and their competitive loop forms in
+// contention. Recompute pointer eligibility, placement and flash fit.
+// Restore the full survey if the set of rewrites changes or a finalist
+// leaves the window. Ties follow the original family order.
 func (m *searchMemo) replayRegion(variants []programVariant, trial bool) (Output, bool) {
 	r := m.regions
-	if len(r.families) != len(variants) {
+	if len(r.families) != len(variants) || len(r.shortlist) == 0 {
 		return Output{}, false
 	}
+	type choice struct {
+		p *ir.Program
+		regionRewrite
+		out Output
+	}
+	var choices []choice
 	for i, v := range variants {
 		if r.families[i] != v.family {
 			return Output{}, false
 		}
-	}
-	for _, v := range variants {
-		if v.family != r.family {
-			continue
-		}
-		p := *v.p
-		p.DirectLimit = r.direct
-		q := &p
-		var pcs []int
-		if r.loop != nil {
-			q, pcs = r.loop(q)
-			if q == &p {
-				return Output{}, false
+		for _, w := range r.shortlist {
+			if w.family == v.family {
+				choices = append(choices, choice{p: v.p, regionRewrite: w})
 			}
 		}
-		out, err := m.measurePointerSlots(q, trial, nil, nil)
+	}
+	if len(choices) != len(r.shortlist) {
+		return Output{}, false
+	}
+	m.parallel(len(choices), 2, func(i int) {
+		c := &choices[i]
+		p := *c.p
+		p.DirectLimit = c.direct
+		out, err := m.measureLoops(&p, trial, nil, nil, c.loops)
 		if err != nil || out.finalist == nil || !r.close(out) {
-			return Output{}, false
+			return
 		}
-		out.finalist.family = r.family
-		out.finalist.loop = r.loop
-		remapMain(out, pcs)
+		out.finalist.family = c.family
 		remapMain(out, p.MainMapping)
 		out.contributors = p.Contributors
-		r.reduced = true
-		return out, true
+		c.out = out
+	})
+	best := choices[0].out
+	if best.finalist == nil {
+		return Output{}, false
 	}
-	return Output{}, false
+	if len(choices) == 2 {
+		other := choices[1].out
+		if other.finalist == nil {
+			return Output{}, false
+		}
+		if compareImages(other, best) < 0 {
+			best, other = other, best
+		}
+		if other.size() > best.size()+surveyWindow {
+			return Output{}, false
+		}
+		best.considerAlternate(other)
+	}
+	r.reduced = true
+	return best, true
 }

@@ -564,9 +564,11 @@ stage measures routine clustering sweeps on layout misses.
 For `selection_reuse`, a local hit uses a plan built or being built in
 this process. A previous hit replays instruction windows with new
 emitters and the current source references. The same counts are available
-as `selection_hits` and `selection_replays` respectively. For
-`bound_reuse`, local hits use in-memory function summaries and previous
-hits decode saved summaries (also counted in `bound_reused`).
+as `selection_hits` and `selection_replays` respectively. The
+`lowering_hits` counter records each reuse of a function's machine
+instructions in this process. For `bound_reuse`, local hits use in-memory
+function summaries and previous hits decode saved summaries (also
+counted in `bound_reused`).
 
 Compare a literal edit with a control-flow edit. A literal can preserve
 the survey cost even when the output bytes change. A new branch can

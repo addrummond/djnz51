@@ -14,6 +14,7 @@ import (
 // Identity is only a shortcut within this build of immutable variants.
 // Persistent keys use typed contents independently of source numbering.
 type functionFacts struct {
+	dynamicEmission         bool
 	fn                      ir.Func
 	key, boundsKey, sources digest
 	inputs, names           []string
@@ -222,6 +223,9 @@ func summarize(f ir.Func) *functionFacts {
 	x := &functionFacts{fn: f, registers: summarizeRegisters(f)}
 	x.fingerprint(f)
 	for _, i := range f.Code {
+		if i.Op == ir.OpShl || i.Op == ir.OpShr || i.Op == ir.OpAsm || i.Optimization != nil || i.Region != nil {
+			x.dynamicEmission = true
+		}
 		if name := boundInput(f.Name, i); name != "" {
 			x.inputs = append(x.inputs, name)
 		}

@@ -173,6 +173,12 @@ func (memo *searchMemo) chooseProgram(p, q *ir.Program, build func(*ir.Program) 
 // Compare the countdowns as a group against the original linked image.
 // Changes in placement or code sharing can outweigh cheaper loop control.
 func (memo *searchMemo) measureVariant(p *ir.Program, trial bool, fixed map[string]string, hot hotSet) (Output, error) {
+	return memo.measureLoops(p, trial, fixed, hot, 0)
+}
+
+// A zero mask tries every applicable form. Replaying a shortlist
+// requires all the requested loop rewrites to remain applicable.
+func (memo *searchMemo) measureLoops(p *ir.Program, trial bool, fixed map[string]string, hot hotSet, forms loopRewrite) (Output, error) {
 	// Survey trials share immutable IR. Full searches own mutable inlining
 	// summaries and must still finish one variant before starting the next.
 	type choice struct {
@@ -182,13 +188,24 @@ func (memo *searchMemo) measureVariant(p *ir.Program, trial bool, fixed map[stri
 		out     Output
 		err     error
 	}
-	choices := []choice{{p: p}}
-	for _, rewrite := range []loopRewrite{(*ir.Program).Countdowns, (*ir.Program).ReduceInduction} {
-		if q, pcs := rewrite(p); q != p {
-			choices = append(choices, choice{p: q, pcs: pcs, rewrite: rewrite})
+	var choices []choice
+	for _, rewrite := range []loopRewrite{originalLoop, countdownLoop, inductionLoop} {
+		if forms != 0 && forms&rewrite == 0 {
+			continue
 		}
+		q, pcs := rewrite.apply(p)
+		if rewrite != originalLoop && q == p {
+			if forms != 0 {
+				return Output{}, errNoGain
+			}
+			continue
+		}
+		choices = append(choices, choice{p: q, pcs: pcs, rewrite: rewrite})
 	}
-	if len(choices) == 1 {
+	if len(choices) == 0 {
+		return Output{}, errNoGain
+	}
+	if len(choices) == 1 && forms == 0 && (memo == nil || memo.regions == nil) {
 		return memo.measurePointerSlots(p, trial, fixed, hot)
 	}
 	limit := 1
@@ -199,18 +216,25 @@ func (memo *searchMemo) measureVariant(p *ir.Program, trial bool, fixed map[stri
 		c := &choices[i]
 		c.out, c.err = memo.measurePointerSlots(c.p, trial, fixed, hot)
 	})
-	base, err := choices[0].out, choices[0].err
+	best := &choices[0]
 	for i := 1; i < len(choices); i++ {
 		c := &choices[i]
-		if c.err == nil && (err != nil || compareImages(c.out, base) < 0) {
-			if c.out.finalist != nil {
-				c.out.finalist.loop = c.rewrite
-			}
-			remapMain(c.out, c.pcs)
-			base, err = c.out, nil
+		if c.err == nil && (best.err != nil || compareImages(c.out, best.out) < 0) {
+			best = c
 		}
 	}
-	return base, err
+	if f := best.out.finalist; f != nil && best.err == nil && memo != nil && memo.regions != nil {
+		f.loop = best.rewrite
+		for _, c := range choices {
+			if c.err == nil && c.out.size() <= best.out.size()+surveyWindow && fitsFlash(c.out) == fitsFlash(best.out) {
+				f.closeLoops |= c.rewrite
+			}
+		}
+	}
+	if best.err == nil {
+		remapMain(best.out, best.pcs)
+	}
+	return best.out, best.err
 }
 
 // Compare complete images because narrower slots can change placement,
@@ -447,7 +471,11 @@ func (memo *searchMemo) emitCandidate(p *ir.Program, trial bool, fixed map[strin
 	return memo.emitBanked(p, trial, fixed, hot, upper, borrowed, extra, registers, limit, bankPlan{})
 }
 
-func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]string, hot hotSet, upper bool, borrowed borrowedParams, extra int, registers bool, limit int, banks bankPlan) (result Output, failure error) {
+func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]string, hot hotSet, upper bool, borrowed borrowedParams, extra int, registers bool, limit int, banks bankPlan) (Output, error) {
+	return memo.emitTrial(p, trial, fixed, hot, upper, borrowed, extra, registers, limit, banks, false)
+}
+
+func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]string, hot hotSet, upper bool, borrowed borrowedParams, extra int, registers bool, limit int, banks bankPlan, priceInline bool) (result Output, failure error) {
 	var stats *BuildStats
 	var stop func()
 	if memo != nil && memo.stats != nil {
@@ -503,10 +531,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	spaces := pointerSpaces(p, m)
 	// Each IR operation emits a source marker and typically one or
 	// more machine instructions before the register passes.
-	count := 0
-	for _, f := range p.Funcs {
-		count += len(f.Code)
-	}
+	count := irInstructionCount(p)
 	buffers := memo.assemblyPool()
 	a := Asm{sb1: m.Target.EFM8SB1(), skipPeephole: memo != nil && memo.skipPeephole, far: p.FarPointers, extended: m.Device().XDATABytes > 256,
 		owner: buffers, nodes: buffers.initialNodes(count), multi: memo != nil && memo.listing}
@@ -588,13 +613,20 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	// @arg slots here. Each candidate owns its bindings.
 	var wordArithmetic bool
 	bindings := maps.Clone(m.Data)
+	emit := func(j int, f ir.Func) bool {
+		var x *functionFacts
+		if facts != nil {
+			x = facts[j]
+		}
+		return lowerFunction(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed, x)
+	}
 	// Fall through directly to a main with no reachable return.
-	for _, f := range p.Funcs {
+	for j, f := range p.Funcs {
 		if f.Name == "main" {
-			wordArithmetic = lower(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed) || wordArithmetic
+			wordArithmetic = emit(j, f) || wordArithmetic
 		}
 	}
-	for _, f := range p.Funcs {
+	for j, f := range p.Funcs {
 		// Interrupt and thread specialization can clone the stateless
 		// NOP/RET leaf. Alias the copies to one breakpoint without
 		// sharing any of the producers' frames.
@@ -604,7 +636,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 			a.jump(opLJMP, trap)
 			a.Label("@end." + f.Name)
 		} else if f.Name != "main" {
-			wordArithmetic = lower(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed) || wordArithmetic
+			wordArithmetic = emit(j, f) || wordArithmetic
 		}
 	}
 	a.Line(0)
@@ -629,18 +661,46 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 		stop()
 	}
 	survey := memo != nil && memo.survey && !registers && extra == 0 && len(hot) == 0
-	measureOnly := survey && trap == "" && len(m.FixedCode) == 0 && len(p.Addresses) == 0 && m.Scheduler == nil
+	priceInline = priceInline && registers && extra > 0 && len(hot) == 0 && banks.count() == 1 && memo != nil && !memo.schedule && !memo.survey
+	measureOnly := (survey || priceInline) && trap == "" && len(m.FixedCode) == 0 && len(p.Addresses) == 0 && m.Scheduler == nil
 	cacheProbe := survey && memo.scores.previous != nil
-	rebuild := func() (Output, error) { return memo.emitArguments(original, trial, fixed, hot, upper, borrowed) }
-	if measureOnly && cacheProbe && banks.count() == 1 && memo.collectBanks == nil && memo.bankUse == nil && !memo.schedule && !memo.skipOutline {
+	rebuild := func() (Output, error) {
+		if priceInline {
+			return memo.emitCandidate(original, trial, fixed, hot, upper, borrowed, extra, true, 0)
+		}
+		return memo.emitArguments(original, trial, fixed, hot, upper, borrowed)
+	}
+	boundInline := priceInline && limit > 0 && memo.scores.previous != nil && !memo.rankRegisters
+	if measureOnly && (cacheProbe || boundInline) && banks.count() == 1 && memo.collectBanks == nil && memo.bankUse == nil && !memo.schedule && !memo.skipOutline {
 		if stats != nil {
 			stop = stats.registerKeys.measure()
 		}
-		key, ok := a.registerKey(p, m, slots, facts)
+		key, pinned, ok := a.registerKey(p, m, slots, facts, registers, borrowed)
 		if stats != nil {
 			stop()
 		}
-		if ok {
+		if ok && boundInline {
+			// Promotion and the accumulator ABI can change the winner.
+			// Only reuse a proof that neither convention beats this bound.
+			var hits *cacheReuse
+			if stats != nil {
+				hits = &stats.registerReuse
+			}
+			if floor := memo.scores.lookupTracked(key, hits); floor >= limit {
+				memo.scores.record(key, floor)
+				return Output{}, errNoGain
+			}
+			defer func() {
+				if a.forwardedAdds.union(pinned) != pinned {
+					return
+				}
+				if failure == errNoGain {
+					memo.scores.record(key, limit)
+				} else if failure == nil {
+					memo.scores.record(key, min(result.size(), limit))
+				}
+			}()
+		} else if ok {
 			if hit, e := memo.reuseProbe(key, limit, true, rebuild); hit != nil || e != nil {
 				return Output{Map: m, probe: hit}, e
 			}
@@ -738,78 +798,132 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 			relocateBank(alt, owners)
 		}
 	}
-	shareArithmetic(&a, eligible, labelCount)
+	// Page refinement uses the same placements, register assignments,
+	// calling conventions and instruction schedules. Isolate the mutable
+	// streams for the first link and retain the originals for the size gate.
+	link := func(a, alt *Asm, m Map) (result Output, failure error) {
+		shareArithmetic(a, eligible, labelCount)
 
-	var cost *pageCost
-	var selected map[string]accumulatorABI
-	var img ihex.Image
-	var labels map[string]int
-	var lst string
-	if m.Scheduler != nil {
-		emitScheduler(&a, m, p)
-	} else if trimInterruptSaves(&a, m.Interrupts) {
-		if measureOnly {
-			cost = new(pageCost)
-		}
-		if cacheProbe {
-			if key, ok := memo.assemblyKey(&a, eligible, &m); ok {
-				bound := 0
-				if cost != nil {
-					bound = limit
+		var err error
+		var cost *pageCost
+		var selected map[string]accumulatorABI
+		var img ihex.Image
+		var labels map[string]int
+		var lst string
+		if m.Scheduler != nil {
+			emitScheduler(a, m, p)
+		} else if trimInterruptSaves(a, m.Interrupts) {
+			if measureOnly {
+				cost = new(pageCost)
+			}
+			if cacheProbe {
+				if key, ok := memo.assemblyKey(a, eligible, &m); ok {
+					bound := 0
+					if cost != nil {
+						bound = limit
+					}
+					if hit, e := memo.reuseProbe(key, bound, false, rebuild); hit != nil || e != nil {
+						return Output{Map: m, probe: hit}, e
+					}
+					defer func() { memo.recordProbe(key, bound, result, failure) }()
 				}
-				if hit, e := memo.reuseProbe(key, bound, false, rebuild); hit != nil || e != nil {
-					return Output{Map: m, probe: hit}, e
+			}
+		} else {
+			err = fmt.Errorf("invalid interrupt save sequence")
+		}
+		if memo != nil && memo.survey && !registers && extra == 0 && cost == nil {
+			limit = 0
+		}
+		normal := func() {
+			if err == nil {
+				if m.Scheduler != nil {
+					img, labels, lst, err = a.buildThreaded(eligible, hot, m, memo, limit)
+					return
 				}
-				defer func() { memo.recordProbe(key, bound, result, failure) }()
+				img, labels, lst, err = a.buildOutlined(eligible, hot, m, memo, limit, cost)
 			}
 		}
-	} else {
-		err = fmt.Errorf("invalid interrupt save sequence")
-	}
-	if memo != nil && memo.survey && !registers && extra == 0 && cost == nil {
-		limit = 0
-	}
-	normal := func() {
-		if err == nil {
-			if m.Scheduler != nil {
-				img, labels, lst, err = a.buildThreaded(eligible, hot, m, memo, limit)
-				return
+		if alt == nil {
+			normal()
+		} else {
+			alt.multi = a.multi
+			var small ihex.Image
+			var syms map[string]int
+			var listing string
+			var fail error
+			var other *pageCost
+			if measureOnly {
+				other = new(pageCost)
 			}
-			img, labels, lst, err = a.buildOutlined(eligible, hot, m, memo, limit, cost)
+			memo.pair(normal, func() {
+				shareArithmetic(alt, eligible, labelCount)
+				if trimInterruptSaves(alt, m.Interrupts) {
+					small, syms, listing, fail = alt.buildOutlined(eligible, hot, m, memo, limit, other)
+				} else {
+					fail = fmt.Errorf("invalid interrupt save sequence")
+				}
+			})
+			if other != nil && fail == nil && (err != nil || compareImages(other.onTarget(m), cost.onTarget(m)) < 0) {
+				cost, err = other, nil
+			}
+			if small != nil && fail == nil && (err != nil || compareImages(Output{Map: m, Image: small}, Output{Map: m, Image: img}) < 0) {
+				img, labels, lst, err = small, syms, listing, nil
+				selected = changes
+			}
+		}
+		if err == errNoGain && cost != nil && limit > 0 {
+			return Output{Map: m}, errNoGain
+		}
+		if err != nil {
+			return Output{}, err
+		}
+		if cost != nil {
+			hit := &probe{size: cost.size, overflow: cost.end > m.Device().FlashBytes, measured: true, rebuild: rebuild}
+			return Output{Map: m, probe: hit}, nil
+		}
+		out, err := a.finishImage(p, m, trap, img, labels, lst)
+		if err != nil {
+			return Output{}, err
+		}
+		if len(fixed) == 0 && len(hot) == 0 && (memo == nil || !memo.schedule) && (registers || hasBankAggregate(m)) {
+			// Re-run placement from the original owners on each scheduling trial.
+			out.schedule = &schedulePlan{wordArithmetic: wordArithmetic, program: original, upper: upper, borrowed: borrowed, banks: maps.Clone(banks)}
+		}
+		if a.multi {
+			out.Conventions = describeCalls(p, slots, borrowed, selected)
+		}
+		return out, nil
+	}
+	if memo == nil || !memo.refineScheduled {
+		return link(&a, alt, m)
+	}
+	first := func() (Output, error) {
+		normal := a.copyStream()
+		defer normal.releaseNodes()
+		var other *Asm
+		if alt != nil {
+			other = alt.copyStream()
+			defer other.releaseNodes()
+		}
+		initial := m
+		initial.Interrupts = slices.Clone(m.Interrupts)
+		return link(normal, other, initial)
+	}
+	opt, err := first()
+	if err == nil && len(opt.Image) > 2048 {
+		memo.refineSize = len(opt.Image)
+		if small, e := link(&a, alt, m); e == nil && compareImages(small, opt) < 0 {
+			opt = small
 		}
 	}
-	if alt == nil {
-		normal()
-	} else {
-		alt.multi = a.multi
-		var small ihex.Image
-		var syms map[string]int
-		var listing string
-		var fail error
-		memo.pair(normal, func() {
-			shareArithmetic(alt, eligible, labelCount)
-			if trimInterruptSaves(alt, m.Interrupts) {
-				small, syms, listing, fail = alt.buildOutlined(eligible, hot, m, memo, limit, nil)
-			}
-		})
-		if small != nil && fail == nil && (err != nil || compareImages(Output{Map: m, Image: small}, Output{Map: m, Image: img}) < 0) {
-			img, labels, lst, err = small, syms, listing, nil
-			selected = changes
-		}
-	}
-	if err == errNoGain && cost != nil && limit > 0 {
-		return Output{Map: m}, errNoGain
-	}
-	if err != nil {
-		return Output{}, err
-	}
-	if cost != nil {
-		hit := &probe{size: cost.size, overflow: cost.end > m.Device().FlashBytes, measured: true, rebuild: rebuild}
-		return Output{Map: m, probe: hit}, nil
-	}
+	return opt, err
+}
+
+// Attach addresses and diagnostics only to materialized candidates.
+func (a *Asm) finishImage(p *ir.Program, m Map, trap string, img ihex.Image, labels map[string]int, lst string) (Output, error) {
 	// The diagnostic linker can measure images beyond device flash.
 	// Deployment uses the stricter per-device limit in CheckFlash.
-	if err = img.Validate([]ihex.Range{{Start: 0, End: 0xffff}}); err != nil {
+	if err := img.Validate([]ihex.Range{{Start: 0, End: 0xffff}}); err != nil {
 		return Output{}, err
 	}
 	m.Code = labels
@@ -867,16 +981,11 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 			}
 		}
 	}
-	if len(fixed) == 0 && len(hot) == 0 && (memo == nil || !memo.schedule) && (registers || hasBankAggregate(m)) {
-		// Re-run placement from the original owners on each scheduling trial.
-		out.schedule = &schedulePlan{wordArithmetic: wordArithmetic, program: original, upper: upper, borrowed: borrowed, banks: maps.Clone(banks)}
-	}
 	if a.multi {
 		out.marks, out.removedTests = a.marks, p.RemovedTests
 		out.slotFolds = p.SlotFolds
 		out.unreachable = p.Unreachable
 		out.traces = p.LoopTraces
-		out.Conventions = describeCalls(p, slots, borrowed, selected)
 	}
 	return out, nil
 }

@@ -180,12 +180,13 @@ func (memo *searchMemo) measureAtDepth(p *ir.Program, trial bool) (Output, error
 }
 
 type speedSearch struct {
-	edits []ir.SpeedSite
-	build func([]ir.SpeedSite) (Output, bool)
+	workers *searchMemo // Only independent screening links can run concurrently.
+	edits   []ir.SpeedSite
+	build   func([]ir.SpeedSite) (Output, bool)
 }
 
 func pickSpeed(base Output, report *SpeedReport, edits []ir.SpeedSite, budgets map[string]int, build func([]ir.SpeedSite) (Output, bool)) Output {
-	search := speedSearch{edits, build}
+	search := speedSearch{edits: edits, build: build}
 	out, _ := search.selectSpeed(base, report, budgets, nil)
 	return out
 }
@@ -209,28 +210,36 @@ func (search speedSearch) rank(base Output, weights map[string]int, initial int6
 
 	// Unrolling may itself create enough repetition to trigger outlining.
 	// Compare the linked version with and without shared helpers.
+	var trials []speedOption
 	for _, e := range search.edits {
-		add := func(local bool) {
-			choices := []ir.SpeedSite{e}
-			if local {
-				choices = append(choices, search.localCode(e))
+		trials = append(trials, speedOption{site: e})
+		if (e.Kind == "loop" || e.Kind == "shift") && slices.Contains(search.edits, search.localCode(e)) {
+			trials = append(trials, speedOption{site: e, local: true})
+		}
+	}
+	// Consume bounded batches in source order to preserve ties.
+	width := cap(search.workers.workerSlots()) + 1
+	for batch := range slices.Chunk(trials, width) {
+		images := make([]Output, len(batch))
+		search.workers.parallel(len(batch), width, func(i int) {
+			o := &batch[i]
+			choices := []ir.SpeedSite{o.site}
+			if o.local {
+				choices = append(choices, search.localCode(o.site))
 			}
-			out, ok := search.build(choices)
-			if !ok {
-				return
+			if out, ok := search.build(choices); ok {
+				o.gain = initial - speedCost(out, weights)
+				o.bytes = len(out.Image) - len(base.Image)
+				images[i] = out
 			}
-			gain := initial - speedCost(out, weights)
-			if gain > 0 {
-				o := speedOption{e, local, gain, len(out.Image) - len(base.Image)}
+		})
+		for i, o := range batch {
+			if o.gain > 0 {
 				if len(options) == 0 || betterSpeed(o, first) {
-					first, linked = o, out
+					first, linked = o, images[i]
 				}
 				options = append(options, o)
 			}
-		}
-		add(false)
-		if (e.Kind == "loop" || e.Kind == "shift") && slices.Contains(search.edits, search.localCode(e)) {
-			add(true)
 		}
 	}
 	slices.SortStableFunc(options, func(a, b speedOption) int {

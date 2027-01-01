@@ -100,19 +100,20 @@ type Asm struct {
 	owner           *assemblyBuffers
 	foregroundBanks int // PSW select bits that can be live at interrupt entry.
 
-	marks        []*ir.Optimization
-	mark         uint32
-	skipPeephole bool // Differential probes only.
-	refs         *registerLabels
-	sb1          bool           // MOVX @Ri addresses unpaged XRAM.
-	extended     bool           // XDATA spans multiple pages.
-	far          bool           // Three-byte object pointers.
-	shiftCounts  map[string]int // Loop counts before helper extraction moves the setup instructions.
-	nodes        []node
-	spare        []node
-	currentLine  int
-	multi        bool
-	origin       *string
+	marks         []*ir.Optimization
+	mark          uint32
+	skipPeephole  bool // Differential probes only.
+	refs          *registerLabels
+	forwardedAdds byteSet        // Immediates introduced by register forwarding.
+	sb1           bool           // MOVX @Ri addresses unpaged XRAM.
+	extended      bool           // XDATA spans multiple pages.
+	far           bool           // Three-byte object pointers.
+	shiftCounts   map[string]int // Loop counts before helper extraction moves the setup instructions.
+	nodes         []node
+	spare         []node
+	currentLine   int
+	multi         bool
+	origin        *string
 }
 
 // Only a completed emission can release its two alternating arrays.
@@ -137,6 +138,15 @@ func (p *assemblyBuffers) nodesFor(n int) []node {
 	}
 	return make([]node, 0, n)
 }
+
+// Sharing and linking rewrite nodes but leave their operands immutable.
+func (a *Asm) copyStream() *Asm {
+	b := *a
+	b.nodes = append(a.takeBuffer(len(a.nodes)), a.nodes...)
+	b.spare = nil
+	return &b
+}
+
 func (a *Asm) releaseNodes() {
 	for _, buf := range [][]node{a.nodes, a.spare} {
 		if cap(buf) > 0 && cap(buf) <= maxPooledNodes {

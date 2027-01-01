@@ -6,6 +6,14 @@ import (
 	"github.com/addrummond/djnz51/internal/ir"
 )
 
+func irInstructionCount(program *ir.Program) int {
+	n := 0
+	for _, f := range program.Funcs {
+		n += len(f.Code)
+	}
+	return n
+}
+
 func (memo *searchMemo) measureHot(p *ir.Program, trial bool) (Output, error) {
 	baseline, q, err := evaluationPair(p)
 	if err != nil {
@@ -30,14 +38,7 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 		memo = new(searchMemo)
 	}
 	if memo != nil {
-		instructions := func(program *ir.Program) int {
-			n := 0
-			for _, f := range program.Funcs {
-				n += len(f.Code)
-			}
-			return n
-		}
-		workers := searchParallelism(max(instructions(p), instructions(q)))
+		workers := searchParallelism(max(irInstructionCount(p), irInstructionCount(q)))
 		if memo.assemblyPool() == nil {
 			memo.buffers = newAssemblyBuffers()
 		}
@@ -107,15 +108,11 @@ func (memo *searchMemo) comparePrograms(p, q *ir.Program, trial bool) (Output, e
 	build := func(f *ir.Program) (Output, error) {
 		return sizeRecursion(f, func(v *ir.Program) (Output, error) { return memo.measureAtDepth(v, trial) })
 	}
-	bits, err := q.PropagateBits()
+	variants, err := memo.rewrites(q, trial)
 	if err != nil {
 		return Output{}, err
 	}
-	variants, err := memo.programVariants(q, bits, trial)
-	if err != nil {
-		return Output{}, err
-	}
-	if memo != nil && memo.survey && memo.regions != nil && memo.regions.replay {
+	if memo != nil && memo.survey && memo.regions != nil && len(memo.regions.shortlist) > 0 {
 		if out, ok := memo.replayRegion(variants, trial); ok {
 			return out, nil
 		}
@@ -200,7 +197,6 @@ func (memo *searchMemo) compareVariants(variants []programVariant, base, budget 
 		best.considerAlternate(base)
 		if plan != nil && plan.skip == nil && fitsFlash(best) {
 			plan.size = best.size()
-			plan.primary = best.finalist.family
 			for _, v := range variants {
 				plan.families = append(plan.families, v.family)
 			}

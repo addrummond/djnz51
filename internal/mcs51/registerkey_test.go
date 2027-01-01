@@ -23,7 +23,7 @@ func TestRegisterKey(t *testing.T) {
 			suffix(&a)
 		}
 		a.emit(opRET)
-		k, ok := a.registerKey(p, m, slots, nil)
+		k, _, ok := a.registerKey(p, m, slots, nil, false, nil)
 		if !ok {
 			t.Fatal("unexpectedly ineligible")
 		}
@@ -89,5 +89,83 @@ func TestRegisterProbeLimits(t *testing.T) {
 	}
 	if m.stats.registerReuse.previous.Load() != 4 || m.stats.registerReuse.local.Load() != 1 || m.stats.scoreReuse.previous.Load() != 0 {
 		t.Fatal("incorrect attribution of bound, exact or promoted hits")
+	}
+}
+
+func TestInlineRegisterKey(t *testing.T) {
+	p := &ir.Program{Funcs: []ir.Func{{Name: "f", Params: []ir.Type{ir.Byte}, Ret: ir.Byte}}}
+	m := Map{FrameBase: map[string]int{"f": 48}, Stack: 12, HelperStack: 6}
+	slots := map[string]frame{"f": {params: []int{5}}}
+	key := func(add, store int, skip bool) digest {
+		t.Helper()
+		var a Asm
+		a.Label("f")
+		a.emit(opMOVDI, 48, store)
+		a.emit(opADDI, add)
+		a.emit(opRET)
+		k, pins, ok := a.registerKey(p, m, slots, nil, true, borrowedParams{"f": {skip}})
+		if !ok || !pins.has(1) || pins.has(44) {
+			t.Fatal("unexpected immediate restrictions")
+		}
+		return k
+	}
+	base := key(42, 44, false)
+	if base != key(43, 44, false) || base == key(1, 44, false) || base == key(42, 45, false) || base == key(42, 44, true) {
+		t.Fatal("promoted trials must preserve special additions, literal stores and borrowed inputs")
+	}
+	slots["f"].params[0]++
+	if base == key(42, 44, false) {
+		t.Fatal("ignored parameter placement")
+	}
+	slots["f"].params[0]--
+	m.Stack++
+	if base == key(42, 44, false) {
+		t.Fatal("ignored available stack")
+	}
+	// Forwarding a promoted store can create a match with another ADD.
+	var a Asm
+	a.emit(opMOVRA, 3)
+	a.emit(opMOVAI, 44)
+	a.emit(opADDR, 3)
+	a.emit(opRET)
+	forwardRegisters(&a)
+	if !a.forwardedAdds.has(44) {
+		t.Fatal("missing synthesized ADD dependency")
+	}
+}
+
+func TestInlinePriceAndBound(t *testing.T) {
+	p, err := ir.Parse([]byte(`volatile unsigned char x,y;
+    unsigned char inc(unsigned char v) {return v+1;}
+    void main(void) { y=inc(x); x=inc(y); }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trial := range []bool{false, true} {
+		m := &searchMemo{stats: NewBuildStats(), listing: true, slots: make(chan struct{}, 2)}
+		m.scores.previous = map[digest]int{}
+		emit := func(limit int, price bool) (Output, error) {
+			return m.emitTrial(p, trial, nil, nil, false, nil, 2*outlinePasses, true, limit, bankPlan{}, price)
+		}
+		full, err := emit(0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cost, err := emit(full.size()+1, true)
+		if err != nil || cost.probe == nil || cost.Image != nil || cost.Listing != "" || compareImages(cost, full) != 0 {
+			t.Fatalf("trial %v price %d, full %d: %v", trial, cost.size(), full.size(), err)
+		}
+		linked, err := cost.probe.rebuild()
+		if err != nil {
+			t.Fatal(err)
+		}
+		compareArtifacts(t, linked, full)
+		before := m.stats.registers.calls.Load()
+		if _, err := emit(full.size(), true); err != errNoGain || m.stats.registers.calls.Load() != before {
+			t.Fatalf("failed to reject a tie before promotion: %v", err)
+		}
+		if out, err := emit(full.size()+1, true); err != nil || compareImages(out, full) != 0 || m.stats.registers.calls.Load() == before {
+			t.Fatalf("loss suppressed a potential winner: %v", err)
+		}
 	}
 }

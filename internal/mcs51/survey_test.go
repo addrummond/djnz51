@@ -466,7 +466,7 @@ func TestReplayRegionWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &regionSurvey{family: "evaluated", families: []string{"evaluated"}}
+	r := &regionSurvey{shortlist: []regionRewrite{{family: "evaluated", loops: originalLoop}}, families: []string{"evaluated"}}
 	m := &searchMemo{survey: true, regions: r}
 	ref, err := m.measurePointerSlots(p, false, nil, nil)
 	if err != nil {
@@ -483,5 +483,30 @@ func TestReplayRegionWindow(t *testing.T) {
 	r.size++
 	if _, ok := m.replayRegion(variants, false); ok {
 		t.Fatal("accepted distant replay")
+	}
+}
+
+func TestRegionFinalistOrder(t *testing.T) {
+	p, err := ir.Parse([]byte("volatile unsigned char x;void main(void){x=1;}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &regionSurvey{families: []string{"first", "second"}, shortlist: []regionRewrite{
+		{family: "second", loops: originalLoop}, {family: "first", loops: originalLoop},
+	}}
+	variants := []programVariant{{"first", p}, {"second", p}}
+	m := &searchMemo{survey: true, regions: r, slots: make(chan struct{}, 3)}
+	ref, err := m.measurePointerSlots(p, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.size = ref.size()
+	out, ok := m.replayRegion(variants, false)
+	if !ok || out.finalist.family != "first" || out.finalist.alternate == nil || out.finalist.alternate.finalist.family != "second" {
+		t.Fatal("tied finalists must retain family order")
+	}
+	r.shortlist[0].loops |= countdownLoop
+	if _, ok := m.replayRegion(variants, false); ok {
+		t.Fatal("missing loop rewrite must restore full search")
 	}
 }

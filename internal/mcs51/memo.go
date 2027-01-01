@@ -54,7 +54,8 @@ type searchMemo struct {
 	schedule          bool
 	rankRegisters     bool
 	repriceArithmetic bool // A different arithmetic form can win even if scheduling moves nothing.
-	refineSize        int  // Nonzero only for the final page search on a winning image.
+	refineScheduled   bool
+	refineSize        int // Nonzero only for the final page search on a winning image.
 }
 
 type digest [sha256.Size]byte
@@ -161,6 +162,7 @@ type frameCache struct {
 	entries   sync.Map
 	templates sync.Map
 	demands   sync.Map
+	lowered   sync.Map // First frame slot to immutable lowered body.
 	owner     *searchMemo
 }
 

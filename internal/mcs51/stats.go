@@ -11,6 +11,7 @@ import (
 // BuildStats is optional. Worker durations include nested stages and overlap
 // across parallel candidates. Wall time and allocations cover the whole build.
 type BuildStats struct {
+	loweringHits                                             atomic.Int64
 	layoutKeys, orderSearch, scoreKeys, registerKeys         stage
 	layoutReuse, scoreReuse, registerReuse                   cacheReuse
 	pressureSkips, roundSkips                                atomic.Int64
@@ -74,6 +75,7 @@ func (s *BuildStats) Write(w io.Writer) error {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	return json.NewEncoder(w).Encode(map[string]any{
+		"lowering_hits":      s.loweringHits.Load(),
 		"layout_keys":        &s.layoutKeys,
 		"order_search":       &s.orderSearch,
 		"register_keys":      &s.registerKeys,

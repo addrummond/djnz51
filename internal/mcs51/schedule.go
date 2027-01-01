@@ -169,22 +169,11 @@ func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *scheduleP
 		final.outlines = memo.outlines
 		final.target, final.listing = memo.target, memo.listing
 	}
-	build := func() (Output, error) {
-		return final.emitBanked(plan.program, trial, nil, nil, plan.upper, plan.borrowed, best.Map.HelperStack, true, 0, plan.banks)
-	}
-	opt, err := build()
-	final.collectBanks = nil
+	// The combined layout gets only the normal page search.
+	final.refineScheduled = !(use != nil && plan.wordArithmetic && !deferWordArithmetic)
+	opt, err := final.emitBanked(plan.program, trial, nil, nil, plan.upper, plan.borrowed, best.Map.HelperStack, true, 0, plan.banks)
 	if err != nil {
 		return best
-	}
-	// The combined layout is an additional candidate. Use the normal
-	// page search for it so the cost of bias sweeps does not multiply.
-	combined := use != nil && plan.wordArithmetic && !deferWordArithmetic
-	if len(opt.Image) > 2048 && !combined {
-		final.refineSize = len(opt.Image)
-		if small, e := build(); e == nil && compareImages(small, opt) < 0 {
-			opt = small
-		}
 	}
 	if use != nil {
 		// A different frame limit can make the allocator retry. Keep compact

@@ -115,6 +115,11 @@ func inlineChoices(p, all *ir.Program) []string {
 }
 
 func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Program, []int), best Output, trial, upper bool, hot hotSet, first int, runner *inlineSurvey) (Output, int) {
+	return memo.priceRound(names, variant, best, trial, upper, hot, first, runner, len(names) > 1)
+}
+
+func (memo *searchMemo) priceRound(names []string, variant func(string) (*ir.Program, []int), initial Output, trial, upper bool, hot hotSet, first int, runner *inlineSurvey, measure bool) (Output, int) {
+	best := initial
 	var sizes []int
 	if runner != nil {
 		sizes = make([]int, len(names))
@@ -122,11 +127,7 @@ func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Pr
 	var mu sync.Mutex
 	winner := -1
 	all, _ := variant("")
-	instructions := 0
-	for _, f := range all.Funcs {
-		instructions += len(f.Code)
-	}
-	workers := searchParallelism(instructions)
+	workers := searchParallelism(irInstructionCount(all))
 	test := func(index int) {
 		name := names[index]
 		limit := 0
@@ -142,14 +143,18 @@ func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Pr
 		q, borrowed := borrowInputs(source)
 		// Budget one extra return address per outlining pass. The final
 		// control flow check also covers nested calls down different paths.
-		out, err := memo.emitCandidate(q, trial, nil, hot, upper, borrowed, 2*outlinePasses, true, limit)
+		// The grouping test also inspects the last occupied address.
+		price := measure && (index != 0 || runner == nil || len(runner.deferred) == 0)
+		out, err := memo.emitTrial(q, trial, nil, hot, upper, borrowed, 2*outlinePasses, true, limit, bankPlan{}, price)
 		if err != nil {
 			if sizes != nil && err != errNoGain {
 				sizes[index] = -1
 			}
 			return
 		}
-		recordInline(out, source, pcs)
+		if out.probe == nil {
+			recordInline(out, source, pcs)
+		}
 		if sizes != nil {
 			sizes[index] = -1
 			if fitsFlash(out) {
@@ -189,6 +194,14 @@ func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Pr
 	// winning inlining choice with the ordinary stack and no extra calls.
 	if winner >= 0 {
 		source, pcs := variant(names[winner])
+		if best.probe != nil {
+			linked, err := best.probe.rebuild()
+			if err != nil || compareImages(linked, best) != 0 {
+				return memo.priceRound(names, variant, initial, trial, upper, hot, first, runner, false)
+			}
+			recordInline(linked, source, pcs)
+			best = linked
+		}
 		q, borrowed := borrowInputs(source)
 		out, err := memo.emitCandidate(q, trial, nil, hot, false, borrowed, 0, true, 0)
 		if c := compareImages(out, best); err == nil && (c < 0 || c == 0 && out.Map.Stack < best.Map.Stack) {

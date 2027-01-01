@@ -626,9 +626,17 @@ including frame sharing and stack reservation, with fresh placement data.
   Unchanged functions share immutable summaries of their typed IR, call
   edges and named operands across survey and scheduling trials. The first
   instruction locates a possible match. Reuse also requires matching slice
-  identities, lengths and function attributes. Scheduling trials share
-  the worker budget and resolve ties in a fixed order. Each candidate still
+  identities, lengths and function attributes. Each candidate still
   solves placement and stack depth for its own call graph.
+* [Lowered functions](../../internal/mcs51/lowering.go) can share machine
+  instructions within an invocation. Reuse requires the same selection
+  plan and absolute frame, matching object addresses and storage spaces,
+  and the same callee parameter locations and borrowing choices. Each
+  trial gets private nodes. Passes that change an operand replace its
+  slice. Functions with shift accounting, optimization markers, speed
+  regions or inline assembly use the full emitter. Scheduled page
+  refinement starts from the same register assignments and instruction
+  schedule as the first link, with separate mutable streams for each link.
 * [Assembly scratch storage](../../internal/mcs51/buffers.go) belongs to the
   build. Workers return cleared node arrays, page layouts and move graphs
   after their last reader finishes. Size classes separate helper streams
@@ -681,6 +689,16 @@ including frame sharing and stack reservation, with fresh placement data.
   and values that forwarding can expose. A loss against a size limit
   applies only to that limit or a tighter one. The finalist is linked
   again with the current literals and source references.
+* An ordinary single-bank inlining trial with register promotion can
+  reuse a lower bound before allocation. Its key also includes stack
+  space, promotion priorities, parameter locations and borrowing for
+  the accumulator calling convention. Direct stores keep literal values.
+  Immediate additions can be renamed if their equality relationships
+  and special values are preserved. If register forwarding introduces
+  an addition outside the fixed set of literals, the compiler discards
+  the bound. A hit can reject a challenger only when it cannot beat a
+  fitting incumbent, including the allowance for ties and runner-up
+  choices. The cache supplies no bytes for the winning image.
 * A previous round winner can move to the front of the work queue.
   Source order still breaks ties. Before outlining, a matching
   [assembly cost bound](../../internal/mcs51/score.go) can rule out a
@@ -931,11 +949,18 @@ Failed probes and table specializations remain eligible. The survey
 restores deferred families if the shortlist fails to fit or the
 unevaluated program wins.
 
-For several statement-level speed choices, a single baseline finalist
-can supply the rewrite, loop choice and DATA limit for subsequent trials
-with the same families. The compiler checks the new linked size and
-flash fit after recomputing pointer widths and storage. A missing rewrite,
-a failed link or a change of more than 32 bytes triggers a wider search.
+For several statement-level speed choices, independent screening links
+can run in parallel. The compiler ranks them in source order on ties.
+Screening, scheduled ranking and the size search share evaluated IR and
+whole-program rewrites for the same ordered edits within a build.
+
+The baseline supplies up to two finalist families and their DATA limits.
+Each keeps the loop forms within 32 bytes of its best probe with the same
+flash fit. Trials reprice these forms on the edited IR, recomputing
+pointer widths, placement and flash fit. The original family and loop
+order resolves ties. A changed family list, missing loop rewrite, failed
+finalist or change of more than 32 bytes from the baseline probe triggers
+a wider search. Two finalists must also remain within 32 bytes of each other.
 That search can defer families more than 128 bytes behind the baseline,
 restoring them if the leading probe also falls outside the window or the
 finished image fails to fit. These heuristics can miss a smaller image
@@ -997,7 +1022,13 @@ helpers that only saves space when retained together.
 
 With N eligible helpers the first round has N + 1 choices and subsequent
 rounds have at most N − 1, N − 2 and so on. Each choice can require
-placing and linking the whole program.
+placing and linking the whole program. Ordinary trials with reserved
+helper stack space can compare validated page layouts for both calling
+conventions without encoding an image or listing. Each layout can stop
+after validation if even the shortest legal transfers cannot improve
+the result. The compiler links the winner with the current operands and
+checks its size and flash fit. A mismatch repeats the round with full
+links. Grouping decisions that need the highest address use a full image.
 
 In the first round of an unprofiled staged search with at least 64 helpers,
 the compiler [groups leaf helpers](../../internal/mcs51/sample.go) by caller,

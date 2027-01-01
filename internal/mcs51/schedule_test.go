@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/addrummond/djnz51/internal/emu"
+	"github.com/addrummond/djnz51/internal/ir"
 )
 
 func TestScheduleSharing(t *testing.T) {
@@ -250,4 +251,28 @@ func TestScheduleIDs(t *testing.T) {
 	if scheduleID("", long) != 0 || len(long) != 3 {
 		t.Fatal(long)
 	}
+}
+
+func TestScheduledRefinement(t *testing.T) {
+	p, err := ir.Parse(surveyUnits(4)[0].Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := func(refine bool, size int) Output {
+		t.Helper()
+		m := &searchMemo{schedule: true, rankRegisters: true, listing: true, refineScheduled: refine, refineSize: size, stats: NewBuildStats()}
+		out, err := m.emitCandidate(p, false, nil, nil, false, nil, 2*outlinePasses, true, 0)
+		if err != nil || m.stats.registers.calls.Load() != 1 || m.stats.scheduling.calls.Load() != 1 {
+			t.Fatalf("scheduled emission failed or repeated allocation: %v", err)
+		}
+		return out
+	}
+	want := build(false, 0)
+	if want.size() <= 2048 {
+		t.Fatal("missing page crossing")
+	}
+	if alt := build(false, want.size()); compareImages(alt, want) < 0 {
+		want = alt
+	}
+	compareArtifacts(t, build(true, 0), want)
 }
