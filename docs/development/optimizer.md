@@ -52,6 +52,19 @@ the low byte. When both inputs fit in a byte the hardware multiplier
 supplies both result bytes directly. [JPEG block placement](../../benchmarks/jpeg_block.c)
 exercises the word case for both coordinates of an eight-pixel block.
 
+For a wide product by a low mask such as 65535, the backend can
+subtract the input from a shifted copy. Whole-byte shifts only need
+a different choice of source lanes. For a general 32-bit product in
+hot code, the speed search can use ten byte products. Terms starting
+at bit 32 or higher cannot affect the result. This expansion competes
+for the same flash budget as shift unrolling and inlining.
+
+For one hot function with arithmetic and placement choices, the search
+can price up to 32 edits in one linked image. It keeps the group if it
+fits and improves the estimated score. Otherwise it retries placement
+and constant shifts individually. Statement annotations retain separate
+trials and byte budgets.
+
 After placement, an indirect access confined to one RAM space only
 needs the low address byte. Stored pointers, CODE reads and mixed-space
 accesses retain the tag or high byte. The peephole pass can reuse both
@@ -250,6 +263,11 @@ shifts copy the sign through carry for one or two steps. For larger
 counts the selector biases the signed byte by 128, performs a logical
 shift and subtracts the shifted bias.
 
+For variable logical shifts, a test of bit 3 of the count can select
+a whole-byte move before the rotate loop. A 32-bit shift can also
+move two bytes for bit 4. The speed search estimates half the legal
+count range for the ordinary loop and four rotations after byte moves.
+
 ## Division and remainder
 
 The [8051 backend](../../internal/mcs51/remainder.go) uses bounds on
@@ -285,6 +303,20 @@ the low `k` bits are needed, the sign check disappears entirely.
 sample for the whole steps and the fraction left over.
 The [PNG row example](../../benchmarks/png_row.c) uses division by eight
 to round a one-bit row up to a whole number of bytes.
+
+For a variable word divisor the backend consumes the high dividend
+byte first. If the divisor fits a byte, `DIV AB` gives the high quotient
+byte and the initial remainder. Otherwise the high quotient byte is
+zero and the high dividend byte is the remainder. Both paths need only
+eight more shift-and-subtract steps.
+
+The [backend selector](../../internal/mcs51/quotient.go) can keep both
+results of a division for adjacent quotient and remainder assignments
+to independent locals, in either order. It checks the wiring of both
+operand expressions, rejects volatile and atomic accesses and excludes
+branches into the window. The first store must leave all input values
+unchanged. Signed division applies the dividend sign to the remainder
+and the XOR of the operand signs to the quotient.
 
 The [division pairing pass](../../internal/ir/divmod.go) tries a single
 loop for a byte conversion of `v % d` followed by `v /= d`, where

@@ -189,6 +189,17 @@ func (p *lowerer) lowerExpression(x *checkedExpr) int {
 		p.lowerExpression(a)
 		return p.lowerExpression(b)
 	case exSelect:
+		// A comparison of ordinary scalar names has no observable effects.
+		// Identical arms still undergo conditional integer promotion.
+		plain := func(v *checkedExpr) bool {
+			return v != nil && v.kind == exName && v.place != nil && v.place.index < 0 && !v.place.volatileSlot && v.place.atomic == 0 && v.pointer == nil && v.cb == nil && len(v.effects) == 0
+		}
+		if plain(b) && plain(x.third) && b.place.name == x.third.place.name && a.kind == exBinary && len(a.effects) == 0 && plain(a.left) && plain(a.right) {
+			switch a.op {
+			case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe:
+				return p.convert(p.lowerExpression(b), max(Int, b.typ), t)
+			}
+		}
 		if x.ctype.containsCallback() && x.third.flow != "" && b.flow != "" {
 			p.callbacks.alias(p.fn.Name, x.third.flow, b.flow)
 		}

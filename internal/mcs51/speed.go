@@ -129,11 +129,13 @@ func speedProgram(p *ir.Program, choices []ir.SpeedSite) (*ir.Program, hotSet, [
 
 func (memo *searchMemo) measureAtDepth(p *ir.Program, trial bool) (Output, error) {
 	var names hotSet
+	var hot ir.Func
 	var edits []ir.SpeedSite
 	for _, f := range p.Funcs {
 		if f.Hot == 0 {
 			continue
 		}
+		hot = f
 		names = append(names, f.Name)
 		if f.Hot >= 2 {
 			edits = append(edits, ir.SpeedSite{Function: f.Name, PC: -1, Kind: "local code"}, ir.SpeedSite{Function: f.Name, PC: -1, Kind: "memory"})
@@ -176,7 +178,49 @@ func (memo *searchMemo) measureAtDepth(p *ir.Program, trial bool) (Output, error
 		remapMain(out, pcs)
 		return out, true
 	}
+	// Function annotations have no byte budget. Price a group of
+	// arithmetic changes once, including the requested placement work.
+	// If the group loses, keep the individual placement and constant
+	// shift trials without retrying each wide operation.
+	if len(names) == 1 {
+		if group := arithmeticGroup(hot, edits); len(group) > 0 {
+			if out, ok := build(group); ok {
+				report.DefaultScore, report.Score = speedCost(base, weights), speedCost(out, weights)
+				if report.Score < report.DefaultScore {
+					report.Changes = group
+					return finishSpeed(base, out, report, nil, nil), nil
+				}
+			}
+			edits = slices.DeleteFunc(edits, wideArithmeticSite)
+		}
+	}
 	return pickSpeed(base, report, edits, nil, build), nil
+}
+
+func wideArithmeticSite(e ir.SpeedSite) bool {
+	return e.Kind == "multiply" || e.Kind == "variable shift"
+}
+
+func arithmeticGroup(f ir.Func, edits []ir.SpeedSite) []ir.SpeedSite {
+	if len(edits) < 2 || len(edits) > 32 || !slices.ContainsFunc(edits, wideArithmeticSite) {
+		return nil
+	}
+
+	var group []ir.SpeedSite
+	for _, e := range edits {
+		switch e.Kind {
+		case "multiply", "variable shift", "local code", "memory":
+		case "shift":
+			// Avoid expanding a long rotate chain in the combined trial.
+			if pc := e.PC; pc == 0 || f.Code[pc-1].Op != ir.OpConst || f.Code[pc-1].Dst != f.Code[pc].Y || f.Code[pc-1].Value > 7 {
+				continue
+			}
+		default:
+			return nil
+		}
+		group = append(group, e)
+	}
+	return group
 }
 
 type speedSearch struct {
@@ -318,6 +362,10 @@ func (search speedSearch) selectSpeed(base Output, report *SpeedReport, budgets 
 		}
 	}
 	report.DefaultScore, report.Score = initial, cost
+	return finishSpeed(base, best, report, budgets, spent), accepted
+}
+
+func finishSpeed(base, best Output, report *SpeedReport, budgets, spent map[string]int) Output {
 	if len(report.Changes) > 0 {
 		report.Decision = "optimized for speed"
 	}
@@ -334,7 +382,7 @@ func (search speedSearch) selectSpeed(base Output, report *SpeedReport, budgets 
 	best.Map.Speed = report
 	best.loops = nil
 	best.shiftCounts = nil
-	return best, accepted
+	return best
 }
 
 func shiftCosts(base, fast Output) []ShiftCost {

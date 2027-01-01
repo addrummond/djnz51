@@ -19,6 +19,7 @@ type plan struct {
 	at                  map[int]selection
 	folded              []bool
 	direct              map[int]string
+	divPairs            map[int]int
 	sumTests            map[int]bool
 }
 
@@ -120,9 +121,17 @@ func selectWindows(f ir.Func, locations map[string]place.Location, volatile map[
 			}
 		}
 	}
-	// A sum compared with a promoted byte may only need the low
-	// lane and carry. Lowering checks the final operand bounds.
 	for pc, i := range f.Code {
+		if (i.Op == ir.OpDiv || i.Op == ir.OpMod) && !p.folded[i.Dst] {
+			if end := divisionPair(f, pc, leaders, uses, locations, volatile); end != 0 {
+				if p.divPairs == nil {
+					p.divPairs = map[int]int{}
+				}
+				p.divPairs[pc] = end
+			}
+		}
+		// A sum compared with a promoted byte may only need the low
+		// lane and carry. Lowering checks the final operand bounds.
 		if i.Op != ir.OpAdd || pc+3 >= len(f.Code) || uses[i.Dst] != 1 || p.folded[i.Dst] {
 			continue
 		}

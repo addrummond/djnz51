@@ -488,13 +488,35 @@ func emitShift(a *Asm, here string, op ir.Operation, d, x, y, n, w, count int, s
 		x = d
 		if count < 0 {
 			a.emit(opMOVAD, y)
+			if unroll && !signed && (n == 2 || n == 4) {
+				// MOV direct,direct and MOV direct,#imm preserve A.
+				// Clear only the count bits consumed by whole-byte moves.
+				for bit := 3; 1<<bit < 8*n; bit++ {
+					next := here + ".byte"
+					if bit == 4 {
+						next = here + ".word"
+					}
+					a.jump(opJNB, next, 0xe0+bit)
+					emitShift(a, here, op, d, d, y, n, n, 1<<bit, false, false)
+					a.Label(next)
+				}
+				a.emit(opANLI, 255&^(8*n-8))
+			}
 			a.jump(opJZ, here+".done")
 			a.emit(opMOVDA, 0)
 		} else {
 			a.emit(opMOVRI, 0, count)
 		}
-		if a.shiftCounts != nil && count > 0 {
-			a.shiftCounts[here+".shift"] = count
+		if a.shiftCounts != nil {
+			// Estimate half the legal count range for a variable shift.
+			steps := count
+			if count < 0 {
+				steps = 4 * n
+				if unroll && !signed && (n == 2 || n == 4) {
+					steps = 4
+				}
+			}
+			a.shiftCounts[here+".shift"] = steps
 		}
 		a.Label(here + ".shift")
 	}

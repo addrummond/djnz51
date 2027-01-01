@@ -125,3 +125,93 @@ func TestDivisionPairBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestArithmeticSequences(t *testing.T) {
+	for _, tc := range []struct {
+		name, attr, code string
+		want             func(uint32) uint32
+	}{
+		{"signed pair", "", "long x=((long)b-128L)*65535L; long y=(long)b-129L; if(!y)y=1; long q=x/y; long r=x%y; z=(unsigned long)q^((unsigned long)r<<16);", func(b uint32) uint32 {
+			x, y := (int32(b)-128)*65535, int32(b)-129
+			if y == 0 {
+				y = 1
+			}
+			return uint32(x/y) ^ uint32(x%y)<<16
+		}},
+		{"word pair reversed", "", "unsigned x=0xffffu-b; unsigned r=x%(b+1u); unsigned q=x/(b+1u); z=((unsigned long)q<<16)|r;", func(b uint32) uint32 {
+			x, y := 65535-b, b+1
+			return (x/y)<<16 | x%y
+		}},
+		{"changed dividend", "", "unsigned x=0xffffu-b; x=x/(b+1u); unsigned r=x%(b+1u); z=r;", func(b uint32) uint32 { return (65535 - b) / (b + 1) % (b + 1) }},
+		{"different divisors", "", "unsigned x=0xffffu-b; unsigned q=x/(b+1u); unsigned r=x%(b+2u); z=q^r;", func(b uint32) uint32 { return (65535-b)/(b+1) ^ (65535-b)%(b+2) }},
+		{"mask product", "", "unsigned long x=0xfedcba98UL+b; z=8191UL*x;", func(b uint32) uint32 { return 8191 * (0xfedcba98 + b) }},
+		{"partial products", "[[djnz51::hot]]", "unsigned long x=0xfedcba98UL+b; unsigned long y=0x89abcdefUL-b; z=x*y;", func(b uint32) uint32 { return (0xfedcba98 + b) * (0x89abcdef - b) }},
+		{"variable shifts", "[[djnz51::hot]]", "unsigned long x=0xfedcba98UL+b; z=(x>>(b&31))^(x<<(b&31));", func(b uint32) uint32 { x := 0xfedcba98 + b; return x>>(b&31) ^ x<<(b&31) }},
+		{"odd divisor", "", "unsigned x=b*257u; z=x/(x|1u);", func(b uint32) uint32 { return b & 1 }},
+		{"conditional effects", "", "unsigned x=b; z=(++x<b?x:x);", func(b uint32) uint32 { return b + 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`volatile unsigned char command, sample, response;
+            unsigned char offset;
+            %s void main(void){
+              while(1){
+                if(command==3){while(1){}}
+                unsigned b=sample;
+                unsigned long z;
+                %s
+                response=z>>offset;
+                offset=(offset+8)&31;
+              }
+            }`, tc.attr, tc.code)
+			out, err := Compile([]byte(src), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "signed pair" && strings.Count(out.Listing, ".bits") != 1 {
+				t.Fatal(out.Listing)
+			}
+			if tc.name == "partial products" && (strings.Contains(out.Listing, ".bits") || !strings.Contains(out.Listing, "MULAB")) {
+				t.Fatal(out.Listing)
+			}
+			var in, want []byte
+			for b := uint32(0); b < 256; b++ {
+				for j := range 4 {
+					in = append(in, byte(b))
+					want = append(want, byte(tc.want(b)>>(8*j)))
+				}
+			}
+			runStorage(t, src, out, in, want)
+		})
+	}
+}
+
+func TestVariableDivisionPairBarriers(t *testing.T) {
+	for _, tc := range []struct {
+		name, qualifier, second string
+		fused                   bool
+	}{
+		{"same", "", "r=x%y;", true},
+		{"volatile", "volatile", "r=x%y;", false},
+		{"conditional", "", "if(q)r=x%y;", false},
+		{"changed divisor", "", "r=x%(y+1);", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`volatile int in, divisor, out;
+            void main(void){
+                %s int x=in;
+                int y=divisor;
+                int r=0;
+                int q=x/y;
+                %s
+                out=q+r;
+            }`, tc.qualifier, tc.second)
+			o, err := Compile([]byte(src), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(o.Listing, ".quotient") != tc.fused {
+				t.Fatal(o.Listing)
+			}
+		})
+	}
+}

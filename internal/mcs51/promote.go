@@ -67,7 +67,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 		case opJMP, opLJMP, opSJMP:
 			g.falls = false
 			fallthrough
-		case opJC, opJNC, opJZ, opJNZ, opCJNE, opDJNZR0, opDJNZ:
+		case opJC, opJNC, opJZ, opJNZ, opJB, opJNB, opCJNE, opDJNZR0, opDJNZ:
 			j := labels[n.label]
 			g.branch = j + 1
 			if !graph[j].entry {

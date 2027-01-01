@@ -186,7 +186,7 @@ func (x *functionFacts) fingerprint(f ir.Func) {
 // the whole IR. Length prefixes make names and operands self-delimiting.
 // Uncommon instructions retain the full encoding, except for the source ID.
 func appendSelectionInst(buf []byte, i *ir.Inst) []byte {
-	if i.Region != nil || i.InstExtra != nil || i.Atomic != nil || i.Bases != nil {
+	if i.FastMultiply || i.Region != nil || i.InstExtra != nil || i.Atomic != nil || i.Bases != nil {
 		v := *i
 		v.Line = 0
 		data, err := json.Marshal(v)

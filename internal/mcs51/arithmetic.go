@@ -113,7 +113,7 @@ func multiplyOctet(a *Asm, here string, d, x, y, n int, upper bound, literals []
 
 // signedDivide divides unsigned magnitudes, including the signed minima.
 // The original operands stay live for the final sign test.
-func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, divisor int) {
+func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, divisor int, pair, positiveY bool) {
 	// Negate a word if the sign bit in A is set.
 	negate := func(dst int, done string) {
 		a.emit(opRLC)
@@ -145,11 +145,27 @@ func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, div
 			div = scratch + n
 		}
 		magnitude(scratch, x, here+".absx")
-		magnitude(div, y, here+".absy")
-		wideArithmetic(a, op, here, d, scratch, div, scratch, n)
+		if positiveY {
+			div = y
+		} else {
+			magnitude(div, y, here+".absy")
+		}
+		if pair {
+			// Keep both magnitudes. The remainder follows the dividend's
+			// sign and the quotient follows the XOR of the operand signs.
+			wideArithmetic(a, ir.OpMod, here, d, scratch, div, scratch, n)
+			a.emit(opMOVAD, x+n-1)
+			if !positiveY {
+				a.emit(opXRL, y+n-1)
+			}
+			negate(scratch, here+".quotient")
+			op = ir.OpMod
+		} else {
+			wideArithmetic(a, op, here, d, scratch, div, scratch, n)
+		}
 	}
 	a.emit(opMOVAD, x+n-1)
-	if op == ir.OpDiv && divisor == 0 {
+	if op == ir.OpDiv && divisor == 0 && !positiveY {
 		a.emit(opXRL, y+n-1)
 	}
 	negate(d, here+".signed")
@@ -160,17 +176,37 @@ func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, div
 // bit into the remainder, then fills the freed quotient bit in scratch.
 // The prefix consumed so far fits in n bytes, as does its remainder.
 func wideArithmetic(a *Asm, op ir.Operation, here string, d, x, y, scratch, n int) {
-	for k := range n {
+	if n == 2 && op != ir.OpMul {
+		// The high byte is already a remainder for a word divisor.
+		// For a byte divisor DIV AB computes the first quotient digit.
+		a.emit(opMOVDD, d, x+1)
+		a.emit(opMOVDI, d+1, 0)
 		if x != scratch {
-			a.emit(opMOVDD, scratch+k, x+k)
+			a.emit(opMOVDD, scratch, x)
 		}
-		a.emit(opMOVDI, d+k, 0)
+		a.emit(opMOVDI, scratch+1, 0)
+		a.emit(opMOVAD, y+1)
+		a.jump(opJNZ, here+".low")
+		a.emit(opMOVAD, d)
+		a.emit(opMOVDD, 0xf0, y)
+		a.emit(opDIVAB)
+		a.emit(opMOVDA, scratch+1)
+		a.emit(opMOVDD, d, 0xf0)
+		a.Label(here + ".low")
+		arithmeticLoop(a, op, here, []int{scratch}, []int{d, d + 1}, y)
+	} else {
+		for k := range n {
+			if x != scratch {
+				a.emit(opMOVDD, scratch+k, x+k)
+			}
+			a.emit(opMOVDI, d+k, 0)
+		}
+		var input, result [8]int
+		for k := range n {
+			input[k], result[k] = scratch+k, d+k
+		}
+		arithmeticLoop(a, op, here, input[:n], result[:n], y)
 	}
-	var input, result [8]int
-	for k := range n {
-		input[k], result[k] = scratch+k, d+k
-	}
-	arithmeticLoop(a, op, here, input[:n], result[:n], y)
 
 	if op == ir.OpDiv {
 		for k := range n {
@@ -220,15 +256,18 @@ func bankLong(a *Asm, op ir.Operation, here string, d, x, y, scratch int) {
 func arithmeticLoop(a *Asm, op ir.Operation, here string, scratch, d []int, y int) {
 	n := len(d)
 	shift := func(base []int) {
-		for k := range n {
+		for k := range base {
 			a.emit(opMOVAD, base[k])
 			a.emit(opRLC)
 			a.emit(opMOVDA, base[k])
 		}
 	}
 	loop, next := here+".bits", here+".next"
-	a.emit(opMOVRI, 0, 8*n)
+	a.emit(opMOVRI, 0, 8*len(scratch))
 	a.Label(loop)
+	if op == ir.OpMul && n == 4 && a.shiftCounts != nil {
+		a.shiftCounts[loop] = 8 * n
+	}
 	a.emit(opCLR)
 	if op == ir.OpMul {
 		shift(d)
@@ -416,6 +455,65 @@ func multiplyWord(a *Asm, here string, d, x, y, n int) {
 			a.jump(opJNC, here+suffix)
 			a.emit(opINC, d+3)
 			a.Label(here + suffix)
+		}
+	}
+}
+
+// Multiply by a low mask as (x << k) - x. Read the
+// original low lanes again for the high half, so overlap is unsafe.
+func (fr *frame) maskProduct(a *Asm, here string, d, x, y, n int) bool {
+	if x >= literalBase {
+		x, y = y, x
+	}
+	if y < literalBase || y-literalBase+n > len(fr.literals) || x >= literalBase || d < x+n && x < d+n {
+		return false
+	}
+	b := fr.literals[y-literalBase : y-literalBase+n]
+	var mask uint64
+	for j, v := range b {
+		mask |= uint64(v) << (8 * j)
+	}
+	if mask <= 255 || mask&(mask+1) != 0 {
+		return false
+	}
+	shift := bits.OnesCount64(mask)
+	skip := shift / 8
+	// For whole bytes, subtract directly from the original lanes.
+	// Otherwise rotate only the lanes surviving the shift.
+	if shift%8 != 0 {
+		emitShift(a, here, ir.OpShl, d+skip, x, -1, n-skip, n-skip, shift%8, false, false)
+	}
+	a.emit(opCLR)
+	for j := range n {
+		switch {
+		case j < skip:
+			a.emit(opCLR_A)
+		case shift%8 != 0:
+			a.emit(opMOVAD, d+j)
+		default:
+			a.emit(opMOVAD, x+j-skip)
+		}
+		a.emit(opSUBB, x+j)
+		a.emit(opMOVDA, d+j)
+	}
+	return true
+}
+
+// The low word product supplies four lanes. Add the cross terms
+// starting two bytes higher, discarding all terms above bit 31.
+func multiplyLong(a *Asm, here string, d, x, y int) {
+	multiplyWord(a, here, d, x, y, 4)
+	for _, offset := range [][2]int{{2, 0}, {0, 2}, {3, 0}, {0, 3}, {2, 1}, {1, 2}} {
+		i, j := offset[0], offset[1]
+		a.emit(opMOVDD, 0xf0, y+j)
+		a.emit(opMOVAD, x+i)
+		a.emit(opMULAB)
+		a.emit(opADD, d+i+j)
+		a.emit(opMOVDA, d+i+j)
+		if i+j == 2 {
+			a.emit(opMOVAD, 0xf0)
+			a.emit(opADDC, d+3)
+			a.emit(opMOVDA, d+3)
 		}
 	}
 }

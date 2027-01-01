@@ -112,8 +112,14 @@ func speedCost(out Output, weights map[string]int) int64 {
 		if n < 2 {
 			continue
 		}
+		if strings.HasSuffix(label, ".bits") {
+			// Each multiply step shifts both four-byte operands. Charge
+			// at least the eight load/rotate/store triples and the loop
+			// branch, independent of how often the add path executes.
+			extra[pc] = (8*(costs[0xe8]+costs[0x33]+costs[0xf8]) + costs[0xd8] + taken) * (n - 1)
+		}
 		if strings.HasSuffix(label, ".shift") {
-			// A fixed-count rotate loop has a straight-line body and
+			// A rotate loop has a straight-line body and
 			// ends with DJNZ R0 back to the first instruction.
 
 			body := 0

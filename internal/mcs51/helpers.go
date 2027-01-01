@@ -83,7 +83,8 @@ func shareArithmetic(a *Asm, eligible map[string]bool, labelCount int) {
 		key        string
 	}
 	var sites []site
-	counts := map[string]int{}
+	type group struct{ count, initial int }
+	groups := map[string]group{}
 	starts := make([]int, labelCount)
 	end := ""
 	for j, n := range a.nodes {
@@ -106,7 +107,23 @@ func shareArithmetic(a *Asm, eligible map[string]bool, labelCount int) {
 		}
 		key := loopKey(a.nodes[start:j+1], refs)
 		if key != "" {
-			counts[key]++
+			g := groups[key]
+			// Move the loop counter setup into the helper only if every
+			// caller has the same immediate and no intervening label.
+			initial := -1
+			if start > 0 {
+				prev := a.nodes[start-1]
+				if prev.op == opMOVRI && prev.args[0] == 0 && prev.fixup() == nil && !prev.localCode {
+					initial = prev.args[1]
+				}
+			}
+			if g.count == 0 {
+				g.initial = initial
+			} else if g.initial != initial {
+				g.initial = -1
+			}
+			g.count++
+			groups[key] = g
 			sites = append(sites, site{start, j + 1, key})
 		}
 	}
@@ -115,11 +132,17 @@ func shareArithmetic(a *Asm, eligible map[string]bool, labelCount int) {
 	bodies := map[string]int{}
 	cursor := 0
 	for _, s := range sites {
-		if counts[s.key]*(len(s.key)-3) <= len(s.key)+1 {
+		g := groups[s.key]
+		size := len(s.key)
+		if g.initial >= 0 {
+			s.start--
+			size += 2
+		}
+		if g.count*(size-3) <= size+1 {
 			continue
 		}
 		if out.nodes == nil {
-			// A loop starts with a label and ends with DJNZR0. Its call
+			// A loop ends with DJNZR0. Its call
 			// and optional marker fit in the consumed input.
 			out.nodes = a.nodes[:0]
 		}

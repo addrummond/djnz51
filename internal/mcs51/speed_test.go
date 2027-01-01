@@ -528,3 +528,18 @@ func TestWideHelperProfileBaseline(t *testing.T) {
 		t.Fatal("profile and speed build disagree on baseline")
 	}
 }
+
+func TestWideArithmeticBudget(t *testing.T) {
+	const src = `volatile unsigned long x,y,z;
+    void main(void){ [[djnz51::hot(1,%d)]] {z=x*y;} }`
+	for _, budget := range []int{0, 256} {
+		out, err := Compile([]byte(fmt.Sprintf(src, budget)), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := out.Map.Speed
+		if r == nil || r.ByteDelta > budget || slices.ContainsFunc(r.Changes, func(e ir.SpeedSite) bool { return e.Kind == "multiply" }) != (budget > 0) {
+			t.Fatalf("budget %d, report %+v\n%s", budget, r, out.Listing)
+		}
+	}
+}

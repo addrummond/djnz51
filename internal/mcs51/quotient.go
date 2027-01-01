@@ -216,3 +216,74 @@ func shiftAndAdd(f ir.Func, pc int, leaders, shared []bool, uses []int, loc map[
 		}
 	}
 }
+
+// Recognize adjacent quotient and remainder assignments with identical,
+// single-use operand trees. The first store must not change a repeated load.
+// Bound the search even in long straight-line arithmetic expressions.
+func divisionPair(f ir.Func, pc int, leaders []bool, uses []int, loc map[string]place.Location, vol map[string]bool) int {
+	c := f.Code
+	if pc+5 >= len(c) || c[pc+1].Op != ir.OpStore || c[pc+1].X != c[pc].Dst {
+		return 0
+	}
+	first := c[pc+1].Name
+	for j := pc + 2; j < min(len(c)-1, pc+20); j++ {
+		switch c[j].Op {
+		case ir.OpLoad:
+			if c[j].Name == first {
+				return 0
+			}
+		case ir.OpConv, ir.OpConst, ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpAnd, ir.OpOr, ir.OpXor:
+		case ir.OpDiv, ir.OpMod:
+			start := pc - (j - pc - 2)
+			if start < 0 || c[j].Op == c[pc].Op || c[j+1].Op != ir.OpStore || c[j+1].X != c[j].Dst {
+				return 0
+			}
+			// Each temporary must come from the matching earlier
+			// instruction in its own half of the window.
+			for k := 0; k <= pc-start; k++ {
+				a, b := c[start+k], c[pc+2+k]
+				if k < pc-start && a.Op != b.Op || a.Name != b.Name || a.Value != b.Value || f.Temps[a.Dst] != f.Temps[b.Dst] {
+					return 0
+				}
+				same := func(x, y int) bool {
+					for h := 0; h < k; h++ {
+						if c[start+h].Dst == x {
+							return c[pc+2+h].Dst == y
+						}
+					}
+					return false
+				}
+				switch b.Op {
+				case ir.OpConst, ir.OpLoad:
+				case ir.OpConv:
+					if !same(a.X, b.X) {
+						return 0
+					}
+				default:
+					if !same(a.X, b.X) || !same(a.Y, b.Y) {
+						return 0
+					}
+				}
+			}
+			if directWindow(c[start:j+2], start, leaders, uses, loc, vol, -1) && independentLocal(f, first) && independentLocal(f, c[j+1].Name) {
+				return j + 1
+			}
+			return 0
+		default:
+			return 0
+		}
+	}
+	return 0
+}
+
+// Unsigned x/(x|1) is one for odd x and zero for even x. Direct
+// loads stay valid only across a write-free interval.
+func (p plan) oddDivisor(f ir.Func, pc int) bool {
+	i := f.Code[pc]
+	if pc < 2 || f.Temps[i.X].Signed() || p.direct[i.X] == "" {
+		return false
+	}
+	or, one := f.Code[pc-1], f.Code[pc-2]
+	return or.Op == ir.OpOr && or.Dst == i.Y && p.direct[or.X] == p.direct[i.X] &&
+		one.Op == ir.OpConst && one.Value == 1 && one.Dst == or.Y
+}
