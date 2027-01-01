@@ -555,7 +555,7 @@ func TestThreadStressImages(t *testing.T) {
 				}
 				// The only mutex is plain. Leave room for layout changes
 				// while guarding against a return of the recursive path.
-				if n := out.Map.FunctionBytes["mtx_trylock"]; n > 50 {
+				if n := out.Map.FunctionBytes["u1.trylock_locked"]; n > 30 {
 					t.Fatalf("plain mutex trylock grew to %d bytes", n)
 				}
 				if n := out.Map.FunctionBytes["vprintf"]; n > 150 {
