@@ -65,12 +65,18 @@ func TestCachedRunnerUp(t *testing.T) {
 	}
 	names := []string{"", "a", "b", "c"}
 	cache := map[digest]int{}
-	for step := range 2 {
+	for step := range 3 {
 		m := &searchMemo{stats: NewBuildStats()}
 		m.scores.previous = cache
 		var runner inlineSurvey
+		want, second, skips := 1, 2, int64(step*3)
+		if step == 2 {
+			// The same program and incumbent can have a different shortlist.
+			runner.shortlist = []int{0, 2, 3}
+			want, second, skips = 2, 3, 1
+		}
 		out, winner := m.searchRound(digest{1}, nil, names, variant, Output{}, false, false, nil, 3, &runner)
-		if out.Image == nil || winner != 1 || runner.second != 2 || m.stats.roundSkips.Load() != int64(step*3) {
+		if out.Image == nil || winner != want || runner.second != second || m.stats.roundSkips.Load() != skips {
 			t.Fatalf("step %d winner %d runner %d skips %d", step, winner, runner.second, m.stats.roundSkips.Load())
 		}
 		for _, v := range m.scores.save() {
@@ -317,5 +323,50 @@ func TestFollowUpSampling(t *testing.T) {
 		if winner != s.deferred[0] {
 			t.Fatalf("replayed a sampled decision too close to the flash limit, winner %d", winner)
 		}
+	}
+}
+
+func TestInlineShortlist(t *testing.T) {
+	p := &ir.Program{}
+	names := []string{""}
+	add := func(code ...ir.Inst) {
+		name := fmt.Sprintf("f%d", len(names))
+		names = append(names, name)
+		p.Funcs = append(p.Funcs, ir.Func{Name: name, Code: code})
+	}
+	ret := ir.Inst{Op: ir.OpRet}
+	for range 20 {
+		add(ir.Inst{Op: ir.OpStore}, ret)
+	}
+	add(ret, ret)
+	add(ir.Inst{Op: ir.OpCall}, ret)
+	add(ir.Inst{Op: ir.OpAsm}, ret)
+	large := make([]ir.Inst, 32)
+	large[31] = ret
+	add(large...)
+	best := Output{Image: make(map[uint32]byte)}
+	best.Image[10] = 0
+	m := new(searchMemo)
+	s := m.screenInline(p, names, best, nil)
+	if s == nil || len(s.shortlist) != 10 || s.shortlist[0] != 0 || !slices.Equal(s.shortlist[6:], []int{21, 22, 23, 24}) {
+		t.Fatalf("unexpected shortlist %+v", s)
+	}
+	for j, i := range s.shortlist[1:6] {
+		if (i-1)/4 != j {
+			t.Fatalf("missing group %d in %v", j, s.shortlist)
+		}
+	}
+	if !slices.Equal(m.screenInline(p, names, best, nil).shortlist, s.shortlist) {
+		t.Fatal("unstable sample")
+	}
+	m.profile = &SpeedProfile{}
+	if m.screenInline(p, names, best, nil) != nil {
+		t.Fatal("screened a profile")
+	}
+	m.profile = nil
+	best.Map.Target = best.Map.Device()
+	best.Map.Target.FlashBytes = 10 + surveyWindow
+	if m.screenInline(p, names, best, nil) != nil {
+		t.Fatal("screened near flash limit")
 	}
 }

@@ -52,6 +52,9 @@ func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot
 		if branch || memo != nil && memo.sampleFallback {
 			runner = memo.sampleRound(p, names, hot, branch && names[0] == "")
 		}
+		if branch {
+			runner = memo.screenInline(p, names, best, runner)
+		}
 		key, first := memo.roundHint(names, keep)
 		next, winner := memo.searchRound(program, keep, names, variant, best, trial, upper, hot, first, runner)
 		if branch && names[0] == "" {
@@ -172,7 +175,12 @@ func (memo *searchMemo) priceRound(names []string, variant func(string) (*ir.Pro
 			chosen, mapping = source, pcs
 		}
 	}
-	if runner != nil && len(runner.deferred) > 0 {
+	if runner != nil && runner.shortlist != nil {
+		memo.parallel(len(runner.shortlist), workers, func(i int) { test(runner.shortlist[i]) })
+		if memo.stats != nil {
+			memo.stats.roundSkips.Add(int64(len(names) - len(runner.shortlist)))
+		}
+	} else if runner != nil && len(runner.deferred) > 0 {
 		// The first round needs a linked baseline. Later rounds already
 		// have the previous winner, and index zero is a real exclusion.
 		baseline := -1

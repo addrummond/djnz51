@@ -56,7 +56,12 @@ func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, va
 	// above the incumbent. Equal byte counts can leave different holes.
 	sampled := runner != nil && len(runner.deferred) > 0
 	headroom := sampled && names[0] != "" && clearInlineWin(nil, best)
-	data, _ := json.Marshal([]any{program, keep, names, best.Image != nil, best.size(), fitsFlash(best), sampled, headroom})
+	// The same incumbent size can qualify for different exclusions.
+	var shortlist []int
+	if runner != nil {
+		shortlist = runner.shortlist
+	}
+	data, _ := json.Marshal([]any{shortlist, program, keep, names, best.Image != nil, best.size(), fitsFlash(best), sampled, headroom})
 	key := sha256.Sum256(data)
 	// A partial cache may contain only one of the two decisions.
 	trackSecond := runner != nil && names[0] == ""

@@ -20,6 +20,7 @@ func (m *searchMemo) seed() uint64 {
 
 type inlineSurvey struct {
 	second           int
+	shortlist        []int
 	sample, deferred []int
 }
 
@@ -136,4 +137,65 @@ func clearInlineWin(sizes []int, out Output) bool {
 		}
 	}
 	return true
+}
+
+// A short single-use body generally costs a call and return when kept
+// separate. Early exits can replace jumps, and a trailing call can
+// become a tail jump. Keep these opportunities and larger bodies where
+// changes in frame sharing and register pressure are harder to predict.
+func cheapInline(f ir.Func) bool {
+	if len(f.Code) == 0 || len(f.Code) >= 32 || f.Code[len(f.Code)-1].Op != ir.OpRet {
+		return false
+	}
+	for i, op := range f.Code {
+		if op.Region != nil || op.Atomic != nil || op.Op == ir.OpAsm {
+			return false
+		}
+		if op.Op == ir.OpRet && i < len(f.Code)-1 || op.Op == ir.OpCall && i == len(f.Code)-2 {
+			return false
+		}
+	}
+	return true
+}
+
+// Page boundaries and outlining can still make a small helper worth
+// keeping. Sample one per group in source order and price the selected
+// exclusions with the ordinary linker. Include the fully inlined image.
+func (m *searchMemo) screenInline(p *ir.Program, names []string, best Output, s *inlineSurvey) *inlineSurvey {
+	if len(names) < 24 || m == nil || m.profile != nil || s != nil && len(s.deferred) > 0 {
+		return s
+	}
+	if len(best.Map.FixedCode) > 0 || !clearInlineWin(nil, best) {
+		return s
+	}
+	small := make(map[string]bool)
+	for _, f := range p.Funcs {
+		if cheapInline(f) {
+			small[f.Name] = true
+		}
+	}
+	var group, probes []int
+	rng := rand.New(rand.NewPCG(m.seed(), 3))
+	for i, name := range names {
+		if !small[name] {
+			probes = append(probes, i)
+			continue
+		}
+		group = append(group, i)
+		if len(group) == 4 {
+			probes = append(probes, group[rng.IntN(len(group))])
+			group = group[:0]
+		}
+	}
+	if len(group) > 0 {
+		probes = append(probes, group[rng.IntN(len(group))])
+	}
+	if len(probes) == len(names) {
+		return s
+	}
+	if s == nil {
+		s = &inlineSurvey{}
+	}
+	s.shortlist = probes
+	return s
 }

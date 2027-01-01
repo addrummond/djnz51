@@ -444,7 +444,7 @@ Output paths can change freely.
 
 ### Inlining seed
 
-For large families of similar helpers, the compiler samples which calls
+In large programs the compiler samples which short or similar helpers
 to keep out of line. Trying a different sample can change flash use.
 The default seed is `1`. Pass an unsigned 64-bit decimal integer, including
 zero, to select another sample.

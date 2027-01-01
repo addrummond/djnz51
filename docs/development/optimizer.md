@@ -1225,6 +1225,20 @@ remaining trials in the same round. Ties still follow source order.
 This heuristic can miss a smaller image because constants, sharing and
 page boundaries can affect individual helpers differently.
 
+When the primary staged search has at least 24 choices and no such
+family sample, it screens short helpers before placement. Keeping a
+single-use helper separate usually adds a call and return. A helper
+with fewer than 32 IR instructions and one final return enters the
+sample unless it ends in a potential tail call or contains assembly,
+atomic operations or speed regions. The inlining seed selects one
+helper from each consecutive group of four eligible helpers, including
+a partial final group. All other choices and the fully inlined baseline
+remain eligible for exact comparison. Only the selected trials compete
+for the winner and runner-up. This can miss savings from register
+allocation, outlining or page layout. Screening requires a fitting
+incumbent with at least 32 bytes of headroom, no fixed CODE ranges
+and no profile. The round cache key includes the selected indices.
+
 In a staged search, a second helper within two bytes of the winning
 first exclusion can seed an alternative path. Ties follow source order.
 If the greedy path already retains that helper, the search stops there.
