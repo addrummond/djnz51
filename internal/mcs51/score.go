@@ -110,6 +110,12 @@ func (m *searchMemo) assemblyKey(a *Asm, eligible map[string]bool, probe *Map) (
 	return a.scoreKey(eligible)
 }
 
+// Local code blocks helper extraction and tail sharing. Both cost keys
+// must preserve the boundaries, including marks on labels inside loops.
+func (n *node) scoreKind() byte {
+	return byte(n.kind) | boolValue(n.localCode)<<7
+}
+
 func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 	c := classPool.Get().(*immediateClasses)
 	defer func() { *c = immediateClasses{}; classPool.Put(c) }()
@@ -124,7 +130,7 @@ func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 	buf = append(buf, "outline"...)
 	for i := range a.nodes {
 		n := &a.nodes[i]
-		if n.localCode || n.longBranch || n.pageBranch || n.via != 0 {
+		if n.longBranch || n.pageBranch || n.via != 0 {
 			return digest{}, false
 		}
 		if n.op == opADDI && len(n.args) == 1 && uint(n.args[0]) < 256 {
@@ -148,7 +154,7 @@ func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 	put := func(s string) { buf = binary.AppendUvarint(buf, uint64(len(s))); buf = append(buf, s...) }
 	for i := range a.nodes {
 		n := &a.nodes[i]
-		buf = append(buf, byte(n.kind))
+		buf = append(buf, n.scoreKind())
 		put(n.label)
 		if n.kind == labelNode {
 			buf = append(buf, boolValue(eligible[n.label]))

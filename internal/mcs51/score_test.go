@@ -35,6 +35,46 @@ func TestScoreClasses(t *testing.T) {
 	}
 }
 
+func TestLocalCodeCostKeys(t *testing.T) {
+	p := &ir.Program{Funcs: []ir.Func{{Name: "main"}}}
+	slots := map[string]frame{"main": {}}
+	keys := func(local, value int) [3]digest {
+		t.Helper()
+		var a Asm
+		a.Label("main")
+		a.Label("loop")
+		a.emit(opADDI, value)
+		a.jump(opDJNZR0, "loop")
+		a.emit(opRET)
+		if local >= 0 {
+			a.nodes[local].localCode = true
+		}
+		var result [3]digest
+		for i, promoted := range []bool{false, true} {
+			key, _, ok := a.registerKey(p, Map{}, slots, nil, promoted, nil, &registerContext{})
+			if !ok {
+				t.Fatal("missing register key")
+			}
+			result[i] = key
+		}
+		score, ok := a.scoreKey(map[string]bool{"main": true})
+		if !ok {
+			t.Fatal("missing outline key")
+		}
+		result[2] = score
+		return result
+	}
+	plain, label, add := keys(-1, 42), keys(1, 42), keys(2, 42)
+	for i := range plain {
+		if plain[i] == label[i] || plain[i] == add[i] || label[i] == add[i] {
+			t.Fatalf("key %d ignored a local code boundary", i)
+		}
+	}
+	if add != keys(2, 43) {
+		t.Fatal("renaming an independent immediate prevented reuse")
+	}
+}
+
 func TestIncrementalScores(t *testing.T) {
 	c := buildCache{dir: t.TempDir()}
 	for step, n := range []int{10, 11, 12, 129, 13} {

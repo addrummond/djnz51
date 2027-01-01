@@ -774,7 +774,10 @@ including frame sharing and stack reservation, with fresh placement data.
 * A previous round winner can move to the front of the work queue.
   Source order still breaks ties. Before outlining, a matching
   [assembly cost bound](../../internal/mcs51/score.go) can rule out a
-  candidate against an image that fits. For selected immediate operands
+  candidate against an image that fits. Both register and assembly keys
+  record which instructions and labels must stay local to a speed region.
+  This preserves the boundaries for helper extraction and tail sharing.
+  For selected immediate operands
   only equality affects sharing. The key preserves equality within each
   opcode and destination, treating the stack pointer byte specially.
   A collision usually forces a fresh search. When exactly two identical

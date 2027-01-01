@@ -39,7 +39,7 @@ func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []
 	pinned.include(0x81)
 	for j := range a.nodes {
 		n := &a.nodes[j]
-		if n.localCode || n.fixup() != nil || n.longBranch || n.pageBranch || n.via != 0 {
+		if n.fixup() != nil || n.longBranch || n.pageBranch || n.via != 0 {
 			return digest{}, byteSet{}, false
 		}
 		switch n.op {
@@ -129,7 +129,7 @@ func (a *Asm) registerKey(p *ir.Program, m Map, slots map[string]frame, facts []
 		flags := boolValue(n.marker) | boolValue(n.trap() != "")<<1 | boolValue(n.caseFirst)<<2 |
 			boolValue(n.carryLoad)<<3 | boolValue(n.caseTest)<<4 | boolValue(n.bitTest)<<5 |
 			boolValue(n.preservesRegisters)<<6 | boolValue(n.inline() != nil)<<7
-		b = append(b, byte(n.kind), byte(n.op), n.callLive, n.shiftMask, flags)
+		b = append(b, n.scoreKind(), byte(n.op), n.callLive, n.shiftMask, flags)
 		if code := n.inline(); code != nil {
 			mask(code.reads)
 			mask(code.touched)
