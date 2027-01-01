@@ -49,7 +49,9 @@ func explainIdioms(rows []instruction, image ihex.Image) {
 				r.Idiom = "A − A − C gives 0xFF for set carry, 0 otherwise"
 			}
 		case op == 0x24 && x != 0 && (next == 0x40 || next == 0x50):
-			r.Idiom = fmt.Sprintf("Adding −%d sets carry if unsigned A was at least %d", 256-int(x), 256-int(x))
+			// The same sequence can check addition overflow or compare A
+			// with a constant. Show the encoded addend in either case.
+			r.Idiom = fmt.Sprintf("Adding %d sets carry if unsigned A was at least %d", x, 256-int(x))
 		case (op == 0xb4 || op >= 0xb8 && op <= 0xbf) && r.Target == r.PC+3:
 			r.Idiom = fmt.Sprintf("Both paths reach the next instruction. C is set if the unsigned operand is below %d", x)
 		case op == 0x25 && x == 0xe0:
