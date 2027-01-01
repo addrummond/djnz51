@@ -24,7 +24,7 @@ doesn't expand wildcards. There is no separate assembly or link step.
 
 * Choose the exact part from `djnz51 -list-targets`. A family alias selects
   one particular part, which can have more flash or RAM than yours.
-  Check the [target table](../README.md#choosing-a-target) and
+  Check the [target table](../README.md#supported-targets-and-memory-limits) and
   [device macros](peripherals.md).
 * Use a dedicated output path ending in `.hex` and create its parent
   directory first. Before compiling, djnz51 removes any existing image,

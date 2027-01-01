@@ -1,7 +1,7 @@
 # WASM peripheral plugins
 
 Use a plugin to supply register behavior, timed events, interrupts and
-console channels for an existing [target profile](../README.md#choose-a-target).
+console channels for an existing [target profile](../../README.md#supported-targets-and-memory-limits).
 If you only need to run a prebuilt module, see [selecting a plugin](../simulator.md#peripheral-plugins).
 For callbacks inside a Go application, see [the embedding API](../simulator.md#embedding-the-simulator-in-go).
 

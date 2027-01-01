@@ -38,10 +38,10 @@ a longer instruction profile.
   the instruction at the program counter when the simulator pauses. The
   page embeds your source, including comments and paths.
 
-## Choose a target
+## Simulator and hardware support
 
 Compiler support, peripheral simulation and hardware access differ by
-device. Use the [exact part number](../README.md#choosing-a-target)
+device. Use the [exact part number](../README.md#supported-targets-and-memory-limits)
 for a real board. The family aliases below are convenient for experiments.
 
 | Family or profile | Register header | Default simulation | Hardware guide |

@@ -30,7 +30,7 @@ The compiler currently supports the Silicon Labs
 [EFM8UB2](https://www.silabs.com/documents/public/data-sheets/efm8ub2-datasheet.pdf).
 The EFM8BB31F64G and EFM8SB1 have been tested on
 real hardware. Both have built-in C2 programming support and come with
-[simulator models for selected peripherals](docs/README.md#choose-a-target).
+[simulator models for selected peripherals](docs/README.md#simulator-and-hardware-support).
 For the other targets the simulator models the CPU only by default.
 
 To try it without hardware, see [Installation](#installation) and the
@@ -289,11 +289,12 @@ profiling, or `djnz51 bench -h` for self-tests and benchmarks.
 The [two-file example](docs/firmware.md#build-a-project) shows how to
 build a project with a shared header.
 
-## Choosing a target
+## Supported targets and memory limits
 
 Run `djnz51 -list-targets` to see supported parts, memory sizes, priority
 levels and interrupt vectors. Use the same `-target` when compiling and
-profiling with `djnz51 sim`.
+profiling with `djnz51 sim`. See [simulator and hardware support](docs/README.md#simulator-and-hardware-support)
+for the peripherals and programming tools available for each family.
 
 | Target | Usable flash (bytes) | Internal RAM (bytes) | Physical XDATA (bytes) |
 | --- | ---: | ---: | ---: |
