@@ -12,8 +12,7 @@ programmer](https://www.silabs.com/development-tools/wireless/simplicity-link-de
 
 [Try the simulator in your browser](https://addrummond.github.io/djnz51/).
 Click 'Simulator', then 'Run' to watch two C11 threads calculate the
-digits of π and e on a simulated EFM8SB1. The console shows `Done.` when
-both reach twelve decimal places.
+digits of π and e on a simulated EFM8SB1.
 
 Djnz51 runs on Linux, Windows and Mac and is able to squeeze idiomatic C11
 code onto an 8051 microcontroller in most scenarios where it's at all
