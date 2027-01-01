@@ -12,6 +12,7 @@ import (
 type remark struct {
 	File, Line int
 	Kind, Text string
+	FalseTest  bool `json:",omitempty"`
 }
 
 type counter struct {
@@ -30,23 +31,23 @@ func byteOffset(n uint64) string {
 
 func (r *report) annotate(src *mcs51.SourceListing, marks map[int]*ir.Optimization, image ihex.Image, fileID func(string) int) {
 	seen := map[remark]bool{}
-	add := func(ref int, kind, text string) {
+	add := func(ref int, note remark) {
 		loc, ok := src.References[ref]
 		if !ok || loc.Line <= 0 {
 			return
 		}
 		path, line := src.Sources.Physical(loc.File, loc.Line)
-		note := remark{fileID(path), line, kind, text}
+		note.File, note.Line = fileID(path), line
 		if !seen[note] {
 			r.Remarks = append(r.Remarks, note)
 			seen[note] = true
 		}
 	}
 	for _, fold := range src.SlotFolds {
-		add(fold.Ref, "Folded to constant", fmt.Sprintf("thrd_current() = %d in %s", fold.Slot, fold.Function))
+		add(fold.Ref, remark{Kind: "Folded to constant", Text: fmt.Sprintf("thrd_current() = %d in %s", fold.Slot, fold.Function)})
 	}
 	// Copies of a loop and subexpressions on a single line can fold
-	// in different directions. Never dim a line with surviving code.
+	// in different directions. Only mark a test false if every recorded outcome agrees.
 	type sourceLine struct{ file, line int }
 	position := func(loc mcs51.Origin) sourceLine {
 		path, line := src.Sources.Physical(loc.File, loc.Line)
@@ -71,10 +72,11 @@ func (r *report) annotate(src *mcs51.SourceListing, marks map[int]*ir.Optimizati
 			continue
 		}
 		text := fmt.Sprintf("Condition proven %t here", test.True)
-		if outcomes[position(loc)] == 3 {
+		outcome := outcomes[position(loc)]
+		if outcome == 3 {
 			text = "Tests on this line folded to different results at compile time."
 		}
-		add(test.Ref, "Test removed", text)
+		add(test.Ref, remark{Kind: "Test removed", Text: text, FalseTest: outcome == 2})
 	}
 	if len(src.Unreachable) > 0 {
 		for _, row := range r.Rows {
@@ -88,7 +90,7 @@ func (r *report) annotate(src *mcs51.SourceListing, marks map[int]*ir.Optimizati
 			if key.line <= 0 || outcomes[key] != 0 {
 				continue
 			}
-			r.Remarks = append(r.Remarks, remark{key.file, key.line, "Branch removed", "The compiler proved this path unreachable during partial evaluation."})
+			r.Remarks = append(r.Remarks, remark{File: key.file, Line: key.line, Kind: "Branch removed", Text: "The compiler proved this path unreachable during partial evaluation."})
 			outcomes[key] = 4
 		}
 	}
@@ -118,12 +120,12 @@ func (r *report) annotate(src *mcs51.SourceListing, marks map[int]*ir.Optimizati
 				verb = "Test"
 			}
 			row.Optimization = fmt.Sprintf("%s state %s encoded as byte %d", verb, m.Values[0], m.First)
-			add(m.Header, "Compact state", row.Optimization)
+			add(m.Header, remark{Kind: "Compact state", Text: row.Optimization})
 		case "unrolled":
 			if name == "" || len(m.Values) != 1 {
 				continue
 			}
-			add(m.Header, "Unrolled", fmt.Sprintf("%d copies with %s substituted", m.Count, name))
+			add(m.Header, remark{Kind: "Unrolled", Text: fmt.Sprintf("%d copies with %s substituted", m.Count, name)})
 			row.Substitution = name + " = " + m.Values[0]
 			if first {
 				row.Optimization = fmt.Sprintf("Iteration %d of %d · %s", m.Iteration, m.Count, row.Substitution)
@@ -134,7 +136,7 @@ func (r *report) annotate(src *mcs51.SourceListing, marks map[int]*ir.Optimizati
 				continue
 			}
 			text := fmt.Sprintf("Countdown for %s starts at %d", name, m.Count)
-			add(m.Header, "Countdown", text)
+			add(m.Header, remark{Kind: "Countdown", Text: text})
 			if m.Kind == "decrement" {
 				text = "Decrement remaining count for " + name
 				if strings.HasPrefix(row.Op, "DJNZ ") {
@@ -161,7 +163,7 @@ func (r *report) annotate(src *mcs51.SourceListing, marks map[int]*ir.Optimizati
 			if name != "" {
 				step = fmt.Sprintf("Pointer into %s %s= %s", name, sign, byteOffset(m.Step))
 			}
-			add(m.Header, "Strength reduced", start+" · "+step)
+			add(m.Header, remark{Kind: "Strength reduced", Text: start + " · " + step})
 			if m.Kind == "initial" {
 				row.Optimization = start
 			} else {

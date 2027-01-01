@@ -81,7 +81,7 @@ input{font:var(--mono);width:86px}
 .code{padding-right:28px}
 .left .code[data-optimization]::after{content:attr(data-optimization);margin-left:16px;color:var(--accent);font:500 12px system-ui}
 #registers .derived{color:var(--accent)}
-.left :is(.unused,.eliminated,.unmapped):not(:hover):not(.active) .code{opacity:.62}
+.left :is(.unused,.eliminated,.unmapped,.folded-test):not(:hover):not(.active) .code{opacity:.62}
 .left .unused .code[data-unused]::after{content:attr(data-unused);margin-left:16px;padding:2px 7px;border:1px solid currentColor;border-radius:5px;color:var(--muted);font:500 12px system-ui}
 .comment{color:#63826f}
 .keyword,.mnemonic{color:#7546aa;font-weight:600}
@@ -985,6 +985,11 @@ function openFile(f){
   const notes=remarks.get(key(f,n));
   if(notes){
    const eliminated=!hits.length&&!entry&&notes.every(note=>note.Kind==='Branch removed');
+   // Evaluating part of a folded condition can still emit instructions.
+   // Dim standalone headers with their dead body, keeping both labels and byte links.
+   if(!entry&&notes.every(note=>note.FalseTest)&&/^\s*(?:\}?\s*else\s+)?(?:if|while)\s*\([^{};]*\)\s*\{\s*$/.test(s)
+      &&remarks.get(key(f,n+1))?.some(note=>note.Kind==='Branch removed'))
+    row.classList.add('folded-test');
    if(eliminated)row.classList.add('eliminated');
    if(!eliminated||!row.previousElementSibling?.classList.contains('eliminated'))
     text.dataset.optimization=[...new Set(notes.map(note=>note.Kind))].join(' · ');
