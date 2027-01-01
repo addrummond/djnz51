@@ -107,7 +107,9 @@ type outlineScratch struct {
 
 	sources    sourceSet
 	prefixes   outlineIndex
-	symbols    map[string]outlineSymbol
+	symbols    map[string]int
+	bindings   []int // Node index to symbol ID, zero for unlabeled instructions.
+	entries    []outlineSymbol
 	helpers    []node
 	profitable []*outlineCandidate
 	used       []bool
@@ -198,17 +200,32 @@ func (scratch *outlineScratch) index(a *Asm, eligible map[string]bool) bool {
 	// PC is a source marker only. Attach these markers to the shared call
 	// at their own site, as for a fused instruction selection.
 	if scratch.symbols == nil {
-		scratch.symbols = make(map[string]outlineSymbol)
+		scratch.symbols = make(map[string]int)
 	}
 
+	// Bind each branch once. Both the edge scan and the encoder use
+	// the same dense IDs, scoped to this pass over the original nodes.
+	bindings := resizeScratch(&scratch.bindings, len(a.nodes))
+	clear(bindings)
+	scratch.entries = append(scratch.entries[:0], outlineSymbol{})
 	idx := scratch.symbols
+	add := func(label string) int {
+		id := len(scratch.entries)
+		idx[label] = id
+		scratch.entries = append(scratch.entries, outlineSymbol{})
+		return id
+	}
 	for i := range a.nodes {
 		n := &a.nodes[i]
 		if n.kind == instructionNode && n.label != "" {
-			x := idx[n.label]
+			id := idx[n.label]
+			if id == 0 {
+				id = add(n.label)
+			}
+			bindings[i] = id
+			x := &scratch.entries[id]
 			x.target = true
 			x.call = x.call || n.op == opLCALL
-			idx[n.label] = x
 		}
 	}
 	scratch.nodes = a.nodes
@@ -219,15 +236,19 @@ func (scratch *outlineScratch) index(a *Asm, eligible map[string]bool) bool {
 		n := &a.nodes[i]
 		switch n.kind {
 		case labelNode:
-			x := idx[n.label]
-			if !x.target && eligibleMarker(n.label, eligible) {
-				continue
+			id := idx[n.label]
+			if id == 0 {
+				if eligibleMarker(n.label, eligible) {
+					continue
+				}
+				id = add(n.label)
 			}
+			bindings[i] = id
+			x := &scratch.entries[id]
 			if x.position != 0 || n.label == "" || pc > 0xffff {
 				return false
 			}
 			x.position = len(pos) + 1
-			idx[n.label] = x
 		case orgNode:
 			if n.org < 0 || n.org > 0xffff {
 				return false
@@ -256,7 +277,8 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	if !scratch.index(a, eligible) {
 		return false
 	}
-	idx, pos, pcs := scratch.symbols, scratch.positions, scratch.pcs
+	pos, pcs := scratch.positions, scratch.pcs
+	entries, bindings := scratch.entries, scratch.bindings
 	// Every branch and its target must move together, including edges
 	// from ineligible routines. A call target cannot move at all.
 	left, right := resizeScratch(&scratch.left, len(pos)), resizeScratch(&scratch.right, len(pos))
@@ -266,7 +288,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 	for i := range pos {
 		n := &a.nodes[pos[i]]
 		if n.kind == instructionNode && n.label != "" && n.op != opLCALL {
-			dest := idx[n.label].position - 1
+			dest := entries[bindings[pos[i]]].position - 1
 			if dest < 0 {
 				return false
 			}
@@ -299,7 +321,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 		if end != "" && n.trap() == "" && !n.localCode {
 			switch n.op {
 			case opLCALL, opJC, opJNC, opJZ, opJNZ, opDJNZR0, opDJNZ, opCJNEA, opCJNER, opJMP, opSJMP, opCJNE:
-				dest := idx[n.label].position
+				dest := entries[bindings[pos[i]]].position
 				if dest > 0 {
 					encoded, _ = buf.encodeTarget(*n, pcs[i], pcs[dest-1], true)
 				} else {
@@ -307,7 +329,7 @@ func (scratch *outlineScratch) outlinePass(a *Asm, eligible map[string]bool, pas
 				}
 			default:
 				if n.kind == labelNode {
-					x := idx[n.label]
+					x := entries[bindings[pos[i]]]
 					if x.target && !x.call && !eligible[n.label] {
 						encoded = []byte{}
 					}

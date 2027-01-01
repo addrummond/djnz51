@@ -46,7 +46,7 @@ func evalInputs(i Inst, vals []evalValue) (x, y evalValue) {
 // nextPC rejects traps and branches whose direction depends on runtime
 // data. In particular, an object offset cannot be tested as an address.
 func nextPC(i Inst, pc int, x evalValue) (int, bool) {
-	if i.Trap != "" {
+	if i.Trap() != "" {
 		return 0, false
 	}
 	if i.Op == OpJz {

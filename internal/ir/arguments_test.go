@@ -59,3 +59,32 @@ func TestUnusedArgumentEvaluation(t *testing.T) {
 		t.Fatal(a.trace, b.trace)
 	}
 }
+
+func TestBindArgumentsSharesUnchangedBodies(t *testing.T) {
+	p := mustParseIR(t, `
+	volatile int input, result;
+	int unchanged(int x) { return x+1; }
+	int add(int x, int y) { return x+y; }
+	void main(void) { result = unchanged(input) + add(input, 3); }
+	`)
+	q := p.BindArguments()
+	if q == p {
+		t.Fatal("expected the literal argument to be bound")
+	}
+	for j, f := range p.Funcs {
+		same := &f.Code[0] == &q.Funcs[j].Code[0]
+		if same != (f.Name == "unchanged") {
+			t.Fatalf("%s shared body = %v", f.Name, same)
+		}
+	}
+	for _, prog := range []*Program{p, q} {
+		if err := prog.Verify(); err != nil {
+			t.Fatal(err)
+		}
+		m := newMachine(prog)
+		m.mem["input"] = 7
+		if _, err := m.run("main"); err != nil || m.mem["result"] != 18 {
+			t.Fatal(err, m.mem)
+		}
+	}
+}

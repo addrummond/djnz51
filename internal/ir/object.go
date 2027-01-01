@@ -408,7 +408,7 @@ func (p *lowerer) boolean(x int, id token) int {
 			if prev.Name != "" || prev.Atomic != nil && prev.Atomic.Phase == "enter" {
 				return x
 			}
-			for _, binding := range prev.Assembly.Bindings {
+			for _, binding := range prev.Assembly().Bindings {
 				if binding.Output == 0 && (binding.Kind == "c" || binding.Kind == "bit") {
 					return x
 				}

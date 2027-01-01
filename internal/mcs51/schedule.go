@@ -212,8 +212,8 @@ func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *scheduleP
 }
 
 type scheduleOp struct {
-	id          int
-	size        int
+	id          uint32
+	size        uint32
 	read, write byteSet
 }
 
@@ -287,7 +287,29 @@ func independent(a, b scheduleOp) bool {
 // Score repeated strings of whole instructions. Four bytes is the
 // outliner's shortest prefix. Bound the lookahead independently of
 // function size, including in long straight-line initialization code.
-type scheduleKey [6]int
+type scheduleKey [6]uint32
+
+// Ordinary 8051 encodings fit in three bytes. Prefix with a sentinel to
+// distinguish leading zeros. Longer keys (including symbolic transfers)
+// use disjoint IDs local to this scheduling run.
+func scheduleID(key string, long map[string]uint32) uint32 {
+	if len(key) == 0 {
+		return 0
+	}
+	if len(key) <= 3 {
+		id := uint32(1)
+		for j := 0; j < len(key); j++ {
+			id = id<<8 | uint32(key[j])
+		}
+		return id
+	}
+	if id := long[key]; id != 0 {
+		return id
+	}
+	id := 1<<31 | uint32(len(long))
+	long[key] = id
+	return id
+}
 
 // Retain the index of each current window. Probing an insertion only
 // needs to hash the new ordering. Removing the old windows, scoring them
@@ -327,7 +349,7 @@ func (counts *scheduleCounts) scan(ops []scheduleOp, starts []scheduleWindows, c
 				break
 			}
 			key[j-i] = op.id
-			size += op.size
+			size += int(op.size)
 			if j == i || size < 4 {
 				continue
 			}
@@ -428,9 +450,13 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 		}
 	}
 	changed := removeFallthroughClears(a, targets)
+	// Reserve the high bit for the symbolic ID namespace.
+	if len(a.nodes) > 1<<31-1 {
+		return changed
+	}
 	scratch := scheduleBuffers.Get().(*scheduleScratch)
 	ops, at, counts := scratch.ops[:0], scratch.at[:0], &scratch.counts
-	ids := map[string]int{}
+	ids := map[string]uint32{}
 	end := ""
 	for j, n := range a.nodes {
 		if n.kind == labelNode {
@@ -446,21 +472,14 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 			continue
 		}
 		r, w := scheduleEffects(n, safe)
-		id := 0
-		key := ""
-		if b := outlineBytes(n); b != nil {
-			key = string(b)
+		var buf instructionBuffer
+		var id uint32
+		if b := buf.outlineBytes(n); b != nil {
+			id = scheduleID(string(b), ids)
 		} else if n.op == opLCALL || n.op == opJMP || n.op == opRET {
-			key = n.op.String() + n.label
+			id = scheduleID(n.op.String()+n.label, ids)
 		}
-		if key != "" {
-			id = ids[key]
-			if id == 0 {
-				id = len(ids) + 1
-				ids[key] = id
-			}
-		}
-		ops = append(ops, scheduleOp{id, instrSize(n), r, w})
+		ops = append(ops, scheduleOp{id, uint32(instrSize(n)), r, w})
 		at = append(at, j)
 	}
 

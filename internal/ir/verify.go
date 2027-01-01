@@ -626,14 +626,14 @@ func (f *Func) verify(globals map[string]Type, funcs map[string]Func, tables, ar
 		case OpJz:
 			valid = x != Void
 		case OpMetadata:
-			valid = i.Label != nil && len(i.Args) == 3 && i.Dst == -1
+			valid = i.Label() != nil && len(i.Args) == 3 && i.Dst == -1
 			for _, a := range i.Args {
 				valid = valid && use(a) != Void && !use(a).real()
 			}
 		case OpRequire:
 			valid = x != Void && i.Dst == -1
 		case OpAsm:
-			valid = i.Dst == -1 && i.Assembly != nil
+			valid = i.Dst == -1 && i.Assembly() != nil
 			// A named assembly operand is the bit consumed by JBC.
 			if i.Name != "" {
 				valid = valid && globals[i.Name] == Byte && !arrays[i.Name]
@@ -642,7 +642,7 @@ func (f *Func) verify(globals map[string]Type, funcs map[string]Func, tables, ar
 				valid = valid && use(arg) == Byte
 			}
 			if valid {
-				for _, v := range i.Assembly.Bindings {
+				for _, v := range i.Assembly().Bindings {
 					valid = valid && v.Input < len(i.Args)
 					if v.Output >= 0 {
 						valid = valid && v.Output == outputs

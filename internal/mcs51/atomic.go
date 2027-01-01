@@ -8,10 +8,10 @@ import (
 // Keep the complete EA transition opaque to register forwarding. JBC
 // captures and clears EA indivisibly. Restore only EA, never the whole IE.
 func atomicBlock(i ir.Inst) *asm51.Block {
-	b := *i.Assembly
+	b := *i.Assembly()
 	switch i.Atomic.Phase {
 	case "enter":
-		return testAndClearBlock(i.Assembly, 0xaf)
+		return testAndClearBlock(i.Assembly(), 0xaf)
 	case "leave":
 		// MOV C,ACC.0 / MOV EA,C
 		b.Rows = []asm51.Row{{Bytes: []byte{0xa2, 0xe0}}, {Bytes: []byte{0x92, 0xaf}}}

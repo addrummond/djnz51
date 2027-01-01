@@ -38,3 +38,29 @@ func TestInternLinkedNames(t *testing.T) {
 		t.Fatal("linked references do not share their canonical spelling")
 	}
 }
+
+func TestInstructionPayloadEncoding(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"Trap", `"halt"`},
+		{"AssertionMessage", `"must be constant"`},
+		{"Label", `{"Schema":"settings","Field":"mode"}`},
+		{"Assembly", `{"Scratch":2}`},
+	} {
+		var i Inst
+		if err := json.Unmarshal([]byte(`{"Op":"jmp","`+tc.key+`":`+tc.value+`}`), &i); err != nil {
+			t.Fatal(err)
+		}
+		if i.InstExtra == nil {
+			t.Fatalf("missing %s", tc.key)
+		}
+		b, err := json.Marshal(i)
+		var got Inst
+		if err != nil || !strings.Contains(string(b), `"`+tc.key+`":`) || json.Unmarshal(b, &got) != nil || !reflect.DeepEqual(i, got) {
+			t.Fatalf("%s round trip: %s, %v", tc.key, b, err)
+		}
+	}
+	var zero Inst
+	if zero.Trap() != "" || zero.AssertionMessage() != "" || zero.Label() != nil || zero.Assembly() != nil {
+		t.Fatal("ordinary instructions must have empty payloads")
+	}
+}

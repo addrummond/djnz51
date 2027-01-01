@@ -53,7 +53,7 @@ func (p *lowerer) testValue(header int, at token, x int) int {
 const HaltTrap = "Program finished"
 
 func (p *lowerer) trap(line int, reason string) {
-	p.emit(Inst{Op: OpJmp, Target: p.pc(), Line: line, Trap: reason})
+	p.emit(Inst{Op: OpJmp, Target: p.pc(), Line: line, InstExtra: &InstExtra{TrapReason: reason}})
 }
 
 func (p *lowerer) patch(jumps ...int) {
@@ -70,7 +70,7 @@ func (p *lowerer) require(at token, v *checkedExpr, message string) {
 	if p.fn.Temps[x].real() {
 		x = p.boolean(x, at)
 	}
-	i := Inst{Op: OpRequire, AssertionMessage: message, Dst: -1, X: x, Line: at.Line}
+	i := Inst{Op: OpRequire, InstExtra: &InstExtra{Message: message}, Dst: -1, X: x, Line: at.Line}
 	if at.File != p.fn.File {
 		i.Origin = at.File
 	}

@@ -178,7 +178,7 @@ func referenceMove(ops []scheduleOp, i, d int) int {
 					break
 				}
 				key[k] = op.id
-				bytes += op.size
+				bytes += int(op.size)
 				if k >= 1 && bytes >= 4 {
 					visit(key, bytes)
 				}
@@ -219,7 +219,7 @@ func TestScheduleIncrementalScores(t *testing.T) {
 		ops := make([]scheduleOp, 1+r.Intn(60))
 		for i := range ops {
 			id := r.Intn(7)
-			ops[i] = scheduleOp{id: id, size: 1 + id%3}
+			ops[i] = scheduleOp{id: uint32(id), size: uint32(1 + id%3)}
 			if id != 0 {
 				ops[i].write.include(id)
 			}
@@ -234,5 +234,20 @@ func TestScheduleIncrementalScores(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestScheduleIDs(t *testing.T) {
+	long := map[string]uint32{}
+	seen := map[uint32]bool{0: true}
+	for _, key := range []string{"\x00", "\x00\x00", "\x00\x00\x00", "\xff", "\x00\xff", "\xff\xff\xff", "JMPa", "JMPb", "LCALLa"} {
+		id := scheduleID(key, long)
+		if seen[id] || id != scheduleID(key, long) {
+			t.Fatalf("ambiguous ID %d for %q", id, key)
+		}
+		seen[id] = true
+	}
+	if scheduleID("", long) != 0 || len(long) != 3 {
+		t.Fatal(long)
 	}
 }

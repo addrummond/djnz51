@@ -178,7 +178,7 @@ func (c *accessChecker) walk(name string, args []evalValue, bases map[string]str
 				pc = next
 				continue
 			}
-			if i.Trap != "" || i.Target <= pc {
+			if i.Trap() != "" || i.Target <= pc {
 				return
 			}
 			pc = c.skipBranch(f, pc, slots)

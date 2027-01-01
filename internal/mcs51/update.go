@@ -198,7 +198,7 @@ func testUpdate(pc int, code []ir.Inst, uses []int, t ir.Type, name string, op i
 		}
 		// A zero test skipping a single jump is a nonzero branch.
 		// literalUpdate checks that no other edge enters the skipped jump.
-		if op == ir.OpSub && !post && branch == opJZ && end+1 < len(code) && code[end].Target == pc+end+2 && code[end+1].Op == ir.OpJmp && code[end+1].Trap == "" {
+		if op == ir.OpSub && !post && branch == opJZ && end+1 < len(code) && code[end].Target == pc+end+2 && code[end+1].Op == ir.OpJmp && code[end+1].Trap() == "" {
 			end++
 			branch = opJNZ
 		}

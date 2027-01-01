@@ -86,7 +86,7 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 	// prevent passing its accumulator operand directly in A.
 	results := map[int]byte{}
 	for _, f := range p.Funcs {
-		if !slices.ContainsFunc(f.Code, func(i ir.Inst) bool { return i.Assembly != nil }) {
+		if !slices.ContainsFunc(f.Code, func(i ir.Inst) bool { return i.Assembly() != nil }) {
 			continue
 		}
 		for j := labels[f.Name]; j < labels["@end."+f.Name]; j++ {

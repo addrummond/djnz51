@@ -274,7 +274,7 @@ func (g *callbackGraph) resolve(prog *Program, records anonymousRecords, stdio m
 				// A guarded call can have only null inputs. Keep the guard
 				// and trap if execution actually reaches the invalid call.
 				if candidates(i)[""] {
-					*i = Inst{Op: OpJmp, Target: pc, Line: i.Line, Trap: "null callback"}
+					*i = Inst{Op: OpJmp, Target: pc, Line: i.Line, InstExtra: &InstExtra{TrapReason: "null callback"}}
 					continue
 				}
 				return fmt.Errorf("%s:%d: no known callback target for %s", f.Name, i.Line, i.Name)

@@ -560,6 +560,20 @@ Slot zero discards excluded stores and represents an unknown input. A
 known bound of zero has its own slot. These indices are valid for one
 candidate. Persistent summaries identify dependencies by name and value.
 
+The [outliner](../../internal/mcs51/outline.go) binds branch targets
+to numeric IDs for one pass. Both edge analysis and encoding read the
+same binding. The [scheduler](../../internal/mcs51/schedule.go) packs
+encodings of up to three bytes into a 32-bit ID, with a leading bit
+to preserve zero bytes. Longer keys receive separate IDs for each run.
+
+Optimization candidates can share instruction slices. Clone the body
+before the first edit and copy any operand slices that will change.
+[Uncommon payloads](../../internal/ir/ir.go) such as inline assembly and
+trap messages are immutable. Replacing a payload keeps other candidates
+intact. The [inliner](../../internal/mcs51/inline.go) reuses a group of
+expansions only when the input caller and every callee body match in
+order. Each trial owns its mapping of source positions in `main`.
+
 ## Build cache
 
 The [cache](../firmware.md#build-cache) operates on preprocessed source units.

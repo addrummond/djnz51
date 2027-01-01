@@ -35,7 +35,7 @@ var seqOrder = orders{5, 5}
 
 func (p *lowerer) atomicBarrier(at token, op, phase string, order orders, arg int) int {
 	b := &asm51.Block{}
-	i := Inst{Op: OpAsm, Dst: -1, Line: at.Line, Assembly: b, Atomic: &AtomicAccess{op, phase, order.success, order.failure}}
+	i := Inst{Op: OpAsm, Dst: -1, Line: at.Line, InstExtra: &InstExtra{Block: b}, Atomic: &AtomicAccess{op, phase, order.success, order.failure}}
 	if arg >= 0 {
 		kind := "a"
 		if phase == "flag" {

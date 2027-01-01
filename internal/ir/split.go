@@ -28,7 +28,7 @@ func (p *Program) SplitCalls(visit func(*Program)) {
 		if len(calls[f.Name]) < 2 || f.Recursion != nil || f.HasHotAttribute() || len(f.Objects) != 0 {
 			continue
 		}
-		if slices.ContainsFunc(f.Code, func(i Inst) bool { return i.Assembly != nil }) {
+		if slices.ContainsFunc(f.Code, func(i Inst) bool { return i.Assembly() != nil }) {
 			continue
 		}
 		for slot := range f.Params {

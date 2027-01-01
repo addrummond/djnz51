@@ -211,32 +211,67 @@ func (f *Func) HasHotAttribute() bool { return f.Hot != 0 || f.HotDisabled }
 // require consumes X as a compile-time condition and has no destination.
 // metadata consumes group, item and value in Args with a literal label.
 type Inst struct {
-	access           *typedAccess
-	Optimization     *Optimization `json:"-"`
-	Region           *SpeedRegion  `json:",omitempty"`
-	Op               Operation
-	VAArg            bool           `json:",omitempty"` // Load through a variadic cursor.
-	realVAArg        bool           // Fetch of a promoted floating-point variadic argument.
-	Volatile         bool           `json:",omitempty"` // Qualification of an access through a pointer.
-	IntToPtr         bool           `json:",omitempty"` // Conversion from integer to pointer breaks address provenance.
-	WideIndex        bool           `json:",omitempty"` // Indexed access or address may use a second offset byte.
-	Atomic           *AtomicAccess  `json:",omitempty"`
-	Trips            int            `json:",omitempty"` // Proven trip count on a loop back edge for costing.
-	FastShift        bool           `json:",omitempty"` // Select the unrolled form of this right shift.
-	Assembly         *asm51.Block   `json:",omitempty"`
-	Label            *MetadataLabel `json:",omitempty"`
-	AssertionMessage string         `json:",omitempty"`
-	Trap             string         `json:",omitempty"` // Diagnostic for a non-returning self-jump.
-	DepthLimit       bool           `json:",omitempty"` // Constant used by the recursive depth guard.
-	CaseFirst        bool           `json:",omitempty"` // Switch entry jump over the case bodies to the tests.
-	Origin           string         // Source file when different from the function's file.
-	Bases            []string       // Call-site array names for pointer arguments.
-	Args             []int
-	Dst, X, Y        int
-	Name             string
-	Value            uint64
-	Target           int
-	Line             int
+	access       *typedAccess
+	Optimization *Optimization `json:"-"`
+	Region       *SpeedRegion  `json:",omitempty"`
+	Op           Operation
+	VAArg        bool          `json:",omitempty"` // Load through a variadic cursor.
+	realVAArg    bool          // Fetch of a promoted floating-point variadic argument.
+	Volatile     bool          `json:",omitempty"` // Qualification of an access through a pointer.
+	IntToPtr     bool          `json:",omitempty"` // Conversion from integer to pointer breaks address provenance.
+	WideIndex    bool          `json:",omitempty"` // Indexed access or address may use a second offset byte.
+	FastShift    bool          `json:",omitempty"` // Select the unrolled form of this right shift.
+	DepthLimit   bool          `json:",omitempty"` // Constant used by the recursive depth guard.
+	CaseFirst    bool          `json:",omitempty"` // Switch entry jump over the case bodies to the tests.
+	Atomic       *AtomicAccess `json:",omitempty"`
+	Trips        int           `json:",omitempty"` // Proven trip count on a loop back edge for costing.
+	*InstExtra
+	Origin    string   // Source file when different from the function's file.
+	Bases     []string // Call-site array names for pointer arguments.
+	Args      []int
+	Dst, X, Y int
+	Name      string
+	Value     uint64
+	Target    int
+	Line      int
+}
+
+// InstExtra holds immutable payloads for uncommon instructions. Embedding
+// keeps their fields flat in the serialized IR. Replace the entire payload
+// when rewriting an instruction shared by optimization candidates.
+type InstExtra struct {
+	Block      *asm51.Block   `json:"Assembly,omitempty"`
+	Metadata   *MetadataLabel `json:"Label,omitempty"`
+	Message    string         `json:"AssertionMessage,omitempty"`
+	TrapReason string         `json:"Trap,omitempty"`
+}
+
+func (i *Inst) Assembly() *asm51.Block {
+	if i.InstExtra == nil {
+		return nil
+	}
+	return i.Block
+}
+
+func (i *Inst) Label() *MetadataLabel {
+	if i.InstExtra == nil {
+		return nil
+	}
+	return i.Metadata
+}
+
+func (i *Inst) AssertionMessage() string {
+	if i.InstExtra == nil {
+		return ""
+	}
+	return i.Message
+}
+
+func (i *Inst) Trap() string {
+	if i.InstExtra == nil {
+		return ""
+	}
+	return i.TrapReason
 }
 
 // A known-base pointer can be consumed directly by an indexed access

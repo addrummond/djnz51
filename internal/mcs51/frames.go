@@ -155,7 +155,7 @@ func computeFrame(f ir.Func, p plan, base int, leaf bool) (frame, int) {
 	scratchSize := 0
 	for pc, i := range f.Code {
 		if i.Op == ir.OpAsm {
-			scratchSize = max(scratchSize, i.Assembly.Scratch)
+			scratchSize = max(scratchSize, i.Assembly().Scratch)
 			continue
 		}
 		// Keep argument slots as well as values needed after the call.

@@ -84,8 +84,8 @@ func assertionDiagnostic(f *Func, i Inst, failed bool) string {
 	if failed {
 		what = "compile-time assertion failed"
 	}
-	if i.AssertionMessage != "" {
-		what += ": " + i.AssertionMessage
+	if i.AssertionMessage() != "" {
+		what += ": " + i.AssertionMessage()
 	}
 	return fmt.Sprintf("%s:%d: %s", f.SourceFile(i.Line), i.Line, what)
 }
@@ -112,7 +112,7 @@ func (e *evaluator) checkRequirements(failures map[string]evalFailure) error {
 			}
 			fallback := assertionDiagnostic(&f, i, false)
 			if i.Op == OpMetadata {
-				fallback = fmt.Sprintf("%s:%d: unresolved compile-time metadata %s.%s", f.SourceFile(i.Line), i.Line, i.Label.Schema, i.Label.Field)
+				fallback = fmt.Sprintf("%s:%d: unresolved compile-time metadata %s.%s", f.SourceFile(i.Line), i.Line, i.Label().Schema, i.Label().Field)
 			}
 			reason := failures[f.Name].diagnostic(fallback)
 			pending[f.Name] = reason

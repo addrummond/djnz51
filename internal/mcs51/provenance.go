@@ -66,34 +66,51 @@ func pointerSpaces(p *ir.Program, m Map) map[string]map[int]spaceMask {
 			blocked[dst] = true
 		}
 	}
+	// Carry one-based defining PCs through pointer arithmetic. Resolve a
+	// name or memory space only when the pointer escapes or is dereferenced.
+	// Zero means unknown, including a temporary defined by a different op.
+	var origins []int
 	for _, f := range p.Funcs {
-		src := make([]pointerSource, len(f.Temps))
-		for pc, i := range f.Code {
+		src := resizeScratch(&origins, len(f.Temps))
+		clear(src)
+		source := func(id int) pointerSource {
+			if src[id] == 0 {
+				return pointerSource{}
+			}
+			i := &f.Code[src[id]-1]
 			switch i.Op {
 			case ir.OpLoad:
-				src[i.Dst] = pointerSource{name: i.Name}
+				return pointerSource{name: i.Name}
+			case ir.OpParam:
+				return pointerSource{name: params[f.Name][int(i.Value)]}
 			case ir.OpAddr:
 				switch m.Locations[i.Name].Space {
 				case place.DATA, place.IDATA:
-					src[i.Dst].space = internalSpace
+					return pointerSource{space: internalSpace}
 				case place.XDATA:
-					src[i.Dst].space = externalSpace
+					return pointerSource{space: externalSpace}
 				case place.Unspecified:
-					src[i.Dst].space = codeSpace
+					return pointerSource{space: codeSpace}
 				}
+			}
+			return pointerSource{}
+		}
+		for pc := range f.Code {
+			i := &f.Code[pc]
+			switch i.Op {
+			case ir.OpLoad, ir.OpAddr, ir.OpParam:
+				src[i.Dst] = pc + 1
 			case ir.OpAdd, ir.OpSub:
 				if f.Temps[i.Dst] == pointerType(p) {
 					src[i.Dst] = src[i.X]
 				}
-			case ir.OpParam:
-				src[i.Dst] = pointerSource{name: params[f.Name][int(i.Value)]}
 			case ir.OpCall:
 				for j, dst := range params[i.Name] {
-					assign(dst, src[i.Args[j]])
+					assign(dst, source(i.Args[j]))
 				}
 			case ir.OpStore:
 				if f.Temps[i.X] == pointerType(p) {
-					assign(i.Name, src[i.X])
+					assign(i.Name, source(i.X))
 				}
 			case ir.OpIndLoad, ir.OpIndStore:
 				id := i.X
@@ -103,7 +120,7 @@ func pointerSpaces(p *ir.Program, m Map) map[string]map[int]spaceMask {
 				if sites[f.Name] == nil {
 					sites[f.Name] = map[int]pointerSource{}
 				}
-				site := src[id]
+				site := source(id)
 				// Compact pointers omit the tag.
 				// Name identifies a representative target on the proven page.
 				if i.Name != "" {

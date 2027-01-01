@@ -128,7 +128,10 @@ func orderRoutines(order []*routine) bool {
 		}
 	}
 	index()
-	var shifted []*routine
+	// Most sweeps cross only a few page boundaries. Keep the displaced
+	// neighbours on the stack, growing only for unusually large moves.
+	var displaced [128]*routine
+	shifted := displaced[:0]
 	// Once a position's score is known, restore it by sliding the
 	// intervening routines without walking their call edges again.
 	slide := func(from, to int) {

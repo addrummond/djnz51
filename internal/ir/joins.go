@@ -163,7 +163,9 @@ func (e *evaluator) flowEdges(f *Func, args []knownBits, globals map[string]bool
 		changed := false
 		if incoming[pc] == nil {
 			incoming[pc] = maps.Clone(s)
-			bounds[pc] = maps.Clone(guards)
+			if len(guards) != 0 {
+				bounds[pc] = maps.Clone(guards)
+			}
 			changed = true
 		} else {
 			for k, v := range bounds[pc] {
@@ -201,12 +203,23 @@ func (e *evaluator) flowEdges(f *Func, args []knownBits, globals map[string]bool
 	push(0, state{}, nil)
 	values := make([]knownBits, len(f.Temps))
 	live := make([]bool, n)
+	// Each successor owns a snapshot. Reuse the working maps between
+	// blocks, including revisits while computing the fixed point.
+	s := state{}
+	var guards guardFacts
 	for len(work) > 0 {
 		start := work[0]
 		work = work[1:]
 		queued[start] = false
-		s := maps.Clone(incoming[start])
-		guards := maps.Clone(bounds[start])
+		clear(s)
+		maps.Copy(s, incoming[start])
+		clear(guards)
+		if len(bounds[start]) > 0 {
+			if guards == nil {
+				guards = guardFacts{}
+			}
+			maps.Copy(guards, bounds[start])
+		}
 	block:
 		for pc := start; pc < n; pc++ {
 			if pc != start && leaders[pc] {
@@ -292,11 +305,17 @@ func (e *evaluator) flowEdges(f *Func, args []knownBits, globals map[string]bool
 }
 
 func (e *evaluator) simplifyBits(f *Func, values []knownBits, live []bool, q *Program) bool {
-	code := slices.Clone(f.Code)
-	drop := make([]bool, len(code))
+	var code []Inst
+	edit := func(pc int, i Inst) {
+		if code == nil {
+			code = slices.Clone(f.Code)
+		}
+		code[pc] = i
+	}
+	drop := make([]bool, len(f.Code))
 	derived := make([]bool, len(values))
 	changed := false
-	for pc, i := range code {
+	for pc, i := range f.Code {
 		if !live[pc] {
 			drop[pc] = true
 			continue
@@ -307,7 +326,8 @@ func (e *evaluator) simplifyBits(f *Func, values []knownBits, live []bool, q *Pr
 				drop[pc] = true
 				changed = true
 			} else if b.zero == f.Temps[i.X].mask() {
-				code[pc].Op = OpJmp
+				i.Op = OpJmp
+				edit(pc, i)
 				changed = true
 			}
 		}
@@ -325,11 +345,14 @@ func (e *evaluator) simplifyBits(f *Func, values []knownBits, live []bool, q *Pr
 		if i.Op == OpCall || i.Op == OpParam || !derived[i.Dst] || !values[i.Dst].exact(f.Temps[i.Dst]) {
 			continue
 		}
-		code[pc] = Inst{Op: OpConst, Dst: i.Dst, Value: values[i.Dst].one, Line: i.Line, Origin: i.Origin, Optimization: i.Optimization}
+		edit(pc, Inst{Op: OpConst, Dst: i.Dst, Value: values[i.Dst].one, Line: i.Line, Origin: i.Origin, Optimization: i.Optimization})
 		changed = true
 	}
 	if !changed {
 		return false
+	}
+	if code == nil {
+		code = f.Code
 	}
 	if !e.eliminatePlan(f.Name, code, nil, drop, len(values), nil) {
 		return false

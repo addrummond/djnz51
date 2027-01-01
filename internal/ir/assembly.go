@@ -125,7 +125,7 @@ func (p *lowerer) lowerAssembly(plan *checkedAssembly) {
 		}
 		args = append(args, p.convert(x, Byte, a.at))
 	}
-	p.emit(Inst{Op: OpAsm, Assembly: block, Dst: -1, Args: args, Line: at.Line})
+	p.emit(Inst{Op: OpAsm, InstExtra: &InstExtra{Block: block}, Dst: -1, Args: args, Line: at.Line})
 	results := make([]int, len(outs))
 	for j := range outs {
 		results[j] = p.value(Byte, Inst{Op: OpAsmOut, Line: at.Line})

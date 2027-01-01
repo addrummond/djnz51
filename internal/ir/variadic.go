@@ -193,7 +193,7 @@ func (p *Program) pruneVariadicReads() error {
 		changed := false
 		for pc, i := range f.Code {
 			if i.realVAArg {
-				f.Code[pc] = Inst{Op: OpJmp, Target: pc, Line: i.Line, Trap: "no floating-point variadic argument"}
+				f.Code[pc] = Inst{Op: OpJmp, Target: pc, Line: i.Line, InstExtra: &InstExtra{TrapReason: "no floating-point variadic argument"}}
 				changed = true
 			}
 		}

@@ -23,7 +23,26 @@ func inlineExcept(p *ir.Program, keep ...string) (*ir.Program, []int) {
 // its own private caller in place once it diverges from the cached path.
 // Only the initial pass records results. Workers share a read-only map.
 type spliceKey struct{ call, body *ir.Inst }
-type spliceCache map[spliceKey]ir.Func
+type spliceCache map[spliceKey]spliceEntry
+type spliceEntry struct {
+	result ir.Func
+	bodies []*ir.Inst
+	pcs    []int
+}
+
+// A group has a single cache entry per input caller. Exclusions can
+// change the group or any nested expansion, so check every body in order.
+func (e *spliceEntry) matches(funcs []ir.Func, group []int) bool {
+	if len(e.bodies) != len(group) {
+		return false
+	}
+	for j, k := range group {
+		if e.bodies[j] != &funcs[k].Code[0] {
+			return false
+		}
+	}
+	return true
+}
 
 func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (*ir.Program, []int) {
 	var mainPC []int
@@ -88,10 +107,28 @@ func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (
 			continue
 		}
 		if len(group) > 1 {
-			result, pcs := spliceSiblings(q.Funcs[j], q.Funcs, group)
+			key := spliceKey{call: &q.Funcs[j].Code[0]}
+			entry := cache[key]
+			shared := entry.matches(q.Funcs, group)
+			if !shared {
+				entry.result, entry.pcs = spliceSiblings(q.Funcs[j], q.Funcs, group)
+				if record && len(entry.result.Code) <= budget {
+					budget -= len(entry.result.Code)
+					entry.bodies = make([]*ir.Inst, len(group))
+					for n, k := range group {
+						entry.bodies[n] = &q.Funcs[k].Code[0]
+					}
+					cache[key] = entry
+					shared = true
+				}
+			}
+			result, pcs := entry.result, entry.pcs
 			if result.Name == "main" {
 				if mainPC == nil {
 					mainPC = pcs
+					if shared {
+						mainPC = slices.Clone(pcs)
+					}
 				} else {
 					for k, old := range mainPC {
 						mainPC[k] = pcs[old]
@@ -101,7 +138,7 @@ func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (
 			for _, k := range group {
 				owner[k] = j
 			}
-			edits[j] = spliceState{true, true}
+			edits[j] = spliceState{true, !shared}
 			q.Funcs[j] = result
 			changed = true
 			continue
@@ -119,12 +156,13 @@ func inlineWith(p *ir.Program, cache spliceCache, record bool, keep ...string) (
 			continue
 		}
 		key := spliceKey{&caller.Code[pc], &callee.Code[0]}
-		result, hit := cache[key]
+		entry, hit := cache[key]
+		result := entry.result
 		if !hit {
 			result = spliceVoid(caller, pc, callee, edits[j].private)
 			if record && len(result.Code) <= budget {
 				budget -= len(result.Code)
-				cache[key] = result
+				cache[key] = spliceEntry{result: result}
 			}
 		}
 		changed = true

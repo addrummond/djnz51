@@ -23,7 +23,7 @@ func (p *Program) FoldFields() (*Program, error) {
 		f := &p.Funcs[j]
 		vals := e.fieldValues(f, private, args)
 		for pc, i := range f.Code {
-			if i.IntToPtr || i.Op == OpAsm && i.Assembly.UsesIndirectMemory() {
+			if i.IntToPtr || i.Op == OpAsm && i.Assembly().UsesIndirectMemory() {
 				return p, nil
 			}
 			switch i.Op {

@@ -14,7 +14,7 @@ type inlineCode struct {
 // Staging uses frame slots so inputs and results cannot form register
 // copy cycles, even after inlining or a change of calling convention.
 func emitAssembly(a *Asm, i ir.Inst, results []ir.Inst, scratch int, slot func(int) int) {
-	block := i.Assembly
+	block := i.Assembly()
 	if i.Atomic != nil {
 		block = atomicBlock(i)
 	}

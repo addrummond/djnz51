@@ -82,7 +82,7 @@ func (p *lowerer) lowerStatement(n *checkedStatement) {
 		p.patch(p.loop.breaks...)
 		p.loop = outer
 	case metadataStmt:
-		i := Inst{Op: OpMetadata, Label: &n.metadata.label, Dst: -1, Line: t.Line, Origin: t.File}
+		i := Inst{Op: OpMetadata, InstExtra: &InstExtra{Metadata: &n.metadata.label}, Dst: -1, Line: t.Line, Origin: t.File}
 		for _, x := range n.metadata.values {
 			i.Args = append(i.Args, p.lowerExpression(x))
 		}

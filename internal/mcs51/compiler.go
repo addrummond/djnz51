@@ -1005,7 +1005,7 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 			}
 		case ir.OpAsm:
 			if i.Name != "" {
-				i.Assembly = testAndClearBlock(i.Assembly, byte(m.Locations[i.Name].Address))
+				i.InstExtra = &ir.InstExtra{Block: testAndClearBlock(i.Assembly(), byte(m.Locations[i.Name].Address))}
 			}
 			emitAssembly(a, i, f.Code[pc+1:], fr.scratch, slot)
 		case ir.OpAsmOut:
@@ -1201,13 +1201,13 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				}
 			}
 		case ir.OpJmp:
-			if i.Trap == ir.HaltTrap {
+			if i.Trap() == ir.HaltTrap {
 				a.Label("@halt." + here)
 			}
 			a.jump(opJMP, label(i.Target))
 			a.nodes[len(a.nodes)-1].caseFirst = i.CaseFirst
-			if i.Trap != "" {
-				a.nodes[len(a.nodes)-1].extra = &nodeExtra{trap: i.Trap}
+			if i.Trap() != "" {
+				a.nodes[len(a.nodes)-1].extra = &nodeExtra{trap: i.Trap()}
 			}
 		case ir.OpJz:
 			a.emit(opMOVAD, x)

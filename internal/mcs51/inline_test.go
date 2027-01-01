@@ -391,3 +391,33 @@ func TestSpliceSiblingsInDefinitionOrder(t *testing.T) {
 		group = append(group[1:], group[0])
 	}
 }
+
+func TestCachedSiblingGroups(t *testing.T) {
+	p, err := ir.Parse([]byte(`
+	volatile unsigned char x;
+	void leaf(void) { x = 1; }
+	void a(void) { leaf(); }
+	void b(void) { x = 2; }
+	void c(void) { x = 3; }
+	void main(void) { a(); b(); c(); }
+	`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := make(spliceCache)
+	first, pcs := inlineWith(p, cache, true)
+	if len(first.Funcs) != 1 || len(pcs) == 0 {
+		t.Fatal("expected a single expanded caller")
+	}
+	pcs[0] = -1
+	for _, keep := range []string{"", "leaf", "a", "b", "c", ""} {
+		got, mapping := inlineWith(p, cache, false, keep)
+		want, reference := inlineExcept(p, keep)
+		if !reflect.DeepEqual(got, want) || !slices.Equal(mapping, reference) {
+			t.Fatalf("cached group differs when keeping %q", keep)
+		}
+		if keep == "" && &got.Funcs[0].Code[0] != &first.Funcs[0].Code[0] {
+			t.Fatal("identical group did not reuse its expansion")
+		}
+	}
+}

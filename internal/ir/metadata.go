@@ -77,7 +77,7 @@ func (e *evaluator) publish(f *Func, i Inst, vals []evalValue) bool {
 		sources = append(sources, e.caller)
 	}
 	e.pending = append(e.pending, MetadataFact{
-		MetadataLabel: *i.Label, Group: v[0], Item: v[1], Value: v[2],
+		MetadataLabel: *i.Label(), Group: v[0], Item: v[1], Value: v[2],
 		Width: 8 * t.Width(), Signed: t.Signed(), Sources: sources,
 	})
 	return true

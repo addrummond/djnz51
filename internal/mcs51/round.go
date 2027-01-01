@@ -28,13 +28,13 @@ func (m *searchMemo) roundProgram(p *ir.Program, trial, upper bool, hot hotSet) 
 			// Inline assembly is opaque to outlining, tail folding and
 			// placement. Keep its clobbers, constraints, scratch space,
 			// relocations and widths. Only the emitted bytes may change.
-			if a := code[j].Assembly; a != nil && code[j].Atomic == nil {
+			if a := code[j].Assembly(); a != nil && code[j].Atomic == nil {
 				block := *a
 				block.Rows = slices.Clone(a.Rows)
 				for k, row := range block.Rows {
 					block.Rows[k].Bytes = make([]byte, len(row.Bytes))
 				}
-				code[j].Assembly = &block
+				code[j].InstExtra = &ir.InstExtra{Block: &block}
 			}
 		}
 		q.Funcs[i].Code = code

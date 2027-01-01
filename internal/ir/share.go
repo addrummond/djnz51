@@ -118,7 +118,7 @@ func (p *Program) ShareDefinitions() *Program {
 			return
 		}
 		for _, i := range f.Code {
-			if i.Assembly != nil || i.Region != nil || i.Op == OpRequire || i.Op == OpMetadata {
+			if i.Assembly() != nil || i.Region != nil || i.Op == OpRequire || i.Op == OpMetadata {
 				return
 			}
 			if i.Op == OpCall {

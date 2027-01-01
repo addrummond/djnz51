@@ -63,7 +63,7 @@ func (p *frontend) checkIntrinsic(id token, args []*parse.Expr, depth int) *chec
 func (p *lowerer) bitIntrinsic(x *checkedExpr) int {
 	at := x.at
 	b := &asm51.Block{}
-	i := Inst{Op: OpAsm, Dst: -1, Line: at.Line, Assembly: b}
+	i := Inst{Op: OpAsm, Dst: -1, Line: at.Line, InstExtra: &InstExtra{Block: b}}
 	if x.kind == exParity {
 		arg := p.convert(p.lowerExpression(x.left), Byte, at)
 		i.Args = []int{arg}
