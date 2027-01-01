@@ -36,7 +36,7 @@ input{font:var(--mono);width:86px}
 .lines{min-width:100%;width:max-content;font:var(--mono);padding-bottom:40px}
 .line,.labels{display:grid;gap:0}
 .left .line,.left .labels{grid-template-columns:58px 55px 1fr}
-.right{--addr:72px}
+.right{--addr:72px;container-type:inline-size}
 .debugging .right{--addr:80px}
 .right .labels{grid-template-columns:var(--addr) 96px 1fr auto}
 .optimizations{padding:4px 15px;background:var(--slab);font:12px/20px system-ui;color:var(--muted)}
@@ -82,7 +82,7 @@ input{font:var(--mono);width:86px}
 #registers .derived{color:var(--accent)}
 .left :is(.unused,.eliminated,.unmapped):not(:hover):not(.active) .code{opacity:.62}
 .left .unused .code[data-unused]::after{content:attr(data-unused);margin-left:16px;padding:2px 7px;border:1px solid currentColor;border-radius:5px;color:var(--muted);font:500 12px system-ui}
-.target{margin-left:12px;color:var(--muted);font-size:12px}.comment{color:#63826f}
+.comment{color:#63826f}
 .keyword,.mnemonic{color:#7546aa;font-weight:600}
 .mnemonic{display:inline-block;width:53px}
 .literal{color:#a45025}
@@ -91,13 +91,17 @@ a{color:#1366ab;text-underline-offset:3px}
 .section span{font-size:12px;color:var(--muted);font-weight:450}
 .right .lines{width:100%}
 .right .line .code{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:4px}
-.right :is(.line,.copy) :is(.note,.target){display:inline-block;max-width:95%}
+.annotated{display:flex;align-items:baseline;column-gap:2ch}
+.annotated .instruction{min-width:19ch;flex:none}
+.annotated .note{min-width:0;white-space:normal}
+@container (max-width:510px){.annotated{display:block}.annotated .note{display:block}}
+.note .specialized{font:600 11px system-ui;white-space:nowrap;margin-left:8px}
 .section .abi{overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:2px 16px;margin-top:4px;font:12px/18px Menlo,Consolas,monospace}
 .section .abi span{color:var(--accent)}
 .section .size{margin-left:12px}
 .memory .specialized{font:600 12px/1.5 system-ui;display:inline-block}
 .specialized{cursor:default;margin-left:12px;padding:1px 6px;border:1px solid currentColor;border-radius:5px;color:var(--accent);font-weight:600}
-.note{margin-left:16px;color:var(--comment,#547966);font-size:12px}
+.note{color:var(--comment,#547966);font-size:12px}
 @media(prefers-color-scheme:dark){.note{color:#8aba9e}}
 footer{border-top:1px solid var(--border);background:var(--slab);padding:9px 16px;min-width:0;font-size:13px}
 #status{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
@@ -627,7 +631,7 @@ for(const r of rows){
 }
 const registerRanges=new Map();
 function operation(row,r){
- const op=tag(row,'code'), split=r.Op.indexOf(' ');
+ const code=tag(row,'code'),op=tag(code,'instruction'),split=r.Op.indexOf(' ');
  mnemonic(op,r);
  if(split>=0){
   const uses=[...(r.Registers||[])];
@@ -651,20 +655,34 @@ function operation(row,r){
   op.append(' ');
   const link=tag(op,'','0x'+hex(r.Target),'a');
   link.href='#'+hex(r.Target);link.title='Jump to target';
-  const callee=byPC.get(r.Target);
-  if(callee){
-   const target=tag(op,'target',' '+display(callee.Name)+(callee.Specialized?' · Specialized':''));
-   if(callee.Specialized)target.title=callee.Arguments.join(' · ');
-  }
   link.onclick=e=>{e.preventDefault();e.stopPropagation();jump(r.Target)};
  }
- if(r.Handwritten)tag(op,'note',' ; inline asm');
- if(r.Meaning||r.Note){
-  const note=tag(op,'note',' ; '+(r.Meaning||r.Note));
-  if(r.Meaning&&r.Note)note.title=r.Note;
+ const callee=byPC.get(r.Target);
+ let note;
+ function comment(text){
+  if(!text)return;
+  if(!note){
+   code.classList.add('annotated');
+   note=tag(code,'note',' ; ');
+  }else note.append(' · ');
+  return tag(note,'',text);
  }
- if(r.Optimization)tag(op,'note',' ; '+r.Optimization);
- if(r.Idiom)tag(op,'note',' ; '+r.Idiom);
+ if(callee){
+  comment(display(callee.Name));
+  specializationBadge(note,callee);
+ }
+ if(r.Handwritten)comment('inline asm');
+ // Keep the full note for the reference page and hover text. A MOV
+ // between two direct addresses needs the address to identify the symbol.
+ let label=r.Note;
+ if(label?.startsWith('0x')){
+  const addresses=r.Op.match(/(?<!#)0x[0-9A-F]{2}\b/g);
+  if(addresses?.length===1&&label.startsWith(addresses[0]+' '))label=label.slice(5);
+ }
+ const meaning=comment(r.Meaning||label);
+ if(meaning&&r.Note&&r.Note!==meaning.textContent)meaning.title=r.Note;
+ comment(r.Optimization);
+ comment(r.Idiom);
  return op;
 }
 let owner=null,block,heading,sharedSize,bytes;
@@ -713,7 +731,17 @@ for(const [i,r] of rows.entries()){
     const details=tag(block,'optimizations',undefined,'details');
     tag(details,'','Optimizations ('+f.Summary.length+')','summary');
     const list=tag(details,'',undefined,'ul');
-    for(const text of f.Summary)tag(list,'',text.replace(/\bu\d+\./g,'').replace(/(?:\.(?:base|const)\d+)+\b/g,''),'li');
+    for(const text of f.Summary){
+     const item=tag(list,'',undefined,'li');
+     const label=text.replace(/\bu\d+\./g,'').replace(/(?:\.(?:base|const)\d+)+\b/g,'');
+     const shared=/^(Extracted shared code at )(0x[0-9A-F]+)/.exec(label);
+     if(!shared){item.textContent=label;continue}
+     item.append(shared[1]);
+     const link=tag(item,'',shared[2],'a'),pc=Number(shared[2]);
+     link.href='#pc-'+hex(pc);
+     link.onclick=e=>{e.preventDefault();jump(pc)};
+     item.append(label.slice(shared[0].length));
+    }
    }
    const abi=tag(cap,'abi',undefined,'div');
    abi.title='Argument locations at entry and result at return, low byte first';

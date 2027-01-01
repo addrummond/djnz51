@@ -120,10 +120,29 @@ try{
  if(block.querySelector('.reg.def'))throw Error('highlight remains');
  toggle.click();
  if(!box.hidden)throw Error('collapse');
+ const link=block.querySelector('details a[href^="#pc-"]');
+ link.click();
+ if(!el('a'+index.get(Number(link.textContent))).classList.contains('active'))throw Error('shared code link');
  finishCheck('PASS');
 }catch(e){finishCheck('FAIL '+(e.stack||e))}
 </script>`
 	runOfflinePage(t, browser, dir, page.Bytes(), check)
+}
+
+func TestOutlineSummary(t *testing.T) {
+	body := []instruction{{PC: 0xBA6}, {PC: 0xBAE, Op: "RET", Bytes: "22"}}
+	sites := outlineSites{count: 2, bytes: 6}
+	if got := sites.summary(body, "vprintf"); got != "Extracted shared code at 0x0BA6 · 2 call sites · 1 byte saved" {
+		t.Fatal(got)
+	}
+	sites.bytes = 5 // One ACALL and one LCALL.
+	if got := sites.summary(body, "vprintf"); !strings.HasSuffix(got, "2 bytes saved") {
+		t.Fatal(got)
+	}
+	body[1].Op, body[1].Bytes = "SJMP", "80 00"
+	if got := sites.summary(body, "vprintf"); !strings.HasSuffix(got, "10 bytes of shared code") {
+		t.Fatal(got)
+	}
 }
 
 func TestRegisterBoundaries(t *testing.T) {

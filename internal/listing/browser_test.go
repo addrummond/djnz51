@@ -381,6 +381,10 @@ func TestOfflinePrimes(t *testing.T) {
   el('fn').value=decimal;el('fn').dispatchEvent(new Event('change'));
   if(!el('fn').selectedOptions[0].text.includes('Specialized')||
      !el('asm').querySelector('.specialized')||!el('asm').textContent.includes('fmt = "%d\\n"'))throw Error('missing specialization');
+  const call=[...el('asm').querySelectorAll('.annotated')].find(op=>op.querySelector('.note .specialized')?.title.includes('fmt = "%d\\n"'));
+  if(!call?.querySelector('a[title="Jump to target"]')||!call.querySelector('.note').textContent.trim().startsWith('; '))throw Error('missing annotated call');
+  const symbol=[...el('asm').querySelectorAll('.note span[title]')].find(span=>/^0x[0-9A-F]{2} /.test(span.title)&&span.textContent===span.title.slice(5));
+  if(!symbol||!symbol.closest('.code').querySelector('.instruction').textContent.includes(symbol.title.slice(0,4)))throw Error('missing compact symbol');
   const dim=[...el('c').querySelectorAll('.unmapped .code')];
   for(const fragment of ['while (*fmt)', 'unsigned char c = *fmt++']){
    if(!dim.some(line=>line.textContent.includes(fragment)&&line.title))throw Error('missing dimmed line '+fragment);

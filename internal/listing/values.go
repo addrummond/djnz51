@@ -217,6 +217,40 @@ func (s *flow) step(r *instruction) {
 	}
 }
 
+type outlineSites struct {
+	count, bytes int
+	hasJump      bool
+	owners       []string
+}
+
+func (sites outlineSites) summary(body []instruction, owner string) string {
+	pc := body[0].PC
+	last := body[len(body)-1]
+	size := endPC(last) - pc
+	text := fmt.Sprintf("Extracted shared code at 0x%04X · %d call site", pc, sites.count)
+	if sites.count != 1 {
+		text += "s"
+	}
+	// Compare with copies at the linked instruction widths. A tail jump
+	// replaces a call whose original encoding cannot be inferred here.
+	saved := sites.count*(last.PC-pc) - size - sites.bytes
+	if last.Op == "RET" && !sites.hasJump && saved > 0 {
+		text += " · " + byteOffset(uint64(saved)) + " saved"
+	} else {
+		text += " · " + byteOffset(uint64(size)) + " of shared code"
+	}
+	var others []string
+	for _, name := range sites.owners {
+		if name != owner {
+			others = append(others, name)
+		}
+	}
+	if len(others) > 0 {
+		text += " · shared with " + strings.Join(others, ", ")
+	}
+	return text
+}
+
 // Only expand linker-labelled helpers with a known end. A call to an
 // ordinary C function invalidates the register facts, as does a branch.
 func (r *report) describeValues(src *mcs51.SourceListing, m mcs51.Map, origins map[int][]mcs51.Origin) {
@@ -227,13 +261,22 @@ func (r *report) describeValues(src *mcs51.SourceListing, m mcs51.Map, origins m
 		}
 	}
 	targets := map[int]bool{}
-	users := map[int][]string{}
+	users := map[int]outlineSites{}
 	for _, row := range r.Rows {
 		if row.Target >= 0 {
 			targets[row.Target] = true
 		}
-		if starts[row.Target] && row.Owner != "" && !slices.Contains(users[row.Target], row.Owner) {
-			users[row.Target] = append(users[row.Target], row.Owner)
+		if starts[row.Target] {
+			sites := users[row.Target]
+			sites.count++
+			sites.bytes += endPC(row) - row.PC
+			if row.Op != "ACALL" && row.Op != "LCALL" {
+				sites.hasJump = true
+			}
+			if row.Owner != "" && !slices.Contains(sites.owners, row.Owner) {
+				sites.owners = append(sites.owners, row.Owner)
+			}
+			users[row.Target] = sites
 		}
 	}
 	bodies := map[int][]instruction{}
@@ -290,20 +333,7 @@ func (r *report) describeValues(src *mcs51.SourceListing, m mcs51.Map, origins m
 					s.step(part)
 				}
 			}
-			size := endPC(body[len(body)-1]) - row.Target
-			text := fmt.Sprintf("%d bytes at 0x%04X", size, row.Target)
-			var others []string
-			for _, name := range users[row.Target] {
-				if name != f.Name {
-					others = append(others, name)
-				}
-			}
-			if len(others) > 0 {
-				text += " shared with " + strings.Join(others, ", ")
-			} else {
-				text += " outlined"
-			}
-			f.addSummary(text)
+			f.addSummary(users[row.Target].summary(body, f.Name))
 			if row.Op != "ACALL" && row.Op != "LCALL" {
 				clear(s.regs)
 			}
