@@ -39,6 +39,10 @@ func TestOfflineDebugger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Without interrupt vectors, reset starts directly at MOV SP,#imm.
+	if out.Image[0] != 0x75 || out.Image[1] != 0x81 {
+		t.Fatalf("unexpected reset instruction\n%s", out.Listing)
+	}
 	var buf bytes.Buffer
 	if err := render(&buf, "tick", out, s); err != nil {
 		t.Fatal(err)
@@ -63,7 +67,8 @@ func TestOfflineDebugger(t *testing.T) {
   const tip=el('a'+index.get(branch.Target)).querySelector('.branch.loop.top.tip');
   assert(tip && tip.getBoundingClientRect().right < tip.parentElement.querySelector('.bytes').getBoundingClientRect().left,'loop target in address gutter');
   click('step');
-  assert(djnz51Debug('state').cycles===4,'LJMP');
+  const first=djnz51Debug('state');
+  assert(first.pc===3 && first.cycles===3,'MOV SP,#imm');
   assert(!el('space').textContent.includes('XDATA') && el('stats').textContent.includes('SYSCLKs'),'device');
   el('space').value='SFR';el('space').onchange();
   const inspectAt=addr=>{el('address').value=addr;el('address').oninput();return el('fields').textContent};
