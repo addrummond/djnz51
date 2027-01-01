@@ -56,10 +56,10 @@ func speedProgram(p *ir.Program, choices []ir.SpeedSite) (*ir.Program, hotSet, [
 	var keep hotSet
 	edits := slices.Clone(choices)
 	slices.SortStableFunc(edits, func(a, b ir.SpeedSite) int {
-		if a.Kind == "loop" && b.Kind != "loop" {
+		if a.Trips > 0 && b.Trips == 0 {
 			return 1
 		}
-		if b.Kind == "loop" && a.Kind != "loop" {
+		if b.Trips > 0 && a.Trips == 0 {
 			return -1
 		}
 		return b.PC - a.PC
@@ -257,7 +257,7 @@ func (search speedSearch) rank(base Output, weights map[string]int, initial int6
 	var trials []speedOption
 	for _, e := range search.edits {
 		trials = append(trials, speedOption{site: e})
-		if (e.Kind == "loop" || e.Kind == "shift") && slices.Contains(search.edits, search.localCode(e)) {
+		if (e.Trips > 0 || e.Kind == "shift") && slices.Contains(search.edits, search.localCode(e)) {
 			trials = append(trials, speedOption{site: e, local: true})
 		}
 	}
@@ -316,6 +316,12 @@ func (search speedSearch) selectSpeed(base Output, report *SpeedReport, budgets 
 	// Re-link each combination since sharing and placement change both
 	// the cycle cost and the flash footprint.
 	try := func(e ir.SpeedSite, local bool) {
+		// Full and paired expansion are alternatives for the same back edge.
+		if e.Trips > 0 && slices.ContainsFunc(report.Changes, func(c ir.SpeedSite) bool {
+			return c.Trips > 0 && c.Function == e.Function && c.PC == e.PC && c.Kind != e.Kind
+		}) {
+			return
+		}
 		choices := slices.Clone(report.Changes)
 		if !slices.Contains(choices, e) {
 			choices = append(choices, e)

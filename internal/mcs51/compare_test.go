@@ -3,6 +3,8 @@ package mcs51
 import (
 	"strings"
 	"testing"
+
+	"github.com/addrummond/djnz51/internal/ir"
 )
 
 func TestWindowFlags(t *testing.T) {
@@ -202,4 +204,30 @@ func TestPromotedSumBranch(t *testing.T) {
 		}
 	}
 	runStorage(t, src, out, in[:], want[:])
+}
+
+func TestWordComparisonRetainsVolatility(t *testing.T) {
+	f := ir.Func{Temps: []ir.Type{ir.Uint, ir.Uint, ir.Int}}
+	expr := []ir.Inst{
+		{Op: ir.OpLoad, Name: "x", Dst: 0},
+		{Op: ir.OpConst, Value: 256, Dst: 1},
+		{Op: ir.OpLt, X: 0, Y: 1, Dst: 2},
+	}
+	for _, v := range []bool{true, false} {
+		vol := map[string]bool{"x": v}
+		emit := wordImmediate(f, expr, ir.Inst{Op: ir.OpJz, X: 2}, vol, 0)
+		// The selector's scratch map can change before a cached emitter runs.
+		vol["x"] = !v
+		var a Asm
+		emit(&a, map[string]int{"x": 32}, func(int) string { return "end" })
+		low := false
+		for _, n := range a.nodes {
+			if n.op == opMOVAD && n.args[0] == 32 {
+				low = true
+			}
+		}
+		if low != v {
+			t.Fatalf("volatile %v: low byte read %v", v, low)
+		}
+	}
 }

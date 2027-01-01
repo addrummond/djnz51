@@ -94,7 +94,7 @@ its timing and flash budget.
 | --- | --- |
 | `[[djnz51::hot(1)]]` | Expand constant shifts, including the short rotate sequence for a 16-bit right shift narrowed to a byte. |
 | `[[djnz51::hot(2)]]` or `[[djnz51::hot]]` | Also inline straight-line leaf calls, keep shared arithmetic and repeated code local, and prioritize the marked accesses for direct RAM and registers. |
-| `[[djnz51::hot(3)]]` | Also unroll eligible counted loops with a private integer counter and a proven iteration count from 2 through 256. |
+| `[[djnz51::hot(3)]]` | Also unroll eligible counted loops with a private integer counter and a proven count of 2 through 256 iterations on the path that completes the loop. |
 
 The highest level on any declaration of a function wins across translation
 units. File-local functions keep distinct identities. The command-line
@@ -108,10 +108,18 @@ can use a single register and a two-byte `DJNZ` back edge.
 
 The inliner can duplicate a leaf at multiple call sites. It skips marked
 callees, local frames, internal branches and inline assembly. Loop unrolling
-accepts forward branches and `continue`. It skips bodies with early exits,
-internal cycles, inline assembly or another entry into the loop.
+requires level 3 and accepts forward branches, `continue` and early
+`return` statements. A return in any copy immediately leaves the function.
+A `break`, a jump out of the loop, an internal cycle, inline assembly or
+another entry into the loop prevents expansion.
 The counter must be private and unchanged by the body. Expansion is
-limited to 8,192 copied IR instructions per loop. A hint permits a transformation without requiring it.
+limited to 8,192 copied IR instructions per loop.
+
+For a budgeted loop such as `[[djnz51::hot(3,32)]] for (...)`, the
+compiler can also try two iterations per pass. This requires an even
+count of at least four and a test before the body that leaves the counter
+unchanged. Pairing also applies when full expansion exceeds the IR limit.
+A hint permits a transformation without requiring it.
 Explicit RAM region constraints always apply.
 
 ### How the compiler spends flash
@@ -144,8 +152,9 @@ linked functions can change which optimizations fit.
 `DefaultScore` and `Score` rank alternatives. They use the selected core’s instruction
 timings, count both arms of a branch, charge callees at each call and
 count joins once. All speed levels use proven counts up to 4,096
-iterations, including nested loops that stay rolled. Early exits with
-unknown frequency and unresolved counts use one traversal. Constant
+iterations, including nested loops that stay rolled. For level 3 loops
+with early returns, the score uses the count for a complete run. Other
+early exits and unresolved counts use one traversal. Constant
 shifts also contribute repeated work. Levels weight functions
 in the ratio 1:2:3. For a function inlined in the baseline, the score
 uses its surviving caller. Calls between marked functions can contribute

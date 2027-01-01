@@ -287,3 +287,90 @@ func (p plan) oddDivisor(f ir.Func, pc int) bool {
 	return or.Op == ir.OpOr && or.Dst == i.Y && p.direct[or.X] == p.direct[i.X] &&
 		one.Op == ir.OpConst && one.Value == 1 && one.Dst == or.Y
 }
+
+// A comparison of promoted unsigned bytes can feed a rotate directly.
+// For a byte cast of a sum or difference, the accumulator already holds
+// the wrapped value. Discard arithmetic carry before comparing it.
+func byteComparisonShift(f ir.Func, e []ir.Inst, s ir.Inst, vol map[string]bool, guarded bool) emitter {
+	if s.Op != ir.OpStore || (len(e) != 10 && len(e) != 15) || !shiftOne(e) || e[0].Name != s.Name ||
+		f.Temps[e[0].Dst] != ir.Uint || f.Temps[e[2].Dst] != ir.Uint || s.Volatile || s.Atomic != nil || vol[s.Name] {
+		return nil
+	}
+	for _, i := range e {
+		if i.Op == ir.OpLoad && (vol[i.Name] || i.Volatile || i.Atomic != nil) {
+			return nil
+		}
+	}
+	x := e[3]
+	if x.Op != ir.OpLoad || f.Temps[x.Dst] != ir.Byte {
+		return nil
+	}
+	widen := func(i ir.Inst, src int) bool { return i.Op == ir.OpConv && i.X == src && f.Temps[i.Dst] == ir.Int }
+	left := x.Dst
+	var rhs string
+	var op ir.Operation
+	if len(e) == 15 {
+		y, calc, cast := e[4], e[7], e[8]
+		if y.Op != ir.OpLoad || f.Temps[y.Dst] != ir.Byte || !widen(e[5], x.Dst) || !widen(e[6], y.Dst) ||
+			(calc.Op != ir.OpSub && calc.Op != ir.OpAdd) || calc.X != e[5].Dst || calc.Y != e[6].Dst ||
+			cast.Op != ir.OpConv || cast.X != calc.Dst || f.Temps[cast.Dst] != ir.Byte {
+			return nil
+		}
+		left, rhs, op = cast.Dst, y.Name, calc.Op
+	}
+	t := e[len(e)-6:]
+	y, cmp, bit, join := t[0], t[3], t[4], t[5]
+	if y.Op != ir.OpLoad || f.Temps[y.Dst] != ir.Byte || !widen(t[1], left) || !widen(t[2], y.Dst) ||
+		(cmp.Op != ir.OpLt && cmp.Op != ir.OpGe) || cmp.X != t[1].Dst || cmp.Y != t[2].Dst ||
+		bit.Op != ir.OpConv || bit.X != cmp.Dst || f.Temps[bit.Dst] != ir.Uint ||
+		(join.Op != ir.OpOr && join.Op != ir.OpAdd && join.Op != ir.OpXor) || join.X != e[2].Dst || join.Y != bit.Dst || s.X != join.Dst {
+		return nil
+	}
+	src, limit, invert, dst := x.Name, y.Name, cmp.Op == ir.OpGe, s.Name
+	return func(a *Asm, data map[string]int, _ func(int) string) {
+		if !guarded {
+			a.emit(opMOVAD, data[src])
+			switch op {
+			case ir.OpSub:
+				a.emit(opCLR)
+				a.emit(opSUBB, data[rhs])
+			case ir.OpAdd:
+				a.emit(opADD, data[rhs])
+			}
+			a.emit(opCLR)
+		}
+		a.emit(opSUBB, data[limit])
+		if invert {
+			a.emit(opCPLC)
+		}
+		shiftInCarry(a, data[dst], 2)
+	}
+}
+
+// The sole edge into the shift is JNC after comparing x < y. It
+// supplies both the wrapped difference in A and a clear carry.
+func reuseGuardDifference(f ir.Func, p plan, start, end, target int, vol map[string]bool) {
+	next, ok := p.at[target]
+	if !ok || next.end-target != 15 {
+		return
+	}
+	switch f.Code[target-1].Op {
+	case ir.OpJmp, ir.OpRet:
+	default:
+		return
+	}
+	b, e := f.Code[start:end], f.Code[target:next.end]
+	if b[4].Op != ir.OpLt || b[0].Op != ir.OpLoad || b[1].Op != ir.OpLoad ||
+		b[0].Volatile || b[1].Volatile || b[0].Atomic != nil || b[1].Atomic != nil ||
+		e[7].Op != ir.OpSub || b[0].Name != e[3].Name || b[1].Name != e[4].Name {
+		return
+	}
+	branch := bytePair(f, b, f.Code[end], vol)
+	if branch == nil {
+		return
+	}
+	if shift := byteComparisonShift(f, e, f.Code[next.end], vol, true); shift != nil {
+		p.at[start] = selection{end, branch}
+		p.at[target] = selection{next.end, shift}
+	}
+}

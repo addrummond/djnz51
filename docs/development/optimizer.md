@@ -168,7 +168,17 @@ complete linked images with and without the eligible countdowns as a
 group. The [unroller](../../internal/ir/speed.go) substitutes the original
 counter value at each body entry and restores its final value on exit.
 Forward branches stay within each copy. A `continue` advances to the
-next copy or the final store.
+next copy or the final store. A return leaves the function from its own
+copy. A branch leaving the loop could require a different final counter
+value and prevents unrolling.
+
+Only level 3 hot functions and statements enter the loop expansion search.
+For budgeted statements and loops above the full expansion limit, the
+selector also considers pairs of iterations. Each copy retains the
+original counter update. A separate byte countdown controls the number
+of pairs. This requires a side-effect-free header test, an even count of
+at least four and at most 8,192 copied IR instructions. The two forms
+compete for the same back edge and cannot be applied together.
 
 ### XDATA byte copies
 
@@ -192,6 +202,11 @@ uses the following forms for two XDATA arrays.
   in R0 and R1 and count in B.
 * For other crossings, add the displacement to DPTR and then add the
   reverse displacement plus one. B holds the byte during address arithmetic.
+
+For successive constant XDATA addresses, the backend can replace a
+reload with `INC DPTR`, including across a page boundary. A forward
+join retains the address only when both DPL and DPH agree on every
+incoming path. A call, unknown write or back edge invalidates it.
 
 The selected loops use one DPTR. None of the target profiles provides
 a second DPTR or automatic pointer updates. Run `TestXDataCopy` and
@@ -245,6 +260,26 @@ known backing object supplies a bound. Recursion save arrays whose
 depth depends on final RAM placement have no fixed size at this stage.
 
 ## Right shifts
+
+When a word shifts left and takes a comparison bit at the low end,
+the selector can rotate the bit in through carry. For promoted unsigned
+bytes this includes comparing a sum or difference cast back to a byte.
+The cast keeps the low byte in A. A guard such as `if (x < y) return;`
+can supply both `x - y` in A and a clear carry on the continuing edge.
+Reuse requires unchanged nonvolatile operands and a single incoming edge.
+
+[Value numbering](../../internal/mcs51/values.go) tracks the last byte
+built by rotating bits into zero. Until eight bits have entered the low
+byte, a rotate leaves carry clear. An immediately following rotate of
+a known zero high byte then leaves both A and carry unchanged. A join
+can preserve the partially filled byte through its value ID, but the
+carry proof ends at any branch target.
+
+When only one byte of a shifted intermediate is needed, the selector
+can extract it from two adjacent bytes. For offsets of two through six
+bits it replaces the low bits of the first byte with those of the second
+using XOR and a mask, then rotates the result into place. This also works
+for signed shifts when none of the requested bits come from sign extension.
 
 For a logical word shift by four, the low byte of the result combines
 two nibbles. The selector uses XOR and a mask to replace the low nibble
@@ -1582,6 +1617,10 @@ integer conversions that preserve every result bit. It puts the return
 next to the call while keeping shared return paths intact. Outside
 recursive components the [backend](../../internal/mcs51/tails.go) can
 replace a machine call followed by a return with a jump.
+In a hot local-code trial, repeated guarded tail calls to the same
+function can branch to one nearby jump. The continuing path falls
+through. The returning path contributes no values to the join, so the
+compiler can retain registers from the guard across that exit.
 
 [Direct scalar recursion](../../internal/ir/recursion.go) can use a
 loop with separate save arrays. [Component lowering](../../internal/ir/cycles.go)

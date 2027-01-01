@@ -626,7 +626,18 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 		if facts != nil {
 			x = facts[j]
 		}
-		return lowerFunction(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed, x)
+		start := len(a.nodes)
+		deferred := lowerFunction(&a, f, m, bindings, slots, plans[f.Name], spaces[f.Name], borrowed, x)
+		// Whole-function local code gets the same exit optimizations as
+		// a marked statement. Keep trial flags out of cached fragments.
+		if hot.has(f.Name) {
+			for i := start; i < len(a.nodes); i++ {
+				if a.nodes[i].op == opRET || a.nodes[i].op == opLCALL {
+					a.nodes[i].localCode = true
+				}
+			}
+		}
+		return deferred
 	}
 	// Fall through directly to a main with no reachable return.
 	for j, f := range p.Funcs {

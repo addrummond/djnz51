@@ -200,3 +200,74 @@ func TestCubicMidpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestByteComparisonShift(t *testing.T) {
+	const src = `volatile unsigned char a,b,c; volatile unsigned z;
+	void main(void) {
+		unsigned char x=a,y=b,t=c;
+		unsigned q=z;
+		%s
+		z=q;
+	}`
+	for _, tc := range []struct {
+		stmt  string
+		bit   func(x, y, t byte) bool
+		guard func(x, y, t byte) bool
+		reuse bool
+	}{
+		{"q=(q<<1)|(x<t);", func(x, y, t byte) bool { return x < t }, nil, false},
+		{"q=(q<<1)^((unsigned char)(x+y)<t);", func(x, y, t byte) bool { return x+y < t }, nil, false},
+		{"q=(q<<1)+((unsigned char)(x-y)>=t);", func(x, y, t byte) bool { return x-y >= t }, nil, false},
+		{"if(x<y)return; q=(q<<1)|((unsigned char)(x-y)>=t);", func(x, y, t byte) bool { return x-y >= t }, func(x, y, t byte) bool { return x < y }, true},
+		{"if(x<y)return; q=(q<<1)|((unsigned char)(x-t)>=y);", func(x, y, t byte) bool { return x-t >= y }, func(x, y, t byte) bool { return x < y }, false},
+		{"if(x>=y || t) q=(q<<1)|((unsigned char)(x-y)>=t); else return;", func(x, y, t byte) bool { return x-y >= t }, func(x, y, t byte) bool { return x < y && t == 0 }, false},
+	} {
+		t.Run(tc.stmt, func(t *testing.T) {
+			m := buildTestImage(t, fmt.Sprintf(src, tc.stmt))
+			if tc.reuse && strings.Count(m.out.Listing, "SUBB") != 2 {
+				t.Fatalf("expected guard difference reuse\n%s", m.out.Listing)
+			}
+			values := []byte{0, 1, 2, 127, 128, 254, 255}
+			for _, x := range values {
+				for _, y := range values {
+					for _, z := range values {
+						m.start()
+						m.write("a", uint64(x))
+						m.write("b", uint64(y))
+						m.write("c", uint64(z))
+						m.write("z", 0x81ff)
+						m.until("@halt")
+						want := uint64(0x03fe)
+						if tc.bit(x, y, z) {
+							want++
+						}
+						if tc.guard != nil && tc.guard(x, y, z) {
+							want = 0x81ff
+						}
+						if got := m.read("z"); got != want {
+							t.Fatalf("%d %d %d got %x want %x", x, y, z, got, want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestExtractShiftedByte(t *testing.T) {
+	for n := 2; n <= 6; n++ {
+		m := buildTestImage(t, fmt.Sprintf(`volatile unsigned a; volatile unsigned char z;
+			void main(void){ z=(a+37u)>>%d; }`, n))
+		if strings.Contains(m.out.Listing, "DJNZR0 main.") {
+			t.Fatalf("shift %d uses a loop\n%s", n, m.out.Listing)
+		}
+		for x := uint64(0); x <= 65535; x += 73 {
+			m.start()
+			m.write("a", x)
+			m.until("@halt")
+			if got, want := m.read("z"), (uint64(uint16(x+37))>>n)&255; got != want {
+				t.Fatalf("%x >> %d got %x want %x", x, n, got, want)
+			}
+		}
+	}
+}

@@ -375,15 +375,18 @@ func emitShift(a *Asm, here string, op ir.Operation, d, x, y, n, w, count int, s
 		}
 		return
 	}
-	// Combine the adjoining nibbles before swapping. The exclusive OR
-	// selects the low nibble of the high byte and the high nibble of
-	// the low byte without a scratch register or a counted loop.
-	if right && !signed && n == 2 && count == 4 && d != x+1 {
-		a.emit(opMOVAD, x)
-		a.emit(opXRL, x+1)
-		a.emit(opANLI, 15)
-		a.emit(opXRL, x)
-		a.emit(opSWAP_A)
+	// A single byte spanning two lanes needs no sign fill. Select the
+	// contributing bits before rotating them into place.
+	bits := count % 8
+	extract := w == 1 && bits >= 2 && bits <= 6 && count < 8*(n-1)
+	nibbles := !signed && n == 2 && count == 4 && d != x+1
+	if right && (extract || nibbles) {
+		src := x + count/8
+		a.emit(opMOVAD, src)
+		a.emit(opXRL, src+1)
+		a.emit(opANLI, (1<<bits)-1)
+		a.emit(opXRL, src)
+		shiftMasked(a, -bits, 255)
 		a.emit(opMOVDA, d)
 		if w == 2 {
 			a.emit(opMOVAD, x+1)

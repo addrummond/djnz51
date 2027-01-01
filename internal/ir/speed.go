@@ -1,6 +1,9 @@
 package ir
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // SpeedRegion follows an annotated statement through IR copies. Key is
 // independent of line numbers. A negative budget permits any fitting image.
@@ -74,8 +77,16 @@ func (p *Program) speedSites(regions bool) []SpeedSite {
 				}
 			case OpJmp, OpJz:
 				if level >= 3 && i.Target < pc {
-					if l := analyzeLoop(f, pc); l != nil && l.canUnroll() && len(l.values) > 1 {
-						sites = append(sites, SpeedSite{f.Name, "loop", pc, len(l.values), key})
+					if l := analyzeLoop(f, pc); l != nil && len(l.values) > 1 {
+						full := l.canUnroll()
+						if full {
+							sites = append(sites, SpeedSite{f.Name, "loop", pc, len(l.values), key})
+						}
+						// Limit extra links to budgeted regions and bodies
+						// that exceed the full expansion limit.
+						if (!full || i.Region != nil && i.Region.Budget >= 0) && l.canPair(f) {
+							sites = append(sites, SpeedSite{f.Name, "loop pair", pc, len(l.values), key})
+						}
 					}
 				}
 			}
@@ -101,7 +112,8 @@ func inlineLeaf(f Func) bool {
 }
 
 // Costing also needs loops outside unrolling sites, including nested
-// loops and larger counts. Exclude early exits whose frequency is unknown.
+// loops and larger counts. For hot loops with returns, price the path
+// that completes all iterations. The count is only a cost estimate.
 func (p *Program) WithLoopCounts() *Program {
 	q := *p
 	q.Funcs = slices.Clone(p.Funcs)
@@ -113,7 +125,7 @@ func (p *Program) WithLoopCounts() *Program {
 				continue
 			}
 			l := traceCountedLoop(f, pc, 4096)
-			if l == nil || l.exits || len(l.values) < 2 {
+			if l == nil || len(l.values) < 2 || l.exits || l.returns && !hotLoop(f, i) {
 				continue
 			}
 			if !copied {
@@ -132,6 +144,34 @@ func (p *Program) WithLoopCounts() *Program {
 
 func (l *countedLoop) canUnroll() bool {
 	return !l.exits && !l.cycle && (l.latch-l.body)*len(l.values) <= 8192
+}
+
+func hotLoop(f Func, i Inst) bool {
+	if i.Region != nil {
+		return i.Region.Level >= 3
+	}
+	return f.Hot >= 3
+}
+
+// Pair complete iterations of a top-tested loop. Replacing the tests
+// must not discard an update of the original counter. Each copy keeps
+// its own update, continue targets and returns.
+func (l *countedLoop) canPair(f Func) bool {
+	if l.exits || l.cycle || len(l.values) < 4 || len(l.values)%2 != 0 || l.end-l.body > 4096 ||
+		l.head != f.Code[l.end].Target || l.head >= l.body || l.latch >= l.end || f.Code[l.end].Op != OpJmp {
+		return false
+	}
+	for _, i := range f.Code[l.head:l.body] {
+		if i.Op == OpStore {
+			return false
+		}
+	}
+	for _, i := range f.Code[l.body:l.end] {
+		if i.Op == OpParam {
+			return false
+		}
+	}
+	return true
 }
 
 // Append a fragment with fresh temporary IDs. Arguments
@@ -206,7 +246,20 @@ func (p *Program) ApplySpeed(site SpeedSite) (*Program, []int) {
 		if ret.X >= 0 {
 			body = append(body, Inst{Op: OpConv, Dst: op.Dst, X: ids[ret.X], Line: op.Line, Origin: op.Origin})
 		}
+	case "loop pair":
+		if !hotLoop(*f, op) || op.Op != OpJmp {
+			return nil, nil
+		}
+		l := analyzeLoop(*f, pc)
+		if l == nil || len(l.values) != site.Trips || !l.canPair(*f) {
+			return nil, nil
+		}
+		start = l.head
+		body = l.pairedBody(f, op, p.Listing)
 	case "loop":
+		if !hotLoop(*f, op) {
+			return nil, nil
+		}
 		if op.Op != OpJmp && op.Op != OpJz {
 			return nil, nil
 		}
@@ -274,4 +327,36 @@ func (p *Program) ApplySpeed(site SpeedSite) (*Program, []int) {
 		return nil, nil
 	}
 	return &q, mapping
+}
+
+// A separate byte countdown leaves the original counter available to
+// both copies, even when the caller observes its final value.
+func (l *countedLoop) pairedBody(f *Func, back Inst, listing bool) []Inst {
+	name := fmt.Sprintf("@pair.%s.%d", f.Name, len(f.Locals))
+	f.Locals = append(slices.Clip(f.Locals), Global{Name: name, Type: Byte})
+	count := len(l.values) / 2
+	init, latch := f.byteCountdown(name, count, 0, 0, count)
+	payload := f.Code[l.body:l.end]
+	first := l.head + len(init)
+	latch[len(latch)-1].Target = first
+	latch[len(latch)-2].Target = first + 2*len(payload) + len(latch)
+	for _, code := range [][]Inst{init, latch} {
+		for k := range code {
+			code[k].Line, code[k].Origin = back.Line, back.Origin
+		}
+	}
+	body := init
+	for copyIndex := range 2 {
+		part, _ := f.copyBody(*f, payload, nil, "", 0)
+		for k, i := range part {
+			if i.Op == OpJz || i.Op == OpJmp {
+				part[k].Target += l.head + len(body) - l.body
+			}
+		}
+		if listing {
+			markOperations(part, &Optimization{Kind: "loop pair", Header: f.Code[l.head].Line, Iteration: copyIndex + 1, Count: count})
+		}
+		body = append(body, part...)
+	}
+	return append(body, latch...)
 }

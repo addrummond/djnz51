@@ -43,17 +43,7 @@ func simplifyBranches(a *Asm) {
 			remove(i)
 			continue
 		}
-		var inv opcode
-		switch n.op {
-		case opJC:
-			inv = opJNC
-		case opJNC:
-			inv = opJC
-		case opJZ:
-			inv = opJNZ
-		case opJNZ:
-			inv = opJZ
-		}
+		inv := inverseBranch(n.op)
 		// Routine placement can separate a handler from the shared exit.
 		if (n.op == opJMP || inv != opNone) && n.label != "@irq.return" {
 			dst, j := refs.positions[n.ordinal], next[i+1]
@@ -80,4 +70,18 @@ func simplifyBranches(a *Asm) {
 	if out != nil {
 		a.replaceNodes(append(out, a.nodes[start:]...))
 	}
+}
+
+func inverseBranch(op opcode) opcode {
+	switch op {
+	case opJC:
+		return opJNC
+	case opJNC:
+		return opJC
+	case opJZ:
+		return opJNZ
+	case opJNZ:
+		return opJZ
+	}
+	return opNone
 }

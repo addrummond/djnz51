@@ -82,6 +82,17 @@ func shortenArithmetic(a *Asm, positions []int, targets []bool) {
 			continue
 		}
 		switch n.op {
+		case opSUBBI:
+			// With no incoming borrow, subtracting zero preserves both A
+			// and carry. Leave the clear for any following borrow consumer.
+			if n.args[0] == 0 && prev >= 0 && nodes[prev].op == opCLR {
+				if !carryNeeded(j) {
+					removeAt(prev)
+				}
+				removeAt(j)
+				before, prev = -1, -1
+				continue
+			}
 		case opADDI:
 			add := n.args[0]
 			switch add {

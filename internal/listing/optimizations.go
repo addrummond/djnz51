@@ -119,6 +119,11 @@ func (r *report) annotate(src *mcs51.SourceListing, marks map[int]*ir.Optimizati
 			}
 			row.Optimization = fmt.Sprintf("%s state %s encoded as byte %d", verb, m.Values[0], m.First)
 			add(m.Header, "Compact state", row.Optimization)
+		case "loop pair":
+			add(m.Header, "Unrolled", fmt.Sprintf("Two iterations per pass · up to %d passes", m.Count))
+			if first {
+				row.Optimization = fmt.Sprintf("Iteration %d of each pair", m.Iteration)
+			}
 		case "unrolled":
 			if name == "" || len(m.Values) != 1 {
 				continue

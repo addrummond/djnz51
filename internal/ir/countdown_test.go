@@ -94,3 +94,99 @@ func TestCountdownMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestHotLoopReturns(t *testing.T) {
+	const src = `volatile unsigned char stop, output;
+	void main(void) {
+		unsigned char i;
+		[[djnz51::hot(3,64)]] for (i=2; i<18; i+=2) {
+			if (i == stop) return;
+			if (i == 8) continue;
+			output = i;
+		}
+		output = i;
+	}`
+	p := mustParseIR(t, src).WithLoopCounts()
+	p.Listing = true
+	for _, kind := range []string{"loop", "loop pair"} {
+		t.Run(kind, func(t *testing.T) {
+			sites := p.RegionSites()
+			idx := slices.IndexFunc(sites, func(e SpeedSite) bool { return e.Kind == kind })
+			if idx < 0 || sites[idx].Trips != 8 {
+				t.Fatalf("sites %v", sites)
+			}
+			q, _ := p.ApplySpeed(sites[idx])
+			if q == nil {
+				t.Fatal("expansion failed")
+			}
+			for stop := uint64(2); stop <= 18; stop += 2 {
+				m := newMachine(q)
+				m.mem["stop"] = stop
+				if _, err := m.run("main"); err != nil {
+					t.Fatal(err)
+				}
+				var want []access
+				for i := uint64(2); i < 18; i += 2 {
+					want = append(want, access{"stop", false, stop})
+					if i == stop {
+						break
+					}
+					if i != 8 {
+						want = append(want, access{"output", true, i})
+					}
+				}
+				if stop == 18 {
+					want = append(want, access{"output", true, 18})
+				}
+				if !slices.Equal(m.trace, want) {
+					t.Fatalf("stop %d: got %v want %v", stop, m.trace, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLoopExpansionRequiresHotThree(t *testing.T) {
+	for _, hint := range []string{"", "[[djnz51::hot]]", "[[djnz51::hot(1)]]", "[[djnz51::hot(2)]]"} {
+		for _, stmt := range []bool{false, true} {
+			fn, region := hint, ""
+			if stmt {
+				fn, region = region, fn
+			}
+			p := mustParseIR(t, "volatile int x;"+fn+" void main(void){"+region+" for(int i=0;i<8;++i){if(x)return;x=i;}}")
+			for _, site := range append(p.SpeedSites(), p.RegionSites()...) {
+				if site.Trips != 0 {
+					t.Fatalf("%q: unexpected %v", hint, site)
+				}
+			}
+			f := p.Funcs[0]
+			for pc, v := range f.Code {
+				if v.Op != OpJmp || v.Target >= pc {
+					continue
+				}
+				for _, kind := range []string{"loop", "loop pair"} {
+					if q, _ := p.ApplySpeed(SpeedSite{Function: f.Name, PC: pc, Trips: 8, Kind: kind}); q != nil {
+						t.Fatalf("%q: accepted %s", hint, kind)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestPairSafety(t *testing.T) {
+	for _, loop := range []string{
+		"for(i=0;i<7;++i)x=i;",
+		"for(i=0;i<8;++i){if(x)break;x=i;}",
+		"for(i=0;i<8;++i){if(x)++i;x=i;}",
+		"for(i=0;i++<8;)x=i;",
+		"for(i=0;i<8;++i){if(x)goto done;x=i;}",
+	} {
+		p := mustParseIR(t, "volatile int x; void main(void){int i; [[djnz51::hot(3,32)]] "+loop+" done:x=1;}")
+		for _, s := range p.RegionSites() {
+			if s.Kind == "loop pair" {
+				t.Fatal(loop)
+			}
+		}
+	}
+}
