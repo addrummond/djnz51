@@ -43,7 +43,7 @@ func TestSimplifyWideReturn(t *testing.T) {
 	a.Emit("RET")
 	a.nodes[3].callLive = 0xff
 	simplifyBranches(&a)
-	if n := a.nodes[0]; n.op != opRET || liveBefore(n, 0) != 0xff {
+	if n := a.nodes[0]; n.op != opRET || liveBefore(&n, 0) != 0xff {
 		t.Fatal(n)
 	}
 }

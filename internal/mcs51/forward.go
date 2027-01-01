@@ -5,7 +5,7 @@ import "sync"
 // Track only bank-zero R2..R7. R0 and R1 can also be implicit pointer
 // operands. Calls keep incoming arguments and any registers reserved
 // by the caller. RET preserves R4..R7 and any additional result bytes.
-func liveBefore(n node, live byte) byte {
+func liveBefore(n *node, live byte) byte {
 	reg := func(i int) byte { return (1 << n.args[i]) & 0xfc }
 	switch n.op {
 	case opINLINE:
@@ -21,7 +21,7 @@ func liveBefore(n node, live byte) byte {
 		return live &^ reg(0)
 	case opMOVDD, opMOVRD, opMOVDR:
 		return live&^reg(0) | reg(1)
-	case opMOVAR, opMOVAtR0D, opADDR, opADDCR, opSUBBR, opANLR, opORLR, opXRLR, opDECR, opINCR:
+	case opMOVAR, opMOVAtR0D, opMOVAtR1D, opADDR, opADDCR, opSUBBR, opANLR, opORLR, opXRLR, opDECR, opINCR:
 		return live | reg(0)
 	case opMOVAI, opADDI, opADDCI, opSUBBI, opANLI, opORLI, opXRLI, opMOVAtR0I, opCJNE, opMOVCBIT, opMOVBITC, opSETBIT, opCLRBIT, opCPLBIT, opDB:
 		// Immediate values and bit addresses never alias bank-zero registers.
@@ -191,7 +191,7 @@ func registerLiveness(a *Asm, positions []int, results map[int]byte) []byte {
 			if r, ok := results[i]; ok {
 				mask = r | n.callLive
 			} else {
-				mask = liveBefore(*n, mask)
+				mask = liveBefore(n, mask)
 			}
 		case opJMP, opSJMP, opLJMP:
 			target = positions[n.ordinal]
@@ -203,7 +203,7 @@ func registerLiveness(a *Asm, positions []int, results map[int]byte) []byte {
 				mask |= 1 << n.args[0]
 			}
 		default:
-			mask = liveBefore(*n, mask)
+			mask = liveBefore(n, mask)
 		}
 		return mask, target
 	})

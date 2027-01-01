@@ -73,7 +73,7 @@ func interruptWrites(nodes []node, labels map[string]int, handler string) byteSe
 				writes.include(6)
 			case opDIVAB, opMULAB:
 				writes.include(0xf0)
-			case opPUSH, opMOVAR, opMOVAD, opMOVAI, opMOVCBIT, opMOVAAtR0, opMOVXAAtDPTR, opMOVXAtDPTRA, opMOVXAtR0A, opMOVAtR0A, opMOVAtR0D, opMOVAtR0I, opMOVC,
+			case opPUSH, opMOVAR, opMOVAD, opMOVAI, opMOVCBIT, opMOVAAtR0, opMOVXAAtDPTR, opMOVXAtDPTRA, opMOVXAtR0A, opMOVAtR0A, opMOVAtR0D, opMOVAtR1D, opMOVAtR0I, opMOVC,
 				opNOP, opCLR_A, opCPL_A, opCLR, opCPLC, opINCA, opDECA, opRL_A, opRR_A, opSWAP_A, opRRC, opRLC, opADD, opADDC, opSUBB, opANL, opORL, opXRL, opADDR, opADDCR, opSUBBR, opANLR, opORLR, opXRLR, opADDI, opADDCI, opSUBBI, opANLI, opORLI, opXRLI:
 				// Only A, flags or pointed-to memory can change.
 			default:

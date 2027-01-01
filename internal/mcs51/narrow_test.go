@@ -244,3 +244,76 @@ func TestPlacedAddressDemand(t *testing.T) {
 		t.Fatal(d.need)
 	}
 }
+
+func TestPromotedIncrementAndBias(t *testing.T) {
+	const src = `volatile unsigned char command,sample,response,flag;
+	void main(void){for(;;){
+		if(command==3){for(;;){}}
+		unsigned char x=sample, limit=x^254;
+		flag=x&2;
+		unsigned char r=((unsigned int)sample * 7 + (flag?256:0))>>3;
+		if(x+1<limit) r^=128;
+		response=r;
+	}}`
+	out, err := Compile([]byte(src), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs, want []byte
+	for i := range 256 {
+		r := 7 * i / 8
+		if i&2 != 0 {
+			r += 32
+		}
+		if i < 128 {
+			r ^= 128
+		}
+		inputs = append(inputs, byte(i))
+		want = append(want, byte(r))
+	}
+	runStorage(t, src, out, inputs, want)
+	if !strings.Contains(out.Listing, ".bias") || !strings.Contains(out.Listing, "ADDI [1]") {
+		t.Error(out.Listing)
+	}
+}
+
+func TestAlignedWordThreshold(t *testing.T) {
+	const src = `volatile unsigned char command,sample,response;
+ volatile unsigned int word;
+ void main(void){for(;;){
+ if(command==3){for(;;){}}
+ word=((unsigned int)sample<<8)|(sample^255);
+ unsigned char r=0;
+ if(word>=0x4000)r|=1;
+ if(word<0x8000)r|=2;
+ if(word>0xfeff)r|=4;
+ if(word<=0xff)r|=8;
+ response=r;
+ }}`
+	out, err := Compile([]byte(src), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs, want []byte
+	for i := range 256 {
+		var r byte
+		if i >= 64 {
+			r |= 1
+		}
+		if i < 128 {
+			r |= 2
+		}
+		if i == 255 {
+			r |= 4
+		}
+		if i == 0 {
+			r |= 8
+		}
+		inputs = append(inputs, byte(i))
+		want = append(want, r)
+	}
+	runStorage(t, src, out, inputs, want)
+	if !strings.Contains(out.Listing, "ADDI [192]") {
+		t.Error(out.Listing)
+	}
+}

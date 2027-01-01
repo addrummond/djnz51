@@ -135,8 +135,9 @@ func reduceFrameMoves(a *Asm, p *ir.Program, m Map, slots map[string]frame) {
 // One placement owns the input masks for its register cache key, move
 // analysis and scheduling. Promotion updates only this trial's call inputs.
 type registerContext struct {
-	safe   byteSet
-	inputs map[string]byteSet
+	results map[string]byte
+	safe    byteSet
+	inputs  map[string]byteSet
 }
 
 func (c *registerContext) bind(p *ir.Program, m Map, facts []*functionFacts, slots map[string]frame) {
@@ -172,6 +173,7 @@ func reduceWithFacts(a *Asm, p *ir.Program, m Map, slots map[string]frame, facts
 		results[f.Name] = ((1 << width(f.Ret)) - 1) << resultReg(f.Ret)
 		results["@end."+f.Name] = 0xf0
 	}
+	context.results = results
 	chainCases(a, safe)
 	peephole(a)
 	var priority hotSet
@@ -393,6 +395,9 @@ func beforeMove(n *node, v, safe byteSet, bases map[string]int) (byteSet, bool) 
 		read(acc)
 	case opMOVAtR0I, opDJNZR0:
 		read(0)
+	case opMOVAtR1D:
+		read(1)
+		read(n.args[0])
 	case opMOVAtR0D:
 		read(0)
 		read(n.args[0])

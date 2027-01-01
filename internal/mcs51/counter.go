@@ -201,3 +201,78 @@ func counterChoice(f ir.Func, pc int, leaders, shared []bool, uses []int, loc ma
 		a.emit(opMOVDA, data[dst.Name])
 	}
 }
+
+// Compare x + 1 < limit without a word temporary. Carry rejects 256
+// before the subtraction. Only skip a side-effect-free limit read.
+func incrementBelow(f ir.Func, e []ir.Inst, jump ir.Inst, vol map[string]bool) emitter {
+	if len(e) != 7 || jump.Op != ir.OpJz || !byteIncrement(f, e[:4]) ||
+		f.Temps[e[2].Dst] != ir.Int || f.Temps[e[3].Dst] != ir.Int ||
+		e[4].Op != ir.OpLoad || f.Temps[e[4].Dst] != ir.Byte || e[4].Volatile || vol[e[4].Name] ||
+		e[5].Op != ir.OpConv || e[5].X != e[4].Dst || f.Temps[e[5].Dst] != ir.Int ||
+		e[6].Op != ir.OpLt || e[6].X != e[3].Dst || e[6].Y != e[5].Dst || jump.X != e[6].Dst ||
+		e[0].Atomic != nil || e[4].Atomic != nil {
+		return nil
+	}
+	x, y, end := e[0].Name, e[4].Name, jump.Target
+	return func(a *Asm, data map[string]int, label func(int) string) {
+		a.emit(opMOVAD, data[x])
+		a.emit(opADDI, 1)
+		a.jump(opJC, label(end))
+		a.emit(opSUBB, data[y])
+		a.jump(opJNC, label(end))
+	}
+}
+
+// (word + (flag ? k << 8 : 0)) >> n, narrowed to a byte. The low
+// lane is unchanged. Select the high-byte contribution in A and merge
+// just the bits needed by the result. The original spill holds word.
+func biasedShift(f ir.Func, pc int, leaders, shared []bool, uses []int, loc map[string]place.Location, vol map[string]bool) (int, emitter) {
+	c := f.Code[pc:]
+	if len(c) < 15 || c[0].Op != ir.OpLoad || c[1].Op != ir.OpJz || c[1].X != c[0].Dst || c[1].Target != pc+5 || f.Temps[c[0].Dst] != ir.Byte ||
+		c[2].Op != ir.OpConst || c[2].Value&255 != 0 || c[2].Value > 65535 || c[3].Op != ir.OpStore || c[3].X != c[2].Dst ||
+		c[4].Op != ir.OpJmp || c[4].Target != pc+7 || c[5].Op != ir.OpConst || c[5].Value != 0 || c[6].Op != ir.OpStore || c[6].X != c[5].Dst ||
+		c[7].Op != ir.OpLoad || c[7].Name != c[3].Name || c[7].Name != c[6].Name || !strings.HasPrefix(c[7].Name, "@conditional.") ||
+		c[8].Op != ir.OpConv || c[8].X != c[7].Dst || f.Temps[c[8].Dst] != ir.Uint ||
+		c[9].Op != ir.OpLoad || !strings.HasPrefix(c[9].Name, "@spill.") || f.Temps[c[9].Dst] != ir.Uint ||
+		c[10].Op != ir.OpAdd || c[10].X != c[9].Dst || c[10].Y != c[8].Dst || f.Temps[c[10].Dst] != ir.Uint ||
+		c[11].Op != ir.OpConst || c[11].Value < 1 || c[11].Value > 7 ||
+		c[12].Op != ir.OpShr || c[12].X != c[10].Dst || c[12].Y != c[11].Dst ||
+		c[13].Op != ir.OpConv || c[13].X != c[12].Dst || f.Temps[c[13].Dst] != ir.Byte ||
+		c[14].Op != ir.OpStore || c[14].X != c[13].Dst || f.Temps[c[7].Dst] != ir.Int || f.Temps[c[2].Dst] != ir.Int {
+		return 0, nil
+	}
+	for k, i := range c[:15] {
+		if k > 0 && leaders[pc+k] && (k != 5 && k != 7 || shared != nil && shared[pc+k]) {
+			return 0, nil
+		}
+		if i.Atomic != nil || (i.Op == ir.OpLoad || i.Op == ir.OpStore) && loc[i.Name].Space != place.DATA {
+			return 0, nil
+		}
+		if i.Op != ir.OpStore && i.Op != ir.OpJz && i.Op != ir.OpJmp && uses[i.Dst] != 1 {
+			return 0, nil
+		}
+	}
+	if vol[c[9].Name] || c[9].Volatile {
+		return 0, nil
+	}
+	for k, i := range f.Code {
+		if i.Name == c[7].Name && (k < pc+3 || k > pc+7) {
+			return 0, nil
+		}
+	}
+	flag, word, dst := c[0].Name, c[9].Name, c[14].Name
+	bias, n := int(c[2].Value>>8), int(c[11].Value)
+	return pc + 14, func(a *Asm, data map[string]int, label func(int) string) {
+		join := label(pc) + ".bias"
+		a.emit(opMOVAD, data[flag])
+		a.jump(opJZ, join)
+		a.emit(opMOVAI, bias)
+		a.Label(join)
+		a.emit(opADD, data[word]+1)
+		a.emit(opXRL, data[word])
+		a.emit(opANLI, 1<<n-1)
+		a.emit(opXRL, data[word])
+		shiftMasked(a, -n, 255)
+		a.emit(opMOVDA, data[dst])
+	}
+}

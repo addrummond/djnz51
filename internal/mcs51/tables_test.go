@@ -99,3 +99,28 @@ func TestDenseDispatchGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestMaskedDenseDispatch(t *testing.T) {
+	var src strings.Builder
+	src.WriteString(`volatile unsigned char command,sample,response;
+	void main(void){for(;;){
+		if(command==3){for(;;){}}
+		switch(sample&31){`)
+	for i := 0; i < 32; i++ {
+		fmt.Fprintf(&src, "case %d: response=%d;break;\n", i, i*i%256)
+	}
+	src.WriteString("}}}")
+	out, err := Compile([]byte(src.String()), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs, want []byte
+	for i := range 256 {
+		inputs = append(inputs, byte(i))
+		want = append(want, byte((i&31)*(i&31)))
+	}
+	runStorage(t, src.String(), out, inputs, want)
+	if !strings.Contains(out.Listing, "JMP@A+DPTR") {
+		t.Error(out.Listing)
+	}
+}

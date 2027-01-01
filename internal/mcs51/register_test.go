@@ -213,7 +213,7 @@ func TestPreservingCallLiveness(t *testing.T) {
 		a.Emit("RLC")
 		a.Emit("MOVDA", 12)
 		a.Emit("RET")
-		if got := liveBefore(a.nodes[2], 1<<2); (got&(1<<2) != 0) != preserve {
+		if got := liveBefore(&a.nodes[2], 1<<2); (got&(1<<2) != 0) != preserve {
 			t.Fatalf("register mask %x for preserve=%v", got, preserve)
 		}
 		carry := carryLive(a.nodes, func(*node) (int, bool) { return 0, false })

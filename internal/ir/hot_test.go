@@ -134,3 +134,27 @@ func TestStatementSpeedLevels(t *testing.T) {
 		}
 	}
 }
+
+func TestHotShiftChoices(t *testing.T) {
+	for _, tc := range []struct {
+		expr string
+		want int
+	}{
+		{"x << 1", 0}, {"x << 2", 1}, {"x >> 1", 1}, {"x << n", 1},
+	} {
+		for _, region := range []bool{false, true} {
+			fn, block := "[[djnz51::hot(1)]]", ""
+			if region {
+				fn, block = block, fn
+			}
+			p := mustParseIR(t, "volatile unsigned int x; volatile unsigned char n,y; "+fn+" void main(void){"+block+" { y="+tc.expr+"; }}")
+			sites := p.SpeedSites()
+			if region {
+				sites = p.RegionSites()
+			}
+			if len(sites) != tc.want {
+				t.Errorf("%s region=%v got %v, want %d choices", tc.expr, region, sites, tc.want)
+			}
+		}
+	}
+}

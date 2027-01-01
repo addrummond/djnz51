@@ -182,7 +182,7 @@ func relocateBank(a *Asm, owners map[string]int) {
 			mask = 3
 		case opMOVRD:
 			mask = 2
-		case opMOVDR, opMOVDI, opMOVAD, opMOVDA, opADD, opADDC, opSUBB, opANL, opORL, opXRL, opINC, opDEC, opANLDI, opORLDI, opXRLDI, opMOVDAtR0, opMOVAtR0D:
+		case opMOVDR, opMOVDI, opMOVAD, opMOVDA, opADD, opADDC, opSUBB, opANL, opORL, opXRL, opINC, opDEC, opANLDI, opORLDI, opXRLDI, opMOVDAtR0, opMOVAtR0D, opMOVAtR1D:
 			mask = 1
 		}
 		for k, x := range n.args {

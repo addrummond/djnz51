@@ -100,6 +100,7 @@ const (
 	opXRLDI
 	opXRLI
 	opXRLR
+	opMOVAtR1D
 )
 
 type encodingForm uint8
@@ -169,6 +170,7 @@ var instructions = [...]instructionInfo{
 	opLCALL:          {name: "LCALL", width: 3, carry: defineCarry},
 	opLJMP:           {name: "LJMP", width: 3, carry: branchCarry},
 	opMOVAtR0A:       {name: "MOV@R0A", width: 1, carry: keepCarry},
+	opMOVAtR1D:       {name: "MOV@R1D", width: 2, carry: keepCarry, direct: 1, form: byteForm, bits: 0xa7},
 	opMOVAtR0D:       {name: "MOV@R0D", width: 2, carry: keepCarry, direct: 1, form: byteForm, bits: 0xa6},
 	opMOVAtR0I:       {name: "MOV@R0I", width: 2, carry: keepCarry, form: byteForm, bits: 0x76},
 	opMOVAAtR0:       {name: "MOVA@R0", width: 1, carry: keepCarry, form: implied, bits: 0xe6},

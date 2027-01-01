@@ -47,12 +47,14 @@ func bankOwners(p *ir.Program, m Map) map[string]int {
 // Before relocation, both direct aliases and register operands use
 // numbers 0..7. Count implicit operands too, including inline bindings.
 // A register must be vacant in every handler sharing this priority.
-func occupiedRegisters(n node) byte {
+func occupiedRegisters(n *node) byte {
 	var mask byte
-	for _, v := range n.args[:directArgs(n)] {
+	for _, v := range n.args[:directArgs(*n)] {
 		mask |= 1 << uint(v)
 	}
 	switch n.op {
+	case opMOVAtR1D:
+		mask |= 2
 	case opMOVR0A, opXCHAtR0, opDJNZR0, opMOVAtR0A, opMOVAtR0D, opMOVAtR0I, opMOVAAtR0, opMOVDAtR0, opMOVXAtR0A:
 		mask |= 1
 	case opMOVR6A, opXCHR6:
@@ -73,7 +75,7 @@ func bankBusy(owners map[string]int, variants ...*Asm) [4]byte {
 		}
 		visitBankCode(a, owners, func(i, b int) {
 			if b != 0 {
-				busy[b] |= occupiedRegisters(a.nodes[i])
+				busy[b] |= occupiedRegisters(&a.nodes[i])
 			}
 		})
 	}

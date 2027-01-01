@@ -747,6 +747,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 	forwardRegisters(&a)
 	forward := reduceWithFacts(&a, p, m, promote, facts, registers && memo != nil && memo.rankRegisters, &context)
 	a.cleanRegisters(memo, forward)
+	reuseIDATA(&a, context.results)
 	// Keep XOR masks available for case chaining and constant folding.
 	for j := range a.nodes {
 		n := &a.nodes[j]

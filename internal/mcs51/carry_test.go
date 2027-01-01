@@ -181,7 +181,7 @@ func TestCarryOnlyPreservesRegisterLiveness(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, op := range []opcode{opADDI, opSUBBI, opMOVAI, opMOVCBIT, opMOVBITC, opMOVAtR0I} {
-		if got := liveBefore(node{op: op, args: []int{5}}, 0); got != 0 {
+		if got := liveBefore(&node{op: op, args: []int{5}}, 0); got != 0 {
 			t.Errorf("%s treats literal 5 as R5", op)
 		}
 	}

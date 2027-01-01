@@ -250,3 +250,55 @@ func TestUnrollBitScan(t *testing.T) {
 		})
 	}
 }
+
+func TestUnrollComparisonPolarity(t *testing.T) {
+	for _, tc := range []struct {
+		body   string
+		invert bool
+	}{
+		{"", true},
+		{"if(i==2)continue;", false},
+		{"out=word;", false},
+	} {
+		p := mustParseIR(t, `volatile unsigned int out;
+		[[djnz51::hot(3)]] void main(void){
+			unsigned int word=0xA5;
+			unsigned char x=4;
+			for(unsigned char i=0;i<8;i++){
+				`+tc.body+`
+				word=(word<<1)|(x>=i);
+			}
+			out=word;
+		}`)
+		sites := p.SpeedSites()
+		j := slices.IndexFunc(sites, func(s SpeedSite) bool { return s.Kind == "loop" })
+		if j < 0 {
+			t.Fatal(sites)
+		}
+		q, _ := p.ApplySpeed(sites[j])
+		if q == nil {
+			t.Fatal("failed to unroll")
+		}
+		if inverted := !slices.ContainsFunc(q.Funcs[0].Code, func(i Inst) bool { return i.Op == OpGe }); inverted != tc.invert {
+			t.Errorf("%q: inverted = %v", tc.body, inverted)
+		}
+		run := func(p *Program) []uint64 {
+			m := newMachine(p)
+			if _, err := m.run("main"); err != nil {
+				t.Fatal(err)
+			}
+			var v []uint64
+			for _, x := range m.trace {
+				v = append(v, x.value)
+			}
+			return v
+		}
+		want := run(p)
+		if tc.invert {
+			want = []uint64{0xa5f8}
+		}
+		if got := run(q); !slices.Equal(got, want) {
+			t.Fatalf("%q: %v, want %v", tc.body, got, want)
+		}
+	}
+}

@@ -63,7 +63,10 @@ For one hot function with arithmetic and placement choices, the search
 can price up to 32 edits in one linked image. It keeps the group if it
 fits and improves the estimated score. Otherwise it retries placement
 and constant shifts individually. Statement annotations retain separate
-trials and byte budgets.
+trials and byte budgets. A constant left shift by one already uses
+one pass through the bytes, so the speed search skips that trial.
+A right shift by one can still benefit from a specialized sequence
+when the result is narrowed.
 
 After placement, an indirect access confined to one RAM space only
 needs the low address byte. Stored pointers, CODE reads and mixed-space
@@ -232,12 +235,38 @@ Each access stays in its original branch and advances occur on the
 loop update path, including after `continue`. The linker compares this
 candidate separately because extra live values can increase RAM use.
 
+After register allocation, the [IDATA cursor pass](../../internal/mcs51/cursor.go)
+keeps a byte address in R0 through a straight-line counted loop. A second
+stream can use R1 for stores from direct RAM. The address registers must
+be free throughout the loop and the displaced cursors must die on exit.
+Across forward branches, the pass tracks which index registers address
+the current or next byte. Replacing an address calculation with `INC R0`
+requires agreement at every incoming edge and dead accumulator and carry
+results. Calls, clobbers and unresolved back edges discard these facts.
+The pass counts incoming edges across the program and computes liveness
+only in functions with a potential cursor. It skips functions that jump
+to a shared exit outside the body.
+After substituting an increment, the pass checks which register copies
+of the index are still needed on any path and drops unused copies.
+
+For a fully unrolled hot loop shifting comparison bits into an unsigned
+word, subtraction supplies the less-than bit in carry. The compiler can
+collect the complement of a greater-than-or-equal test and XOR the
+inserted bits once after the loop. It requires a private word, a single
+update on every continuing path and no reads of intermediate values.
+
 For runtime limits, [branch facts](../../internal/ir/guards.go) track
 ordered comparisons of private integers, parameters and constants.
 A second `i < n` test can disappear inside the loop even if neither
 value is known. A write to either operand invalidates the fact and
 only facts shared by all incoming paths survive at a join. The compiler
 does not insert implicit checks on ordinary C array accesses.
+
+For unsigned word comparisons against a nonzero multiple of 256,
+the [word selector](../../internal/mcs51/words.go) tests the high byte
+by adding the negated high byte of the threshold. Carry is set when
+the word reaches or exceeds the threshold. Volatile reads still fetch
+the low byte first.
 
 The [update selector](../../internal/mcs51/update.go) combines a byte
 decrement and nonzero branch into a single `DJNZ` for direct RAM.
@@ -268,7 +297,12 @@ The cast keeps the low byte in A. A guard such as `if (x < y) return;`
 can supply both `x - y` in A and a clear carry on the continuing edge.
 Reuse requires unchanged nonvolatile operands and a single incoming edge.
 
-[Value numbering](../../internal/mcs51/values.go) tracks the last byte
+[Value numbering](../../internal/mcs51/values.go) retains register
+copies across forward bit tests. For example, a second test of another
+bit in the same byte can reuse the accumulator if every incoming path
+preserves the value.
+
+The pass also tracks the last byte
 built by rotating bits into zero. Until eight bits have entered the low
 byte, a rotate leaves carry clear. An immediately following rotate of
 a known zero high byte then leaves both A and carry unchanged. A join
@@ -632,7 +666,9 @@ window. Out-of-range inputs follow the same miss path as the original
 comparisons. [Jump tables](../../internal/mcs51/tables.go) compete with
 comparison chains after linking, including switches that return on a miss.
 The compiler compares complete images so a short chain can win even
-when a table is possible.
+when a table is possible. If the dispatch jump already carries the
+selector in A, the table sequence can borrow DPL to triple the index
+before loading the table base. This also covers masked byte selectors.
 
 ## Names and numeric identities
 
@@ -1450,6 +1486,13 @@ for left shifts. The compiler keeps an existing in-place loop when
 multiple bytes and multiple shift steps remain. Arithmetic right shifts
 retain sign extension, and explicitly unrolled shifts keep their speed
 selection.
+
+[Byte comparisons and scaled sums](../../internal/mcs51/counter.go)
+can use carry and individual lanes. In `x + 1 < limit` with unsigned
+bytes, carry rejects the promoted value 256. This shortcut requires a
+side-effect-free limit read. For a 16-bit sum with a conditional multiple
+of 256, only the high byte needs an addition. A following right shift
+narrowed to a byte can merge the required bits directly.
 
 ## Backend instructions
 

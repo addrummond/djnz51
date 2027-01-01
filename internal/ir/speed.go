@@ -65,6 +65,11 @@ func (p *Program) speedSites(regions bool) []SpeedSite {
 			case OpShr, OpShl:
 				n, constant := constants[i.Y]
 				width := f.Temps[i.X].Width()
+				// A one-bit left shift already uses a single carry chain.
+				// A narrowing right shift has a separate fast form.
+				if i.Op == OpShl && n == 1 {
+					continue
+				}
 				variable := !constant && (width == 2 || width == 4) && (i.Op == OpShl || !f.Temps[i.X].Signed())
 				if variable {
 					sites = append(sites, SpeedSite{f.Name, "variable shift", pc, 0, key})
@@ -320,12 +325,16 @@ func (p *Program) ApplySpeed(site SpeedSite) (*Program, []int) {
 		}
 		payload := src.Code[l.body:l.latch]
 		scan := l.bitScan(p, src)
+		invert, word := l.invertedShift(p, src)
 		for iter, v := range l.values {
 			fragment := payload
 			if scan && iter+1 < site.Trips {
 				fragment = fragment[:len(fragment)-6]
 			}
 			part, _ := f.copyBody(src, fragment, nil, l.local.Name, v)
+			if invert >= 0 {
+				part[invert].Op = OpLt
+			}
 			if scan {
 				part[1].Value <<= iter
 				if iter+1 == site.Trips {
@@ -350,6 +359,16 @@ func (p *Program) ApplySpeed(site SpeedSite) (*Program, []int) {
 				}
 			}
 			body = append(body, part...)
+		}
+		if invert >= 0 {
+			id := len(f.Temps)
+			f.Temps = append(f.Temps, Uint, Uint, Uint)
+			mask := uint64(1)<<min(site.Trips, 16) - 1
+			at := payload[invert]
+			body = append(body, Inst{Op: OpLoad, Dst: id, Name: word, Line: at.Line, Origin: at.Origin},
+				Inst{Op: OpConst, Dst: id + 1, Value: mask, Line: at.Line, Origin: at.Origin},
+				Inst{Op: OpXor, Dst: id + 2, X: id, Y: id + 1, Line: at.Line, Origin: at.Origin},
+				Inst{Op: OpStore, Name: word, X: id + 2, Line: at.Line, Origin: at.Origin})
 		}
 		id := len(f.Temps)
 		f.Temps = append(f.Temps, l.local.Type)
@@ -416,4 +435,53 @@ func (l *countedLoop) pairedBody(f *Func, back Inst, listing bool) []Inst {
 		body = append(body, part...)
 	}
 	return append(body, latch...)
+}
+
+// A subtraction produces x < y in carry. In a shift register filled
+// with x >= y bits, collect the opposite polarity and flip the inserted
+// bits once. Early returns may discard the private partial result.
+func (l *countedLoop) invertedShift(p *Program, f Func) (int, string) {
+	if len(l.values) < 8 {
+		return -1, ""
+	}
+	c := f.Code
+	for pc := l.body; pc+4 <= l.latch; pc++ {
+		if c[pc].Op != OpGe || f.Temps[c[pc].X].real() || f.Temps[c[pc].Y].real() {
+			continue
+		}
+		cmp, conv, join, store := c[pc], c[pc+1], c[pc+2], c[pc+3]
+		if conv.Op != OpConv || conv.X != cmp.Dst || f.Temps[conv.Dst] != Uint ||
+			(join.Op != OpOr && join.Op != OpAdd && join.Op != OpXor) || join.Y != conv.Dst || f.Temps[join.Dst] != Uint ||
+			store.Op != OpStore || store.X != join.Dst || store.Name == l.local.Name {
+			continue
+		}
+		def := f.TempDefinitions()
+		shift := c[def[join.X]]
+		if shift.Op != OpShl || f.Temps[shift.Dst] != Uint {
+			continue
+		}
+		load, one := c[def[shift.X]], c[def[shift.Y]]
+		if load.Op != OpLoad || load.Name != store.Name || f.Temps[load.Dst] != Uint || one.Op != OpConst || one.Value != 1 ||
+			p.PrivateScalars()[store.Name] != f.Name {
+			continue
+		}
+		// Every path to the latch must execute the same update once.
+		// No other use may observe either the comparison or the word.
+		uses := make([]int, len(f.Temps))
+		for k, i := range c[l.head : l.end+1] {
+			at := k + l.head
+			if i.Name == store.Name && at != def[shift.X] && at != pc+3 {
+				return -1, ""
+			}
+			if at >= l.body && at < l.latch && (i.Op == OpJz || i.Op == OpJmp) &&
+				(i.Target < l.body || at < pc && i.Target > pc) {
+				return -1, ""
+			}
+			i.operands(func(x *int) { uses[*x]++ })
+		}
+		if uses[load.Dst] == 1 && uses[shift.Dst] == 1 && uses[cmp.Dst] == 1 && uses[conv.Dst] == 1 && uses[join.Dst] == 1 {
+			return pc - l.body, store.Name
+		}
+	}
+	return -1, ""
 }

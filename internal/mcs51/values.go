@@ -11,7 +11,10 @@ func reuseCopies(a *Asm, safe byteSet) {
 	if len(a.nodes) > (1<<31-512)/513 {
 		return
 	}
-	type state [256]int32
+	// Only internal RAM, A and DPTR carry reusable values. Keep branch
+	// snapshots compact and reserve a contiguous range of IDs on reset.
+	const aSlot, lo, hi = 128, 129, 130
+	type state [hi + 1]int32
 	refs := a.registerIndex()
 	refs.refresh(a.nodes)
 	barrier := make([]bool, len(refs.positions))
@@ -22,7 +25,7 @@ func reuseCopies(a *Asm, safe byteSet) {
 			continue
 		}
 		switch n.op {
-		case opJC, opJNC, opCJNE, opJZ, opJNZ, opJMP, opSJMP, opLJMP, opDJNZR0, opDJNZ:
+		case opJB, opJNB, opJC, opJNC, opCJNE, opJZ, opJNZ, opJMP, opSJMP, opLJMP, opDJNZR0, opDJNZ:
 			if refs.positions[n.ordinal] > j {
 				continue
 			}
@@ -39,8 +42,9 @@ func reuseCopies(a *Asm, safe byteSet) {
 	var values state
 	reset := func() {
 		for k := range values {
-			values[k] = freshID()
+			values[k] = next + 1 + int32(k)
 		}
+		next += int32(len(values))
 	}
 	merge := func(dst *state, src *state) {
 		for k, v := range dst {
@@ -83,31 +87,35 @@ func reuseCopies(a *Asm, safe byteSet) {
 		fall = true
 		fresh := freshID()
 		transfer := func(dst int, id int32) bool {
-			if safe.has(dst) && values[dst] == id {
+			slot := dst
+			if dst == acc {
+				slot = aSlot
+			}
+			if safe.has(dst) && values[slot] == id {
 				return true
 			}
-			if dst != acc && values[acc] == id && instrSize(*n) > 1 {
-				if dst < 8 || instrSize(*n) > 2 {
+			if dst != acc && values[aSlot] == id && n.width() > 1 {
+				if dst < 8 || n.width() > 2 {
 					n.op, n.args = opMOVDA, []int{dst}
 					shortenRegister(n)
 				}
 			} else if dst == acc && id == 0 {
 				n.op, n.args = opCLR_A, nil
-			} else if instrSize(*n) > 1 {
+			} else if n.width() > 1 {
 				for r := range 8 {
 					if values[r] != id {
 						continue
 					}
 					if dst == acc {
 						n.op, n.args = opMOVAR, []int{r}
-					} else if instrSize(*n) > 2 {
+					} else if n.width() > 2 {
 						n.op, n.args = opMOVDR, []int{dst, r}
 					}
 					break
 				}
 			}
 			if safe.has(dst) {
-				values[dst] = id
+				values[slot] = id
 			}
 			return false
 		}
@@ -138,7 +146,7 @@ func reuseCopies(a *Asm, safe byteSet) {
 			if n.args[0] >= 128 {
 				reset()
 			} else {
-				drop = transfer(n.args[0], values[acc])
+				drop = transfer(n.args[0], values[aSlot])
 			}
 		case opMOVAR, opMOVAD:
 			drop = transfer(acc, source(n.args[0]))
@@ -153,9 +161,9 @@ func reuseCopies(a *Asm, safe byteSet) {
 		case opMOVAI:
 			drop = transfer(acc, int32(n.args[0]))
 		case opMOVR6A:
-			drop = transfer(6, values[acc])
+			drop = transfer(6, values[aSlot])
 		case opMOVR0A:
-			drop = transfer(0, values[acc])
+			drop = transfer(0, values[aSlot])
 		case opADD, opADDC, opSUBB, opANL, opORL, opXRL:
 			id := source(n.args[0])
 			for r := range 8 {
@@ -164,11 +172,11 @@ func reuseCopies(a *Asm, safe byteSet) {
 					break
 				}
 			}
-			values[acc] = fresh
+			values[aSlot] = fresh
 		case opADDR, opADDCR, opSUBBR, opANLR, opORLR, opXRLR, opADDI, opADDCI, opSUBBI, opANLI, opORLI, opXRLI, opINCA, opDECA, opRL_A, opRR_A, opSWAP_A, opRRC, opDIVAB, opMULAB, opMOVC, opMOVAAtR0, opMOVXAAtDPTR:
-			values[acc] = fresh
+			values[aSlot] = fresh
 		case opRLC:
-			id := values[acc]
+			id := values[aSlot]
 			if id == 0 && clearCarry {
 				// Rotating zero through a clear carry preserves both.
 				drop = true
@@ -184,23 +192,28 @@ func reuseCopies(a *Asm, safe byteSet) {
 			if width < 7 {
 				partial, used = fresh, width+1
 			}
-			values[acc] = fresh
+			values[aSlot] = fresh
 		case opINC, opDEC, opINCR, opDECR:
 			if n.args[0] >= 128 {
 				reset()
 			} else {
 				values[n.args[0]] = fresh
 			}
-		case opJC, opJNC, opCJNE, opJZ, opJNZ, opJMP, opSJMP, opLJMP, opDJNZR0, opDJNZ:
+		case opJB, opJNB, opJC, opJNC, opCJNE, opJZ, opJNZ, opJMP, opSJMP, opLJMP, opDJNZR0, opDJNZ:
 			if n.op == opDJNZ {
-				values[n.args[0]] = fresh
+				if n.args[0] < 128 {
+					values[n.args[0]] = fresh
+				} else {
+					reset()
+				}
 			} else if n.op == opDJNZR0 {
 				values[0] = fresh
 			}
 			if !barrier[n.ordinal] {
-				taken := values
+				// Only the taken edge of JZ establishes a zero accumulator.
+				saved := values[aSlot]
 				if n.op == opJZ {
-					taken[acc] = 0
+					values[aSlot] = 0
 				}
 				if prev := incoming[n.ordinal]; prev == nil {
 					if k := len(free); k > 0 {
@@ -209,15 +222,16 @@ func reuseCopies(a *Asm, safe byteSet) {
 					} else {
 						prev = new(state)
 					}
-					*prev = taken
+					*prev = values
 					incoming[n.ordinal] = prev
 				} else {
-					merge(prev, &taken)
+					merge(prev, &values)
 				}
+				values[aSlot] = saved
 			}
 			switch n.op {
 			case opJNZ:
-				values[acc] = 0
+				values[aSlot] = 0
 			case opDJNZR0:
 				values[0] = 0
 			case opJMP, opSJMP, opLJMP:
@@ -225,7 +239,7 @@ func reuseCopies(a *Asm, safe byteSet) {
 				reset()
 			}
 		case opXCHR6:
-			values[acc], values[6] = values[6], values[acc]
+			values[aSlot], values[6] = values[6], values[aSlot]
 		case opRET:
 			// In a local speed trial, forward facts around a returning
 			// path. Keeping the join conservative in size trials gives
@@ -238,7 +252,6 @@ func reuseCopies(a *Asm, safe byteSet) {
 			if !a.extended {
 				break
 			}
-			const lo, hi = 0x82, 0x83
 			known := values[lo] < 256 && values[hi] < 256
 			addr := int(values[hi])<<8 | int(values[lo])
 			if n.op == opINCDPTR {

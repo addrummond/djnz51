@@ -129,3 +129,38 @@ func TestPartialByteRotates(t *testing.T) {
 		}
 	}
 }
+
+func TestBitBranchCopies(t *testing.T) {
+	for _, op := range []string{"JB", "JNB"} {
+		for _, changed := range []bool{false, true} {
+			var a Asm
+			a.Emit("MOVAR", 4)
+			a.Jump(op, "join", 0xe2)
+			if changed {
+				a.Emit("INCR", 4)
+			}
+			a.Label("join")
+			a.Emit("MOVAR", 4)
+			var safe = byteSet{255}
+			safe.include(acc)
+			reuseCopies(&a, safe)
+			if (a.nodes[len(a.nodes)-1].op == opMOVAR) != changed {
+				t.Fatal(op, changed, a.nodes)
+			}
+		}
+	}
+}
+
+func TestValueNumberingSFRBranch(t *testing.T) {
+	var a Asm
+	a.Emit("MOVAR", 4)
+	a.Jump("DJNZ", "join", acc)
+	a.Label("join")
+	a.Emit("MOVAR", 4)
+	safe := byteSet{255}
+	safe.include(acc)
+	reuseCopies(&a, safe)
+	if len(a.nodes) != 4 || a.nodes[3].op != opMOVAR {
+		t.Fatal(a.nodes)
+	}
+}

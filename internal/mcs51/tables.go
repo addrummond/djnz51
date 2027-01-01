@@ -36,9 +36,16 @@ func denseCases(nodes []node, j int, next func(int) int, entries *[86]*node) ([]
 // across C statement boundaries. Check A separately after copy reuse.
 func (a *Asm) switchTables() *Asm {
 	targets := map[string]bool{}
+	var dispatch map[string]bool
 	for _, n := range a.nodes {
 		if n.kind == instructionNode && n.label != "" {
 			targets[n.label] = true
+			if n.caseFirst && n.op == opJMP {
+				if dispatch == nil {
+					dispatch = map[string]bool{}
+				}
+				dispatch[n.label] = true
+			}
 		}
 	}
 	next := func(j int) int {
@@ -47,10 +54,13 @@ func (a *Asm) switchTables() *Asm {
 		}
 		return j
 	}
-	b := &Asm{owner:a.owner}
+	b := &Asm{owner: a.owner}
 	start := 0
 	for i, n := range a.nodes {
-		if i < start || n.op != opMOVAR {
+		// A case-first switch can jump directly to the zero test with
+		// the selector already in A, e.g. after masking a byte.
+		inA := n.kind == labelNode && dispatch[n.label]
+		if i < start || n.op != opMOVAR && !inA {
 			continue
 		}
 		first := next(i + 1)
@@ -112,12 +122,19 @@ func (a *Asm) switchTables() *Asm {
 				start++
 			}
 		}
-		// A and Rn both hold the selector. Triple it for LJMP
-		// entries so targets may span several 2 KiB pages.
+		// Triple the selector for LJMP entries. If no register copy
+		// is available, borrow DPL before installing the table base.
 		table := fmt.Sprintf("@switch.%d", i)
-		b.jump(opMOVDPTR, table)
-		b.emit(opADDR, n.args[0])
-		b.emit(opADDR, n.args[0])
+		if inA {
+			b.emit(opMOVDA, 0x82)
+			b.emit(opADD, 0x82)
+			b.emit(opADD, 0x82)
+			b.jump(opMOVDPTR, table)
+		} else {
+			b.jump(opMOVDPTR, table)
+			b.emit(opADDR, n.args[0])
+			b.emit(opADDR, n.args[0])
+		}
 		b.emit(opJMPAtAPlusDPTR)
 		b.Label(table)
 		for _, entry := range entries {
@@ -146,7 +163,7 @@ func returnTail(nodes []node) bool {
 		switch n.op {
 		case opRET:
 			return true
-		case opMOVDI, opMOVRI, opMOVAI, opCLR_A, opMOVDA, opMOVRA:
+		case opMOVDI, opMOVRI, opMOVAI, opCLR_A, opMOVDA, opMOVRA, opMOVAR:
 		default:
 			return false
 		}

@@ -69,6 +69,9 @@ func selectWindows(f ir.Func, locations map[string]place.Location, volatile map[
 			end, emit = counterChoice(f, start, leaders, shared, uses, locations, volatile)
 		}
 		if emit == nil {
+			end, emit = biasedShift(f, start, leaders, shared, uses, locations, volatile)
+		}
+		if emit == nil {
 			end, emit = shiftAndAdd(f, start, leaders, shared, uses, locations, volatile)
 		}
 		if emit == nil {
@@ -256,6 +259,9 @@ func match(f ir.Func, code []ir.Inst, pc int, leaf bool, volatile map[string]boo
 		if i.Dst >= 0 && (f.Temps[i.Dst].Width() > 2 || f.Temps[i.Dst] == ir.Sbyte) {
 			return nil
 		}
+	}
+	if emit := incrementBelow(f, expr, last, volatile); emit != nil {
+		return emit
 	}
 	if emit := byteComparisonShift(f, expr, last, volatile, false); emit != nil {
 		return emit
