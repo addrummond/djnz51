@@ -92,6 +92,9 @@ func TestCacheInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 		compareArtifacts(t, warm, want)
+		if cold.imageEnd != 0 || warm.imageEnd != 0 || want.imageEnd != 0 {
+			t.Fatal("final output retained a trial's flash bound")
+		}
 		if info, e := os.Stat(c.path(k)); e != nil || !info.ModTime().Equal(epoch) {
 			t.Fatal("warm build republished entry", e)
 		}

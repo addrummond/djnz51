@@ -24,6 +24,9 @@ func evaluationPair(p *ir.Program) (*ir.Program, *ir.Program, error) {
 
 func (memo *searchMemo) measureEvaluated(p, q *ir.Program, trial bool) (Output, error) {
 	out, err := memo.measureRegions(p, q, trial)
+	// The flash bound belongs to the search. Discard it so fresh and
+	// cached outputs have the same state after selection.
+	out.imageEnd = 0
 	out.Map.Metadata = q.Metadata
 	return out, err
 }
