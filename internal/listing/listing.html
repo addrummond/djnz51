@@ -36,7 +36,9 @@ input{font:var(--mono);width:86px}
 .lines{min-width:100%;width:max-content;font:var(--mono);padding-bottom:40px}
 .line,.labels{display:grid;gap:0}
 .left .line,.left .labels{grid-template-columns:58px 55px 1fr}
-.right .labels{grid-template-columns:72px 96px 1fr auto}
+.right{--addr:72px}
+.debugging .right{--addr:80px}
+.right .labels{grid-template-columns:var(--addr) 96px 1fr auto}
 .optimizations{padding:4px 15px;background:var(--slab);font:12px/20px system-ui;color:var(--muted)}
 .optimizations summary{cursor:pointer;color:var(--accent)}
 .optimizations ul{margin:3px 0;padding-left:20px}
@@ -50,7 +52,16 @@ input{font:var(--mono);width:86px}
 .copy>span:first-child,.copy .bytes,.copy .loc{color:var(--muted)}
 .copy .loc{font-size:12px}
 .copy .code{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:4px}
-.right .line,.copy{grid-template-columns:72px 96px minmax(0,max-content) minmax(54px,1fr)}
+.right .line,.copy{grid-template-columns:var(--addr) 96px minmax(0,max-content) minmax(54px,1fr)}
+.routine :is(.inline,.expansion){position:relative}
+.routine .inline{padding-left:28px}
+.branch{position:absolute;pointer-events:none;inset:0 auto 0 calc(var(--addr) - 57px);width:8px;border-left:1px solid;color:var(--muted)}
+.branch.outer{left:calc(var(--addr) - 64px);width:15px}
+.branch.loop{color:var(--accent)}
+.branch.top{top:11px;border-top:1px solid;border-top-left-radius:4px}
+.branch.bottom{height:12px;border-bottom:1px solid;border-bottom-left-radius:4px}
+.branch.tip::after{content:'';position:absolute;right:-1px;top:-4px;border-block:3px solid transparent;border-left:5px solid}
+.branch.bottom.tip::after{top:auto;bottom:-4px}
 .right span.loc{display:flex;justify-content:flex-end;gap:10px;min-width:0}
 .context{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:10px;color:var(--muted);font:12px/23px system-ui,sans-serif}
 
@@ -763,6 +774,36 @@ for(const [i,r] of rows.entries()){
   row.onclick=()=>pick(i,true);
  }
 }
+// Each row carries its own segment so wrapping and expanding shared code
+// keep the ends aligned with the first line of each instruction.
+function drawBranches(){
+ const edges=[];
+ for(const [from,r] of rows.entries()){
+  if(r.Target<0||r.Op==='ACALL'||r.Op==='LCALL')continue;
+  const to=index.get(r.Target);
+  if(to===undefined||from===to||Math.abs(to-from)>16)continue;
+  if(el('a'+from).heading!==el('a'+to).heading)continue;
+  edges.push({from,to,lo:Math.min(from,to),hi:Math.max(from,to)});
+ }
+ // Prefer loops, then shorter spans. Leave crowded jumps as links.
+ edges.sort((a,b)=>(b.from>b.to)-(a.from>a.to)||(a.hi-a.lo)-(b.hi-b.lo));
+ const lanes=[new Set(),new Set()];
+ for(const {from,to,lo,hi} of edges){
+  const lane=lanes.findIndex(used=>{
+   for(let i=lo;i<=hi;i++)if(used.has(i))return false;
+   return true;
+  });
+  if(lane<0)continue;
+  for(let i=lo;i<=hi;i++)lanes[lane].add(i);
+  const first=el('a'+lo),last=el('a'+hi),dest=el('a'+to);
+  const cls='branch'+(lane?' outer':'')+(from>to?' loop':'');
+  for(let node=first;;node=node.nextElementSibling){
+   tag(node,cls+(node===first?' top':node===last?' bottom':'')+(node===dest?' tip':''));
+   if(node===last)break;
+  }
+ }
+}
+drawBranches();
 // A function entry is a navigation target, independent of the
 // instruction's own source (which can even be an inlined callee).
 const entries=new Map();

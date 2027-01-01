@@ -50,6 +50,11 @@ func TestOfflineDebugger(t *testing.T) {
  try{
   await el('simulate').onclick();
   assert(!el('debug').hidden,el('status').textContent);
+  const loop=document.querySelector('#asm .branch.loop.bottom');
+  assert(loop,'loop back edge');
+  const branch=rows[Number(loop.parentElement.id.slice(1))];
+  const tip=el('a'+index.get(branch.Target)).querySelector('.branch.loop.top.tip');
+  assert(tip && tip.getBoundingClientRect().right < tip.parentElement.querySelector('.bytes').getBoundingClientRect().left,'loop target in address gutter');
   click('step');
   assert(djnz51Debug('state').cycles===4,'LJMP');
   assert(!el('space').textContent.includes('XDATA') && el('stats').textContent.includes('SYSCLKs'),'device');
