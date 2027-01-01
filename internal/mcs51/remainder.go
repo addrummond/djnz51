@@ -34,9 +34,11 @@ func (d *demand) reduce(f ir.Func, i ir.Inst, defs []int, values []interval) {
 	negative := t.Signed() && x > fullBound(t)/2
 	power := literal && y > 1 && y&(y-1) == 0
 	if negative && !power {
-		return
-	}
-	if power && (negative || i.Op == ir.OpDiv && !d.bytePair(i)) {
+		if t != ir.Int || !values[i.X].fits(interval{-255, 255}) || !d.octet[i.Y] {
+			return
+		}
+		r.kind = "byteMagnitude"
+	} else if power && (negative || i.Op == ir.OpDiv && !d.bytePair(i)) {
 		if d.deferWordArithmetic {
 			d.deferred = true
 		} else {
@@ -90,6 +92,53 @@ func (d *demand) reduce(f ir.Func, i ir.Inst, defs []int, values []interval) {
 func (r reduction) emit(a *Asm, op ir.Operation, here string, dst, x, y, n, w, immediate int) {
 	done := here + ".reduced"
 	switch r.kind {
+	case "byteMagnitude":
+		// A difference of two bytes has high byte 00 or FF. Its
+		// magnitude fits DIV AB even when its signed value exceeds
+		// the signed byte range. Quotient and remainder both inherit
+		// the dividend sign for a positive divisor.
+		if immediate != 0 {
+			a.emit(opMOVDI, 0xf0, immediate)
+		} else {
+			a.emit(opMOVDD, 0xf0, y)
+		}
+		divide := func() {
+			a.emit(opDIVAB)
+			if op == ir.OpMod {
+				a.emit(opMOVAD, 0xf0)
+			}
+		}
+		a.emit(opMOVAD, x+1)
+		a.jump(opJNZ, here+".negative")
+		a.emit(opMOVAD, x)
+		divide()
+		if w > 1 {
+			a.emit(opMOVDI, dst+1, 0)
+			a.emit(opMOVDA, dst)
+		}
+		a.jump(opJMP, done)
+		a.Label(here + ".negative")
+		a.emit(opMOVAD, x)
+		a.emit(opCPL_A)
+		a.emit(opINCA)
+		divide()
+		if w > 1 {
+			// DIV clears carry. Negate the magnitude and extend the
+			// borrow, leaving the high byte zero for a zero result.
+			a.emit(opMOVDA, dst)
+			a.emit(opCLR_A)
+			a.emit(opSUBB, dst)
+			a.emit(opMOVDA, dst)
+			a.emit(opSUBB, acc)
+			a.emit(opMOVDA, dst+1)
+			a.Label(done)
+			return
+		}
+		a.emit(opCPL_A)
+		a.emit(opINCA)
+		a.Label(done)
+		a.emit(opMOVDA, dst)
+		return
 	case "signedMask":
 		// Start with the low k bits. Subtract 2^k for a negative
 		// dividend only when the low bits are nonzero. This is just

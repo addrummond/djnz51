@@ -7,6 +7,7 @@ import (
 
 	"github.com/addrummond/djnz51/internal/ir"
 	"github.com/addrummond/djnz51/internal/place"
+	"github.com/addrummond/djnz51/internal/target"
 )
 
 // The placement unit is an entire C object. Members retain declaration
@@ -485,12 +486,30 @@ func checkStorageFrames(p *ir.Program, m Map, objects []place.Object, frames map
 	return checkPreemption(p, m)
 }
 
-func initialize(a *Asm, r place.Result) {
+func initialize(a *Asm, r place.Result, dev target.Profile) {
 	// R0 counts down to zero. Before the first call the whole internal
 	// range below the last object is free to clear, including R1..R7.
 	end := r.DirectEnd
 	if r.IndirectEnd > 128 {
 		end = r.IndirectEnd
+	}
+	// On EFM8 the first page of XDATA is on-chip RAM. When the ranges
+	// are close, count down through IRAM and up through XDATA together.
+	// Limit padding to a quarter of the shorter range so the redundant
+	// stores cost less than a second loop. Never pad external bus writes.
+	inner, outer := end-1, r.ExternalEnd
+	count := max(inner, outer)
+	if dev.CIP51() && end > 10 && count < min(256, dev.IRAMBytes) &&
+		count <= dev.AllocatableXDATA() && count*4 <= min(inner, outer)*5 {
+		a.emit(opMOVDPTR, 0)
+		a.emit(opMOVRI, 0, count)
+		a.emit(opCLR_A)
+		a.Label("@clear")
+		a.emit(opMOVAtR0A)
+		a.emit(opMOVXAtDPTRA)
+		a.emit(opINCDPTR)
+		a.jump(opDJNZR0, "@clear")
+		return
 	}
 	if end > 10 {
 		a.emit(opMOVRI, 0, end-1)
@@ -504,15 +523,16 @@ func initialize(a *Asm, r place.Result) {
 		}
 	}
 	if r.ExternalEnd > 0 {
-		a.emit(opMOVDI, 0x82, 0)
-		a.emit(opMOVDI, 0x83, 0)
+		a.emit(opMOVDPTR, 0)
 		// The partial page comes first. DJNZ leaves R0 at zero, so
 		// subsequent iterations each clear a complete 256-byte page.
 		if r.ExternalEnd > 256 {
 			a.emit(opMOVRI, 1, (r.ExternalEnd+255)>>8)
 		}
 		a.emit(opMOVRI, 0, r.ExternalEnd&255)
-		a.emit(opCLR_A)
+		if end <= 10 { // The internal clear loop leaves A zero.
+			a.emit(opCLR_A)
+		}
 		a.Label("@xclear")
 		a.emit(opMOVXAtDPTRA)
 		a.emit(opINCDPTR)
@@ -575,6 +595,10 @@ func access(a *Asm, literals []byte, loc place.Location, slot, index, n int, sto
 			if external && a.extended {
 				if index < 0 {
 					a.emit(opMOVDPTR, addr)
+				} else if !wide && addr&255 == 0 {
+					// A byte offset cannot carry into a page-aligned base.
+					a.emit(opMOVDD, 0x82, index)
+					a.emit(opMOVDI, 0x83, addr>>8)
 				} else {
 					a.emit(opMOVAD, index)
 					a.emit(opADDI, addr&255)

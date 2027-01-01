@@ -124,3 +124,26 @@ func TestRegisterFactsFollowPlacement(t *testing.T) {
 		}
 	}
 }
+
+func TestBitBranchKeepsBothDefinitions(t *testing.T) {
+	for _, op := range []opcode{opJB, opJNB} {
+		var a Asm
+		a.Label("f")
+		a.emit(opMOVRI, 6, 42)
+		a.jump(op, "join", 0xe3)
+		a.emit(opMOVRI, 6, 0)
+		a.Label("join")
+		a.emit(opRET)
+		a.Label("@end.f")
+		reduceMoves(&a, &ir.Program{Funcs: []ir.Func{{Name: "f", Ret: ir.Byte}}}, Map{})
+		count := 0
+		for _, n := range a.nodes {
+			if n.op == opMOVRI {
+				count++
+			}
+		}
+		if count != 2 {
+			t.Fatalf("lost a return value across bit branch: %v", a.nodes)
+		}
+	}
+}

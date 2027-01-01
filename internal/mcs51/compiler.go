@@ -554,7 +554,10 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 		}
 		a.Org(0)
 	}
-	a.jump(opLJMP, "@start")
+	// Reset can fall through unless vectors or trial placement separate it from startup.
+	if trial || len(m.Interrupts) != 0 {
+		a.jump(opLJMP, "@start")
+	}
 	for _, irq := range m.Interrupts {
 		if !trial {
 			tables = a.fillVectorGap(tables, irq.Address-pc)
@@ -572,7 +575,7 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 	}
 	a.Label("@start")
 	a.emit(opMOVDI, 0x81, max(m.RAM, m.StackBase)-1)
-	initialize(&a, m.Placement)
+	initialize(&a, m.Placement, m.Device())
 	initializeValues(&a, m.Placement, p.Initial, false)
 	initializeAddresses(&a, m, p.Addresses)
 	if s := m.Scheduler; s != nil {
@@ -1321,7 +1324,13 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				a.jump(opDJNZR0, here+".shift")
 				a.emit(opMOVDA, d)
 			} else {
-				emitShift(a, here, i.Op, d, x, y, n, demand.need[i.Dst], count, signed, i.FastShift)
+				// A register word and a masked count need only two short
+				// moves. Larger expansions compete under the speed budget.
+				fast := i.FastShift
+				if count < 0 {
+					fast = demand.max[i.Y] >= 8 && (fast || n == 2 && d < 8 && x < literalBase && demand.max[i.Y] == 15)
+				}
+				emitShift(a, here, i.Op, d, x, y, n, demand.need[i.Dst], count, signed, fast)
 			}
 		case ir.OpCall:
 			// All argument expressions have finished, including calls
@@ -1371,6 +1380,9 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 			divisor := fr.immediate[i.Y]
 			w := demand.need[i.Dst]
 			if i.Op == ir.OpMul && w >= 2 {
+				if w == n && !demand.octetProduct(i) && !demand.wordProduct(i) && fr.maskProduct(a, here, d, x, y, n) {
+					continue
+				}
 				src, count := fr.productShift(f, i)
 				if count > 0 && demand.deferWordArithmetic {
 					demand.deferred = true
@@ -1378,6 +1390,10 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 					shiftLeftConstant(a, here, d, slot(src), demand.need[src], w, count)
 					continue
 				}
+			}
+			if i.Op == ir.OpDiv && p.oddDivisor(f, pc) {
+				reduction{"mask", 1}.emit(a, i.Op, here, d, x, y, n, w, 0)
+				continue
 			}
 			if r, ok := demand.reductions[i.Dst]; ok {
 				r.emit(a, i.Op, here, d, x, y, n, w, divisor)
@@ -1392,18 +1408,40 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				multiplyOctet(a, here, d, x, y, w, upper, fr.literals)
 			} else if demand.wordProduct(i) {
 				multiplyWord(a, here, d, x, y, w)
+			} else if end := p.divPairs[pc]; end != 0 && divisor == 0 && !fr.bank[i.Dst] && demand.narrow[f.Code[pc+1].Name] == 0 && demand.narrow[f.Code[end].Name] == 0 {
+				if f.Temps[i.X].Signed() {
+					signedDivide(a, i.Op, here, d, x, y, fr.scratch, n, 0, true, demand.max[i.Y]>>(8*n-1) == 0, demand.divisors[i.Dst])
+				} else {
+					wideArithmetic(a, ir.OpMod, here, d, x, y, fr.scratch, n, demand.divisors[i.Dst])
+				}
+				q, r := fr.scratch, d
+				if i.Op == ir.OpMod {
+					q, r = r, q
+				}
+				for pc < end {
+					pc++
+					a.sourceLabel(label(pc))
+					if store := f.Code[pc]; store.Op == ir.OpStore {
+						a.Line(store.Line)
+						move(data[store.Name], q, n)
+						q = r
+					}
+				}
 			} else if i.Op != ir.OpMul && f.Temps[i.X].Signed() && divisor != 1 {
-				signedDivide(a, i.Op, here, d, x, y, fr.scratch, n, divisor)
+				signedDivide(a, i.Op, here, d, x, y, fr.scratch, n, divisor, false, demand.max[i.Y]>>(8*n-1) == 0, demand.divisors[i.Dst])
 			} else if divisor != 0 {
 				divideImmediate(a, i.Op, here, d, x, n, divisor)
 			} else {
 				if i.Op == ir.OpMul {
 					n = w
 				}
-				if fr.bank[i.Dst] {
+				if i.Op == ir.OpMul && n == 4 && i.FastMultiply {
+					multiplyLong(a, here, fr.scratch, x, y)
+					move(d, fr.scratch, n)
+				} else if fr.bank[i.Dst] {
 					bankLong(a, i.Op, here, d, x, y, fr.scratch)
 				} else {
-					wideArithmetic(a, i.Op, here, d, x, y, fr.scratch, n)
+					wideArithmetic(a, i.Op, here, d, x, y, fr.scratch, n, demand.divisors[i.Dst])
 				}
 			}
 		case ir.OpAdd, ir.OpSub:

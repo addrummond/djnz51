@@ -27,6 +27,29 @@ func domain(t ir.Type) interval {
 	return interval{1, 0}
 }
 
+type divisorWidth uint8
+
+const (
+	unknownDivisor divisorWidth = iota
+	byteDivisor
+	wordDivisor
+)
+
+// Signed division operates on magnitudes. A range crossing zero may
+// still fit in a byte, and the signed minimum has magnitude 32768.
+func (r interval) divisorWidth() divisorWidth {
+	switch {
+	case r.lo > r.hi:
+		return unknownDivisor
+	case r.lo >= -255 && r.hi <= 255:
+		return byteDivisor
+	case r.lo >= 256 || r.hi <= -256:
+		return wordDivisor
+	default:
+		return unknownDivisor
+	}
+}
+
 type facts map[string]interval
 
 // Refine the two outgoing edges of a comparison. A load can constrain
@@ -134,6 +157,14 @@ func (d *demand) refine(f ir.Func, limits map[string]bound) {
 		defs[id] = pc
 		if i.Op == ir.OpMod || i.Op == ir.OpDiv {
 			d.reduce(f, i, defs, values)
+			if width(f.Temps[i.X]) == 2 && !d.bytePair(i) && d.reductions[id].kind == "" {
+				if size := values[i.Y].divisorWidth(); size != unknownDivisor {
+					if d.divisors == nil {
+						d.divisors = make(map[int]divisorWidth)
+					}
+					d.divisors[id] = size
+				}
+			}
 		}
 		t := f.Temps[id]
 		base := domain(t)
@@ -162,6 +193,16 @@ func (d *demand) refine(f ir.Func, limits map[string]bound) {
 			}
 		case ir.OpConv:
 			r = values[i.X]
+		case ir.OpOr:
+			// Setting bits cannot decrease either nonnegative operand
+			// or carry out of the byte, e.g. a byte divisor ORed with 1.
+			x, y := values[i.X], values[i.Y]
+			if x.fits(interval{0, 65535}) && y.fits(interval{0, 65535}) {
+				r.lo = max(x.lo, y.lo)
+				if x.hi <= 255 && y.hi <= 255 {
+					r.hi = 255
+				}
+			}
 		case ir.OpAdd, ir.OpSub, ir.OpMul:
 			x, y := values[i.X], values[i.Y]
 			if x.lo > x.hi || y.lo > y.hi {

@@ -14,6 +14,7 @@ type demand struct {
 	deferWordArithmetic bool
 	deferred            bool
 	reductions          map[int]reduction
+	divisors            map[int]divisorWidth // Magnitude of the divisor at a word division.
 	narrow              map[string]int
 	signedByte          []bool
 	need                []int
@@ -374,6 +375,24 @@ func emitShift(a *Asm, here string, op ir.Operation, d, x, y, n, w, count int, s
 		}
 		return
 	}
+	// Combine the adjoining nibbles before swapping. The exclusive OR
+	// selects the low nibble of the high byte and the high nibble of
+	// the low byte without a scratch register or a counted loop.
+	if right && !signed && n == 2 && count == 4 && d != x+1 {
+		a.emit(opMOVAD, x)
+		a.emit(opXRL, x+1)
+		a.emit(opANLI, 15)
+		a.emit(opXRL, x)
+		a.emit(opSWAP_A)
+		a.emit(opMOVDA, d)
+		if w == 2 {
+			a.emit(opMOVAD, x+1)
+			a.emit(opSWAP_A)
+			a.emit(opANLI, 15)
+			a.emit(opMOVDA, d+1)
+		}
+		return
+	}
 	// For unsigned shifts one bit short of a byte boundary, walk
 	// backwards through the surviving lanes. Carry transfers the high
 	// (low for left shifts) bit from the neighboring byte.
@@ -442,6 +461,12 @@ func emitShift(a *Asm, here string, op ir.Operation, d, x, y, n, w, count int, s
 		a.emit(opMOVDA, d)
 		return
 	}
+	// Two logical word steps avoid setting up R0 and copying the
+	// source into a loop counter's working area. Keep overlapping
+	// partial moves on the ordinary low-to-high copy path.
+	if right && !signed && n == 2 && count == 2 && d != x-1 {
+		unroll = true
+	}
 	if unroll && count > 1 {
 		// Propagate carry through every lane until the last iteration.
 		// Only that iteration may discard unused high result bytes.
@@ -464,13 +489,35 @@ func emitShift(a *Asm, here string, op ir.Operation, d, x, y, n, w, count int, s
 		x = d
 		if count < 0 {
 			a.emit(opMOVAD, y)
+			if unroll && !signed && (n == 2 || n == 4) {
+				// MOV direct,direct and MOV direct,#imm preserve A.
+				// Clear only the count bits consumed by whole-byte moves.
+				for bit := 3; 1<<bit < 8*n; bit++ {
+					next := here + ".byte"
+					if bit == 4 {
+						next = here + ".word"
+					}
+					a.jump(opJNB, next, 0xe0+bit)
+					emitShift(a, here, op, d, d, y, n, n, 1<<bit, false, false)
+					a.Label(next)
+				}
+				a.emit(opANLI, 255&^(8*n-8))
+			}
 			a.jump(opJZ, here+".done")
 			a.emit(opMOVDA, 0)
 		} else {
 			a.emit(opMOVRI, 0, count)
 		}
-		if a.shiftCounts != nil && count > 0 {
-			a.shiftCounts[here+".shift"] = count
+		if a.shiftCounts != nil {
+			// Estimate half the legal count range for a variable shift.
+			steps := count
+			if count < 0 {
+				steps = 4 * n
+				if unroll && !signed && (n == 2 || n == 4) {
+					steps = 4
+				}
+			}
+			a.shiftCounts[here+".shift"] = steps
 		}
 		a.Label(here + ".shift")
 	}

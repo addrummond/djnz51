@@ -53,8 +53,19 @@ func (p *Program) speedSites(regions bool) []SpeedSite {
 				continue
 			}
 			switch i.Op {
+			case OpMul:
+				_, cx := constants[i.X]
+				_, cy := constants[i.Y]
+				if f.Temps[i.Dst].Width() == 4 && !cx && !cy {
+					sites = append(sites, SpeedSite{f.Name, "multiply", pc, 0, key})
+				}
 			case OpShr, OpShl:
-				if n := constants[i.Y]; n%8 != 0 && n < uint64(8*f.Temps[i.X].Width()) {
+				n, constant := constants[i.Y]
+				width := f.Temps[i.X].Width()
+				variable := !constant && (width == 2 || width == 4) && (i.Op == OpShl || !f.Temps[i.X].Signed())
+				if variable {
+					sites = append(sites, SpeedSite{f.Name, "variable shift", pc, 0, key})
+				} else if n%8 != 0 && n < uint64(8*width) {
 					sites = append(sites, SpeedSite{f.Name, "shift", pc, 0, key})
 				}
 			case OpCall:
@@ -169,7 +180,14 @@ func (p *Program) ApplySpeed(site SpeedSite) (*Program, []int) {
 	start := pc
 	var body []Inst
 	switch site.Kind {
-	case "shift":
+	case "multiply":
+		if op.Op != OpMul || op.FastMultiply {
+			return nil, nil
+		}
+		f.Code = slices.Clone(f.Code)
+		f.Code[pc].FastMultiply = true
+		return &q, nil
+	case "shift", "variable shift":
 		if (op.Op != OpShr && op.Op != OpShl) || op.FastShift {
 			return nil, nil
 		}

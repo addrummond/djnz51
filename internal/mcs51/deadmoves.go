@@ -277,7 +277,7 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 		case opJMP, opLJMP, opSJMP:
 			target = labels[n.label]
 			v = live[target]
-		case opJC, opJNC, opJZ, opJNZ, opDJNZR0, opDJNZ, opCJNE:
+		case opJC, opJNC, opJZ, opJNZ, opJB, opJNB, opDJNZR0, opDJNZ, opCJNE:
 			target = labels[n.label]
 			v = v.union(live[target])
 		}
@@ -393,7 +393,7 @@ func beforeMove(n *node, v, safe byteSet, bases map[string]int) (byteSet, bool) 
 		read(n.args[0])
 	case opDJNZ, opINC, opDEC, opINCR, opDECR:
 		read(n.args[0])
-	case opMOVCBIT, opCPLBIT, opCLRBIT, opSETBIT, opMOVBITC:
+	case opJB, opJNB, opMOVCBIT, opCPLBIT, opCLRBIT, opSETBIT, opMOVBITC:
 		if b := n.args[0]; b >= 128 {
 			read(b & 0xf8)
 		} else {

@@ -15,6 +15,9 @@ func compact(f ir.Func, start int, leaders []bool, uses []int, loc map[string]pl
 	if end, emit := conditionalSubtract(f, start, leaders, uses, loc, vol); emit != nil {
 		return end, emit
 	}
+	if end, emit := wordOverflow(f, start, leaders, uses, loc, vol); emit != nil {
+		return end, emit
+	}
 	if end, emit := byteOverflow(f, start, leaders, uses, loc); emit != nil {
 		return end, emit
 	}
@@ -377,4 +380,43 @@ func arrayAddress(a *Asm, base, index int) {
 	a.emit(opMOVAD, index)
 	a.emit(opADDI, base)
 	a.emit(opMOVR0A)
+}
+
+// For sum = a + b followed by if (sum < a), the high ADDC already
+// produced the condition. Keep the store, but skip the comparison.
+func wordOverflow(f ir.Func, pc int, leaders []bool, uses []int, loc map[string]place.Location, vol map[string]bool) (int, emitter) {
+	c := f.Code[pc:]
+	if len(c) < 8 || c[2].Op != ir.OpAdd || c[3].Op != ir.OpStore || c[6].Op != ir.OpLt || c[7].Op != ir.OpJz {
+		return 0, nil
+	}
+	x, y, sum, store := c[0], c[1], c[2], c[3]
+	result, operand, test, jump := c[4], c[5], c[6], c[7]
+	for j, i := range c[:7] {
+		if leaders[pc+j+1] {
+			return 0, nil
+		}
+		if j == 3 {
+			continue
+		}
+		if i.Dst < 0 || uses[i.Dst] != 1 {
+			return 0, nil
+		}
+		if j != 2 && j != 6 && (i.Op != ir.OpLoad || f.Temps[i.Dst] != ir.Uint || loc[i.Name].Space != place.DATA || vol[i.Name]) {
+			return 0, nil
+		}
+	}
+	if sum.X != x.Dst || sum.Y != y.Dst || store.X != sum.Dst || result.Name != store.Name ||
+		operand.Name == store.Name || operand.Name != x.Name && operand.Name != y.Name ||
+		test.X != result.Dst || test.Y != operand.Dst || jump.X != test.Dst {
+		return 0, nil
+	}
+	lhs, rhs, dst, target := x.Name, y.Name, store.Name, jump.Target
+	return pc + 7, func(a *Asm, data map[string]int, label func(int) string) {
+		for j, op := range []opcode{opADD, opADDC} {
+			a.emit(opMOVAD, data[lhs]+j)
+			a.emit(op, data[rhs]+j)
+			a.emit(opMOVDA, data[dst]+j)
+		}
+		a.jump(opJNC, label(target))
+	}
 }

@@ -220,7 +220,8 @@ type Inst struct {
 	Volatile     bool          `json:",omitempty"` // Qualification of an access through a pointer.
 	IntToPtr     bool          `json:",omitempty"` // Conversion from integer to pointer breaks address provenance.
 	WideIndex    bool          `json:",omitempty"` // Indexed access or address may use a second offset byte.
-	FastShift    bool          `json:",omitempty"` // Select the unrolled form of this right shift.
+	FastMultiply bool          `json:",omitempty"` // Use byte products for a wide multiply.
+	FastShift    bool          `json:",omitempty"` // Use the faster shift sequence.
 	DepthLimit   bool          `json:",omitempty"` // Constant used by the recursive depth guard.
 	CaseFirst    bool          `json:",omitempty"` // Switch entry jump over the case bodies to the tests.
 	Atomic       *AtomicAccess `json:",omitempty"`

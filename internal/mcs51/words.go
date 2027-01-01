@@ -262,9 +262,13 @@ func wordImmediate(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]boo
 	name, target := x.Name, sink.Target
 	return func(a *Asm, data map[string]int, label func(int) string) {
 		addr := data[name]
+		// A page-aligned threshold cannot borrow from the low lane.
+		// Volatile loads still have to read both bytes in order.
 		a.emit(opCLR)
-		a.emit(opMOVAD, addr)
-		a.emit(opSUBBI, n&255)
+		if n&255 != 0 || volatile[name] {
+			a.emit(opMOVAD, addr)
+			a.emit(opSUBBI, n&255)
+		}
 		a.emit(opMOVAD, addr+1)
 		a.emit(opSUBBI, n>>8)
 		a.jump(branch, label(target))
@@ -353,6 +357,35 @@ func fuseUpdates(f ir.Func, p plan, leaders []bool, volatile map[string]bool) {
 				a.jump(opJNZ, label(test.Target))
 			}
 			p.at[start], p.at[next] = update, branch
+		}
+	}
+}
+
+// Feed the low bit of the next byte directly into a logical word shift.
+// Only direct, nonvolatile loads may change order. Store high first so
+// that an in-place update still reads the original low byte.
+func shiftInBit(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]bool) emitter {
+	if len(e) != 8 || sink.Op != ir.OpStore || volatile[sink.Name] {
+		return nil
+	}
+	x, one, right, upper := e[0], e[1], e[2], e[3]
+	cast, k, left, merge := e[4], e[5], e[6], e[7]
+	if x.Op != ir.OpLoad || f.Temps[x.Dst] != ir.Uint || volatile[x.Name] ||
+		one.Op != ir.OpConst || one.Value != 1 || right.Op != ir.OpShr || right.X != x.Dst || right.Y != one.Dst ||
+		upper.Op != ir.OpLoad || volatile[upper.Name] || f.Temps[upper.Dst] != ir.Byte ||
+		cast.Op != ir.OpConv || cast.X != upper.Dst || f.Temps[cast.Dst] != ir.Uint ||
+		k.Op != ir.OpConst || k.Value != 15 || left.Op != ir.OpShl || left.X != cast.Dst || left.Y != k.Dst ||
+		merge.Op != ir.OpOr || merge.X != right.Dst || merge.Y != left.Dst || sink.X != merge.Dst {
+		return nil
+	}
+	src, hi, dst := x.Name, upper.Name, sink.Name
+	return func(a *Asm, data map[string]int, _ func(int) string) {
+		a.emit(opMOVAD, data[hi])
+		a.emit(opRRC)
+		for j := 1; j >= 0; j-- {
+			a.emit(opMOVAD, data[src]+j)
+			a.emit(opRRC)
+			a.emit(opMOVDA, data[dst]+j)
 		}
 	}
 }

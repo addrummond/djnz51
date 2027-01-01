@@ -24,7 +24,7 @@ func TestCountdownImages(t *testing.T) {
 		if reference == nil {
 			reference = m.out.Image
 		}
-		if !maps.Equal(reference, m.out.Image) || len(m.out.Image) != 24 || !strings.Contains(m.out.Listing, "DF FB ") {
+		if !maps.Equal(reference, m.out.Image) || len(m.out.Image) != 21 || !strings.Contains(m.out.Listing, "DF FB ") {
 			t.Errorf("%s\n%s", loop, m.out.Listing)
 		}
 	}

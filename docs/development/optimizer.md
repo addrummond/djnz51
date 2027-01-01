@@ -52,6 +52,19 @@ the low byte. When both inputs fit in a byte the hardware multiplier
 supplies both result bytes directly. [JPEG block placement](../../benchmarks/jpeg_block.c)
 exercises the word case for both coordinates of an eight-pixel block.
 
+For a wide product by a low mask such as 65535, the backend can
+subtract the input from a shifted copy. Whole-byte shifts only need
+a different choice of source lanes. For a general 32-bit product in
+hot code, the speed search can use ten byte products. Terms starting
+at bit 32 or higher cannot affect the result. This expansion competes
+for the same flash budget as shift unrolling and inlining.
+
+For one hot function with arithmetic and placement choices, the search
+can price up to 32 edits in one linked image. It keeps the group if it
+fits and improves the estimated score. Otherwise it retries placement
+and constant shifts individually. Statement annotations retain separate
+trials and byte budgets.
+
 After placement, an indirect access confined to one RAM space only
 needs the low address byte. Stored pointers, CODE reads and mixed-space
 accesses retain the tag or high byte. The peephole pass can reuse both
@@ -92,6 +105,17 @@ the ratio is in [½, 2), so the result needs at most one right shift
 before rounding, apart from gradual underflow. If the program uses only
 products and quotients, specialization drops the left-shift loop used
 by addition and integer conversions.
+
+## Reset and RAM initialization
+
+Reset falls through to startup when the image has no interrupt vectors
+or trial placement gap. [RAM initialization](../../internal/mcs51/storage.go)
+uses a single loop on EFM8 when the two clear counts fit in eight bits
+and the larger is at most 125% of the smaller. R0 counts down through
+internal RAM while DPTR advances through on-chip XDATA. The shorter
+range can therefore include unused RAM up to the longer count. The loop
+stays within allocatable RAM. Classic targets keep separate loops to
+avoid extra writes on an external bus.
 
 ## Register banks and DATA placement
 
@@ -222,6 +246,15 @@ depth depends on final RAM placement have no fixed size at this stage.
 
 ## Right shifts
 
+For a logical word shift by four, the low byte of the result combines
+two nibbles. The selector uses XOR and a mask to replace the low nibble
+of the low input byte with the low nibble of the high byte, then swaps
+nibbles. A two-bit logical shift can use two straight-line rotate chains.
+For a word `x` and byte `h`, the expression
+`(x >> 1) | ((unsigned)h << 15)` can rotate bit zero of `h` into carry
+and then through the two bytes of `x`. This changes the order of reads,
+so the selector requires nonvolatile direct storage.
+
 When only the low result byte is live and a constant right shift leaves
 fewer than eight bits, the [shift selector](../../internal/mcs51/demand.go)
 reads just the highest source byte. For example, converting a 16-bit
@@ -230,6 +263,11 @@ shifts copy the sign through carry for one or two steps. For larger
 counts the selector biases the signed byte by 128, performs a logical
 shift and subtracts the shifted bias.
 
+For variable logical shifts, a test of bit 3 of the count can select
+a whole-byte move before the rotate loop. A 32-bit shift can also
+move two bytes for bit 4. The speed search estimates half the legal
+count range for the ordinary loop and four rotations after byte moves.
+
 ## Division and remainder
 
 The [8051 backend](../../internal/mcs51/remainder.go) uses bounds on
@@ -237,6 +275,10 @@ nonnegative operands to choose a smaller sequence. A constant power of
 two turns remainder into a mask. If the dividend is below twice the
 minimum divisor, a single subtraction and a borrow test suffice.
 Ordinary byte operands can use the one-byte `DIV AB` instruction.
+This also works on the magnitude of a signed word in −255…255 with a
+positive byte divisor. For example, the difference of two unsigned bytes
+fits this range after integer promotion. Negating the result for negative
+inputs implements truncation toward zero and preserves zero remainders.
 
 For a wider nonnegative dividend divided by a literal power of two,
 the selector skips whole low bytes and shifts the remaining bytes right.
@@ -261,6 +303,23 @@ the low `k` bits are needed, the sign check disappears entirely.
 sample for the whole steps and the fraction left over.
 The [PNG row example](../../benchmarks/png_row.c) uses division by eight
 to round a one-bit row up to a whole number of bytes.
+
+For a variable word divisor the backend consumes the high dividend
+byte first. If the divisor fits a byte, `DIV AB` gives the high quotient
+byte and the initial remainder. Otherwise the high quotient byte is
+zero and the high dividend byte is the remainder. Both paths need only
+eight more shift-and-subtract steps. The backend tests the high divisor
+byte only when the proven magnitude range spans both cases. For
+example, division by 981 skips the hardware divide entirely, while
+division by a signed value in −255…255 uses it without a runtime test.
+
+The [backend selector](../../internal/mcs51/quotient.go) can keep both
+results of a division for adjacent quotient and remainder assignments
+to independent locals, in either order. It checks the wiring of both
+operand expressions, rejects volatile and atomic accesses and excludes
+branches into the window. The first store must leave all input values
+unchanged. Signed division applies the dividend sign to the remainder
+and the XOR of the operand signs to the quotient.
 
 The [division pairing pass](../../internal/ir/divmod.go) tries a single
 loop for a byte conversion of `v % d` followed by `v /= d`, where
