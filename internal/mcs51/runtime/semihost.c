@@ -13,7 +13,13 @@ void __c2_flush(void) {
 
 [[djnz51::putchar]] int __c2_putchar(int c) {
     unsigned char n = __c2_output[0];
-    if (n >= CAPACITY) return -1;
+    // Serialized writers flush a full mailbox before returning. Bound the
+    // index even if another writer interrupts between filling and flushing.
+#if (CAPACITY & (CAPACITY - 1)) == 0
+    n &= CAPACITY - 1;
+#else
+    if (n >= CAPACITY) n = 0;
+#endif
     ++n;
     __c2_output[n] = c;
     __c2_output[0] = n;

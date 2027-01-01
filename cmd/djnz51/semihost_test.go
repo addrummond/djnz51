@@ -111,25 +111,40 @@ func TestSemihosting(t *testing.T) {
 		for a, b := range img {
 			c.Code[a] = b
 		}
-		c.Reset()
-		var got []string
-		for i := 0; int(c.PC) != m.Code["@halt"]; i++ {
-			if i >= 50000 {
-				t.Fatal("did not terminate")
-			}
-			if int(c.PC) == h.Breakpoint {
-				n := int(c.IRAM[h.Length])
-				if n < 1 || n > tc.size {
-					t.Fatal(n)
-				}
-				got = append(got, string(c.IRAM[h.Buffer:h.Buffer+n]))
-			}
-			if err := c.Step(); err != nil {
-				t.Fatal(err)
-			}
+		entry, ok := m.Code["main"]
+		if !ok {
+			t.Fatal("missing main entry")
 		}
-		if !slices.Equal(got, tc.want) || c.IRAM[h.Length] != 0 {
-			t.Fatalf("%d: got %q want %q", tc.size, got, tc.want)
+		for _, initial := range []int{0, tc.size} {
+			c.Reset()
+			initialized := false
+			var got []string
+			for i := 0; int(c.PC) != m.Code["@halt"]; i++ {
+				if i >= 50000 {
+					t.Fatal("did not terminate")
+				}
+				if !initialized && int(c.PC) == entry {
+					// A writer interrupted just before flushing leaves a full
+					// mailbox. The next write must stay inside the payload.
+					if initial != 0 {
+						c.IRAM[h.Length] = byte(initial)
+					}
+					initialized = true
+				}
+				if int(c.PC) == h.Breakpoint {
+					n := int(c.IRAM[h.Length])
+					if n < 1 || n > tc.size {
+						t.Fatal(n)
+					}
+					got = append(got, string(c.IRAM[h.Buffer:h.Buffer+n]))
+				}
+				if err := c.Step(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !initialized || !slices.Equal(got, tc.want) || c.IRAM[h.Length] != 0 {
+				t.Fatalf("capacity %d, initial length %d: got %q want %q", tc.size, initial, got, tc.want)
+			}
 		}
 	}
 	if _, err := probe.LoadSemihostImage(hex, "efm8sb10f4g"); err == nil {
