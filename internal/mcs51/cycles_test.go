@@ -23,6 +23,9 @@ func TestCycleExecution(t *testing.T) {
  U b(U n){if(!n)return 0;return n+fn(n-1);}
  U a(U n){if(!n)return 0;return b(n-1)+n;}`, "a(sample)", []byte{1, 2, 8, 3}, []byte{1, 3, 36, 6}},
 		{"anonymous callback", `typedef U (*Op)(U);U a(U);struct S{union{struct{Op table[1][2];};unsigned long alt;};};struct S s={.table={{a,a}}}; U a(U n){if(!n)return 1;return (*s.table)[n&1](n-1)+n;}`, "a(sample)", []byte{0, 1, 2, 8}, []byte{1, 2, 4, 37}},
+		{"resident caller", `U b(U,U*);
+ [[djnz51::max_depth(3)]] U a(U n,U *p){U x=n;if(!n)return *p;return b(n-1,&x);}
+ U b(U n,U *p){return a(n,p);}`, "a(sample,0)", []byte{1, 2}, []byte{1, 1}},
 		{"alias", `U a(U n,U *p){U x=n;if(!n){*p=42;return 1;} U y=a(n-1,p?p:&x);return x+y;}`, "a(sample,0)", []byte{1, 2, 8, 3}, []byte{43, 44, 71, 46}},
 		{"aggregate", `typedef struct S{U a,b;} S;
  S walk(U n,S *p){S x={n,2};if(!n){p->a=17;return x;} S y=walk(n-1,p?p:&x);x.a+=y.a;return x;}`, "walk(sample,0).a", []byte{1, 2, 8, 3}, []byte{17, 18, 45, 20}},
@@ -197,5 +200,29 @@ func TestLargeRecursionExample(t *testing.T) {
 	at := out.Map.Data["result"]
 	if got := int(cpu.IRAM[at]) | int(cpu.IRAM[at+1])<<8; got != 32896 {
 		t.Fatalf("sum(256)=%d", got)
+	}
+}
+
+func TestTailCycleAcrossUnits(t *testing.T) {
+	const header = `typedef unsigned char U; U even(U); U odd(U);`
+	const main = header + `
+ volatile U command,sample,response;
+ [[djnz51::max_depth(1)]] U even(U n){return n ? odd(n-1) : 1;}
+ void main(void){for(;;){if(command==3)for(;;){}response=even(sample);}}`
+	const other = `
+ U odd(U n){U result;if(n)result=even(n-1);else result=0;return result;}`
+	dev, _ := target.Parse("efm8lb12f64e")
+	for _, budget := range []int{0, 512} {
+		out, err := (buildCache{}).measure([]ir.Unit{
+			{Name: "even.c", Source: []byte(main)},
+			{Name: "odd.c", Source: []byte(header + other)},
+		}, Options{Target: dev, RecursionStack: budget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Map.Recursion) != 0 {
+			t.Fatalf("budget %d: unexpected frames %v", budget, out.Map.Recursion)
+		}
+		runStorage(t, main+other, out, []byte{0, 1, 2, 127, 254, 255}, []byte{1, 0, 1, 0, 1, 0})
 	}
 }

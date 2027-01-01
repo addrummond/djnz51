@@ -517,10 +517,11 @@ compatible signature before calling.
 
 ## Recursion
 
-A direct call immediately returning its result can reuse the current
-activation. djnz51 evaluates all arguments before replacing any parameters,
-so swapping parameters works. The loop has no depth counter or iteration
-limit. A void self-call followed by a return also qualifies.
+A recursive call can reuse the current activation when the caller
+returns the result unchanged. This works for self-calls and calls between
+mutually recursive functions, even across source files. A void call
+followed by a void return also qualifies. djnz51 evaluates all arguments
+before replacing any parameters, so swapping parameters works.
 
 ```c
 #include <stdint.h>
@@ -528,6 +529,26 @@ limit. A void self-call followed by a return also qualifies.
 uint16_t gcd(uint16_t a, uint16_t b) {
     if (!b) return a;
     return gcd(b, a % b);
+}
+```
+
+When every recursive call in a cycle reuses its frame, the cycle runs
+as a loop with no depth counter or iteration limit. For example,
+`even(255)` returns zero with a depth limit of one. The conditional
+expression passes the result of `odd` back unchanged.
+
+```c
+#include <stdint.h>
+
+uint8_t odd(uint8_t n);
+
+[[djnz51::max_depth(1)]] uint8_t even(uint8_t n) {
+    return n ? odd(n - 1) : 1;
+}
+
+uint8_t odd(uint8_t n) {
+    if (!n) return 0;
+    return even(n - 1);
 }
 ```
 
@@ -570,8 +591,9 @@ The smallest explicit `max_depth` on any member governs the entire
 component, including unannotated members. Without annotations the linker
 sizes the reservation automatically. Each call that suspends a member
 adds one level, including calls through resolved callbacks. A tail jump
-does not suspend the caller. A component with resident objects keeps
-the caller alive even at a return statement.
+does not suspend the caller. A caller with resident objects
+such as addressable locals keeps its frame even at a return statement.
+Other members of the same cycle can still reuse their own frames.
 
 For example, both functions here share a depth of nine. Calling
 `a(8)` returns 29. Calling `a(9)` exceeds the bound.

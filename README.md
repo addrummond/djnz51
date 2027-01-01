@@ -65,7 +65,7 @@ To try it without hardware, see [Installation](#installation) and the
   and attribute syntax for compiler-specific annotations.
 - Preemptive [C11 threads](docs/threads.md) and [atomics](docs/interrupts.md#atomics).
 - [Recursion](docs/compiler.md#recursion) with automatic depth limits and
-  tail call optimization for direct self-calls.
+  tail call optimization for both direct and mutual recursion.
 - 24-bit integers (`int24_t` and `uint24_t` in `<stdint.h>`) and [24-, 32- and 48-bit
   floating point](docs/floating-point.md).
 

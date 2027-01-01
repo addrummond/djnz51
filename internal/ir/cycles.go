@@ -203,13 +203,14 @@ func argumentSlot(name string, k int) string { return fmt.Sprintf("@cycle.arg.%s
 
 type cycleBuilder struct {
 	recursion
-	bodies   map[string]Func
-	names    []string
-	stack    *Object
-	sp, base string
-	resident int
-	offsets  map[string]int
-	xram     bool
+	bodies      map[string]Func
+	names       []string
+	stack       *Object
+	sp, base    string
+	resident    int
+	hasResident map[string]bool
+	offsets     map[string]int
+	xram        bool
 }
 
 func (r *cycleBuilder) load(name string, t Type, line int) int {
@@ -424,6 +425,7 @@ func (r *cycleBuilder) build(root string, pools map[string]*Object) error {
 func (r *cycleBuilder) layout() (map[Type]string, bool) {
 	f := r.fn
 	r.offsets = map[string]int{}
+	r.hasResident = map[string]bool{}
 	results := map[Type]string{}
 	volatile := false
 	for _, name := range r.names {
@@ -453,6 +455,7 @@ func (r *cycleBuilder) layout() (map[Type]string, bool) {
 				n += v.Type.Width()
 			}
 		}
+		r.hasResident[name] = n != 0
 		r.resident = max(r.resident, n)
 		for _, v := range b.Locals {
 			if _, ok := r.offsets[v.Name]; ok {
@@ -472,8 +475,9 @@ func (r *cycleBuilder) layout() (map[Type]string, bool) {
 }
 
 func (r *cycleBuilder) tail(b Func, pc int) bool {
-	// Any exposed local might still be accessed through an argument.
-	return r.resident == 0 && pc+1 < len(b.Code) && b.Code[pc+1].Op == OpRet && b.Code[pc+1].X == b.Code[pc].Dst
+	// Only the caller's resident objects are at risk of being overwritten.
+	// Ancestors keep their own areas below the current frame.
+	return !r.hasResident[b.Name] && pc+1 < len(b.Code) && b.Code[pc+1].Op == OpRet && b.Code[pc+1].X == b.Code[pc].Dst
 }
 
 func (r *cycleBuilder) continuations() []continuation {

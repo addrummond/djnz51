@@ -1429,6 +1429,13 @@ Within one candidate, the compiler reuses instruction selection and the
 allocated frames when the selector's view of all locations and the end
 of direct storage match. It still checks the new stack and XDATA limits.
 
+Before recursion lowering, [tail call analysis](../../internal/ir/tail.go)
+follows a call result through forward jumps, private scalar copies and
+integer conversions that preserve every result bit. It puts the return
+next to the call while keeping shared return paths intact. Outside
+recursive components the [backend](../../internal/mcs51/tails.go) can
+replace a machine call followed by a return with a jump.
+
 [Direct scalar recursion](../../internal/ir/recursion.go) can use a
 loop with separate save arrays. [Component lowering](../../internal/ir/cycles.go)
 handles the general case. The first reachability walk detects back edges
@@ -1440,6 +1447,9 @@ Each external entry into a component gets a merged body with its
 original parameter and result convention. A branch boundary after a
 suspending call forces temporary lifetime repair before the liveness
 walk. All arguments are evaluated before any parameter is replaced.
+A tail call from a member without resident objects jumps directly to
+the next body. It reuses the current resident area even when another
+member needs space there. Suspended ancestors keep their own areas.
 Return paths store results by type. A continuation restores the live
 scalars before consuming its result. Internal jumps leave an acyclic
 machine call graph for the hardware stack analysis.

@@ -131,3 +131,35 @@ func TestResolvedCycles(t *testing.T) {
 		}
 	}
 }
+
+func TestTailReturnForwarding(t *testing.T) {
+	p := mustParseIR(t, `
+ volatile unsigned observed;
+ [[djnz51::max_depth(1)]] unsigned loop(unsigned n){
+   return n ? loop(n-1) : 513;
+ }
+ unsigned narrow(unsigned n){
+   if(!n)return 513;
+   unsigned char x=narrow(n-1);
+   return x;
+ }
+ unsigned publish(unsigned n){
+   if(!n)return 513;
+   observed=publish(n-1);
+   return observed;
+ }
+ void main(){loop(8);narrow(1);publish(1);}`)
+	m := newMachine(p)
+	for _, tc := range []struct {
+		name    string
+		n, want uint64
+	}{{"loop", 8, 513}, {"narrow", 1, 1}, {"publish", 1, 513}} {
+		m.budget = 10000
+		if got, err := m.run(tc.name, tc.n); err != nil || got != tc.want {
+			t.Errorf("%s(%d) = %d, %v, want %d", tc.name, tc.n, got, err, tc.want)
+		}
+	}
+	if m.mem["observed"] != 513 {
+		t.Fatal(m.mem)
+	}
+}

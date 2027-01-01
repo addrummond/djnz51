@@ -211,7 +211,8 @@ and [variadic calls](facilities.md#variadic-functions) have separate slots.
 The practical limit depends on how many values need RAM at the same time.
 The compiler can remove unused argument slots while preserving side effects.
 
-djnz51 turns simple tail recursion into a loop. For other supported
+djnz51 can turn both direct and mutual tail recursion into loops.
+For other supported
 [recursive calls](compiler.md#recursion), check the depth in the
 map or HTML listing. It can change between builds. Set
 `[[djnz51::max_depth(N)]]` on the definition to fix the limit, including

@@ -1330,6 +1330,7 @@ func (p *lowerer) lowerFunction(f checkedFunction) {
 	}
 	p.emit(Inst{Op: OpRet, X: result, Line: f.end.Line})
 	p.placeDispatch()
+	p.fn.forwardTailReturns()
 	if err := p.fn.trim(); err != nil {
 		p.errors.report(d.pos, "%s", err)
 		return
