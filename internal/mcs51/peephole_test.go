@@ -390,3 +390,28 @@ func BenchmarkRegisterSweep(b *testing.B) {
 		b.Fatal(len(a.nodes))
 	}
 }
+
+func TestSubtractZero(t *testing.T) {
+	for _, tc := range []struct {
+		clear bool
+		next  string
+		first opcode
+	}{
+		{true, "RLC", opCLR}, {true, "CLR", opCLR}, {false, "RLC", opSUBBI},
+	} {
+		var a Asm
+		if tc.clear {
+			a.Emit("CLR")
+		}
+		a.Emit("SUBBI", 0)
+		a.Emit(tc.next)
+		peephole(&a)
+		want := 2
+		if tc.clear && tc.next == "CLR" {
+			want = 1
+		}
+		if a.nodes[0].op != tc.first || len(a.nodes) != want {
+			t.Fatal(a.nodes)
+		}
+	}
+}

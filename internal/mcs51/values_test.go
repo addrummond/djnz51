@@ -55,3 +55,77 @@ func TestValueEntryBarriers(t *testing.T) {
 		}
 	}
 }
+
+func TestForwardDPTR(t *testing.T) {
+	for _, tc := range []struct {
+		op   string
+		want opcode
+	}{
+		{"same", opINCDPTR}, {"different", opMOVDPTR}, {"return", opINCDPTR}, {"backedge", opMOVDPTR}, {"call", opMOVDPTR}, {"symbol", opMOVDPTR}, {"write", opMOVDPTR},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			a := Asm{extended: true}
+			a.Emit("MOVDPTR", 255)
+			a.Jump("JC", "next")
+			switch tc.op {
+			case "different":
+				a.Emit("MOVDPTR", 256)
+			case "return":
+				a.Jump("LCALL", "fail")
+				a.Emit("RET")
+				a.nodes[len(a.nodes)-1].localCode = true
+			case "call":
+				a.Jump("LCALL", "fn")
+			case "symbol":
+				a.Jump("MOVDPTR", "array")
+			case "write":
+				a.Emit("MOVDI", 0x83, 2)
+			}
+			a.Label("next")
+			pos := len(a.nodes)
+			a.Emit("MOVDPTR", 256)
+			if tc.op == "backedge" {
+				a.Jump("JNZ", "next")
+			}
+			reuseCopies(&a, byteSet{255})
+			if a.nodes[pos].op != tc.want {
+				t.Fatal(a.nodes)
+			}
+		})
+	}
+}
+
+func TestPartialByteRotates(t *testing.T) {
+	for _, barrier := range []bool{false, true} {
+		var a Asm
+		a.Emit("MOVRI", 2, 0)
+		a.Emit("MOVRI", 3, 0)
+		for range 9 {
+			a.Emit("MOVAR", 2)
+			a.Emit("RLC")
+			a.Emit("MOVRA", 2)
+			if barrier {
+				a.Emit("CPLC")
+			}
+			a.Emit("MOVAR", 3)
+			a.Emit("RLC")
+			a.Emit("MOVRA", 3)
+		}
+		safe := byteSet{255}
+		safe.include(acc)
+		reuseCopies(&a, safe)
+		count := 0
+		for _, n := range a.nodes {
+			if n.op == opRLC {
+				count++
+			}
+		}
+		want := 10
+		if barrier {
+			want = 18
+		}
+		if count != want {
+			t.Fatalf("barrier %v: got %d rotates want %d", barrier, count, want)
+		}
+	}
+}

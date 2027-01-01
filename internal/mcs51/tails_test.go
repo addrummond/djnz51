@@ -97,3 +97,39 @@ func TestTailCallTarget(t *testing.T) {
 		t.Fatal(err, lst)
 	}
 }
+
+func TestShareGuardedTail(t *testing.T) {
+	for _, tc := range []string{"local", "cold", "other", "far", "entry", "fallthrough"} {
+		t.Run(tc, func(t *testing.T) {
+			var a Asm
+			a.sourceLabel("first")
+			a.Jump("LCALL", "exit")
+			a.Emit("RET")
+			if tc == "far" {
+				for range 128 {
+					a.Emit("NOP")
+				}
+			}
+			a.Jump("JNC", "continue")
+			a.sourceLabel("second")
+			target := "exit"
+			if tc == "other" {
+				target = "other"
+			}
+			a.Jump("LCALL", target)
+			a.nodes[len(a.nodes)-1].localCode = tc != "cold"
+			a.Emit("RET")
+			if tc == "fallthrough" {
+				a.Emit("NOP")
+			}
+			a.Label("continue")
+			a.Emit("RET")
+			targets := map[string]bool{"continue": true, "second": tc == "entry"}
+			nodes := tailCalls(a.nodes, targets)
+			shared := nodes[2].op == opJC && nodes[2].label == "first" && targets["first"]
+			if shared != (tc == "local") {
+				t.Fatal(nodes)
+			}
+		})
+	}
+}

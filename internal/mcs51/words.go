@@ -267,12 +267,13 @@ func wordImmediate(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]boo
 		return nil
 	}
 	name, target := x.Name, sink.Target
+	readLow := n&255 != 0 || volatile[name]
 	return func(a *Asm, data map[string]int, label func(int) string) {
 		addr := data[name]
 		// A page-aligned threshold cannot borrow from the low lane.
 		// Volatile loads still have to read both bytes in order.
 		a.emit(opCLR)
-		if n&255 != 0 || volatile[name] {
+		if readLow {
 			a.emit(opMOVAD, addr)
 			a.emit(opSUBBI, n&255)
 		}

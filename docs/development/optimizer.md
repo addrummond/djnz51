@@ -203,6 +203,11 @@ uses the following forms for two XDATA arrays.
 * For other crossings, add the displacement to DPTR and then add the
   reverse displacement plus one. B holds the byte during address arithmetic.
 
+For successive constant XDATA addresses, the backend can replace a
+reload with `INC DPTR`, including across a page boundary. A forward
+join retains the address only when both DPL and DPH agree on every
+incoming path. A call, unknown write or back edge invalidates it.
+
 The selected loops use one DPTR. None of the target profiles provides
 a second DPTR or automatic pointer updates. Run `TestXDataCopy` and
 `TestXDataMemcpy` in `internal/mcs51` for linked simulator probes.
@@ -262,6 +267,13 @@ bytes this includes comparing a sum or difference cast back to a byte.
 The cast keeps the low byte in A. A guard such as `if (x < y) return;`
 can supply both `x - y` in A and a clear carry on the continuing edge.
 Reuse requires unchanged nonvolatile operands and a single incoming edge.
+
+[Value numbering](../../internal/mcs51/values.go) tracks the last byte
+built by rotating bits into zero. Until eight bits have entered the low
+byte, a rotate leaves carry clear. An immediately following rotate of
+a known zero high byte then leaves both A and carry unchanged. A join
+can preserve the partially filled byte through its value ID, but the
+carry proof ends at any branch target.
 
 When only one byte of a shifted intermediate is needed, the selector
 can extract it from two adjacent bytes. For offsets of two through six
@@ -1584,6 +1596,10 @@ integer conversions that preserve every result bit. It puts the return
 next to the call while keeping shared return paths intact. Outside
 recursive components the [backend](../../internal/mcs51/tails.go) can
 replace a machine call followed by a return with a jump.
+In a hot local-code trial, repeated guarded tail calls to the same
+function can branch to one nearby jump. The continuing path falls
+through. The returning path contributes no values to the join, so the
+compiler can retain registers from the guard across that exit.
 
 [Direct scalar recursion](../../internal/ir/recursion.go) can use a
 loop with separate save arrays. [Component lowering](../../internal/ir/cycles.go)

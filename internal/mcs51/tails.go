@@ -10,6 +10,7 @@ import (
 // labels between the call and RET stay at the jump, like a fused operation.
 func tailCalls(nodes []node, targets map[string]bool) []node {
 	out := nodes[:0]
+	last := -1
 	for i := 0; i < len(nodes); i++ {
 		n := nodes[i]
 		if n.op == opLCALL {
@@ -21,6 +22,10 @@ func tailCalls(nodes []node, targets map[string]bool) []node {
 				out = append(out, nodes[i+1:j]...)
 				n.op = opJMP
 				i = j
+				if n.localCode && last > 0 && out[last].label == n.label && shareExit(out, last, nodes[j+1:], targets) {
+					continue
+				}
+				last = len(out)
 			}
 		}
 		out = append(out, n)
@@ -133,4 +138,53 @@ func foldTails(a *Asm, hot hotSet) {
 		out.nodes = append(out.nodes, n)
 	}
 	a.replaceNodes(out.nodes)
+}
+
+// Invert a guard around a tail call so the common path falls through.
+// The taken edge can use a nearby jump to the same callee. Only the
+// guard may enter this tail, and both jumps must be in the same routine.
+func shareExit(out []node, last int, rest []node, targets map[string]bool) bool {
+	entry := out[last-1]
+	if entry.kind != labelNode || !entry.marker {
+		return false
+	}
+	j := len(out) - 1
+	for j > last && out[j].kind == labelNode {
+		if targets[out[j].label] || !out[j].marker {
+			return false
+		}
+		j--
+	}
+	guard := &out[j]
+	inv := inverseBranch(guard.op)
+	if inv == opNone || guard.inline() != nil {
+		return false
+	}
+	for _, n := range rest {
+		if n.kind != labelNode {
+			return false
+		}
+		if n.label != guard.label {
+			continue
+		}
+		// Allow a little room for branch relaxation.
+		distance := 0
+		for k := j; k >= last; k-- {
+			v := &out[k]
+			if v.kind == labelNode {
+				if strings.HasPrefix(v.label, "@end.") {
+					return false
+				}
+				continue
+			}
+			distance += v.width()
+			if v.kind != instructionNode || distance > 120 {
+				return false
+			}
+		}
+		guard.op, guard.label, guard.caseTest = inv, entry.label, false
+		targets[entry.label] = true
+		return true
+	}
+	return false
 }
