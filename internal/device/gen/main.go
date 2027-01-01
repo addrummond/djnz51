@@ -11,7 +11,7 @@ import (
 
 func main() {
 	generate("efm8sb1", device.Registers, device.Vectors)
-	generate("efm8bb3", device.LB1.Registers, device.LB1.Vectors)
+	generate("efm8bb3", device.BB3Registers(), device.LB1.Vectors)
 	generate("efm8lb1", device.LB1.Registers, device.LB1.Vectors)
 	generate("efm8ub2", device.UB2.Registers, device.UB2.Vectors)
 	generate("efm8ub1", device.UB1.Registers, device.UB1.Vectors)
@@ -31,6 +31,18 @@ func generate(name string, registers []device.Register, vectors []device.Vector)
 `, family, name)
 	for _, v := range vectors {
 		emit("#define %s_VECTOR %d", v.Name, v.Number)
+		if name == "efm8bb3" {
+			irq := v.Name
+			switch irq {
+			case "PORT_MATCH":
+				irq = "PMATCH"
+			case "ADC0_WINDOW":
+				irq = "ADC0WC"
+			case "ADC0":
+				irq = "ADC0EOC"
+			}
+			emit("#define %s_IRQn %s_VECTOR", irq, v.Name)
+		}
 	}
 	qualifier := func(ro bool) string {
 		if ro {
@@ -53,9 +65,28 @@ func generate(name string, registers []device.Register, vectors []device.Vector)
 				emit("#define %s_PAGE 0x%s", r.Name, r.Page)
 			}
 		}
+		if name == "efm8bb3" {
+			if r.Address%8 == 0 {
+				emit("#define SFR_%s 0x%02X", r.Name, r.Address)
+			}
+			if word := device.BB3Words[r.Name]; word != "" {
+				emit("[[djnz51::sfr(0x%02X)]] volatile uint16_t %s;", r.Address, word)
+				if r.Page != "all" {
+					emit("#define %s_PAGE %s_PAGE", word, r.Name)
+				}
+			}
+		}
 		for _, f := range r.Fields {
 			if bit := r.BitName(f); bit != "" {
 				emit("[[djnz51::sbit(%s, %d)]] %svolatile bool %s;", r.Name, f.Shift(), qualifier(f.Access == "R"), bit)
+				if alias := r.Name + "_" + f.Name; name == "efm8bb3" && alias != bit {
+					emit("#define %s %s", alias, bit)
+				}
+			} else if name == "efm8bb3" && r.Address%8 == 0 {
+				// Multi-bit fields also expose individually addressable bits.
+				for mask, i := f.Mask>>f.Shift(), 0; mask != 0; mask, i = mask>>1, i+1 {
+					emit("[[djnz51::sbit(%s, %d)]] %svolatile bool %s_%s%d;", r.Name, f.Shift()+i, qualifier(f.Access == "R"), r.Name, f.Name, i)
+				}
 			}
 			prefix := r.Name + "_" + f.Name + "__"
 			emit("#define %sBMASK 0x%02X", prefix, f.Mask)
@@ -67,6 +98,24 @@ func generate(name string, registers []device.Register, vectors []device.Vector)
 				emit("#define %s%s 0x%02X", prefix, v.Name, v.Code<<f.Shift())
 			}
 		}
+	}
+	if name == "efm8bb3" {
+		emit("")
+		emit("#define LEGACY_PAGE 0x00")
+		emit("#define PG2_PAGE 0x10")
+		emit("#define PG3_PAGE 0x20")
+		emit("#define PG4_PAGE 0x30")
+		emit("#define _XPAGE EMI0CN")
+		// Keep the common core spellings alongside BB3 field names.
+		for _, pair := range [][2]string{{"PSW_P", "PSW_PARITY"}, {"SCON0_S0MODE", "SCON0_SMODE"}} {
+			for _, suffix := range []string{"", "__BMASK", "__SHIFT"} {
+				emit("#define %s%s %s%s", pair[0], suffix, pair[1], suffix)
+			}
+		}
+		emit("#define PSW_RS0__BMASK 0x08")
+		emit("#define PSW_RS0__SHIFT 3")
+		emit("#define PSW_RS1__BMASK 0x10")
+		emit("#define PSW_RS1__SHIFT 4")
 	}
 	emit("#endif")
 	if err := os.WriteFile("../cpp/include/"+name+".h", []byte(h.String()), 0644); err != nil {

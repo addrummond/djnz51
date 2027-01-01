@@ -7,15 +7,15 @@
 static void start_clock(void) {
     WDTCN = 0xde;
     WDTCN = 0xad;
-    CLKSEL = 0;
-    CLKSEL = 0;
-    while (!(CLKSEL & 0x80)) {}
-    SFRPAGE = 0x10;
-    PFE0CN = 0x10;
-    SFRPAGE = 0;
-    CLKSEL = 3;
-    CLKSEL = 3;
-    while (!(CLKSEL & 0x80)) {}
+    CLKSEL = CLKSEL_CLKSL__HFOSC0;
+    CLKSEL = CLKSEL_CLKSL__HFOSC0;
+    while (!(CLKSEL & CLKSEL_DIVRDY__BMASK)) {}
+    SFRPAGE = PFE0CN_PAGE;
+    PFE0CN = PFE0CN_FLRT__SYSCLK_BELOW_50_MHZ;
+    SFRPAGE = LEGACY_PAGE;
+    CLKSEL = CLKSEL_CLKSL__HFOSC1;
+    CLKSEL = CLKSEL_CLKSL__HFOSC1;
+    while (!(CLKSEL & CLKSEL_DIVRDY__BMASK)) {}
 }
 
 #endif

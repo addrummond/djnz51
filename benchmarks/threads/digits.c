@@ -37,28 +37,22 @@ _Thread_local char sum[17];
 inline void start_peripherals(void) {
     start_clock();
 #ifdef __DJNZ51_SEMIHOSTING
-    CKCON0 = 0x10; // Timer 2 uses SYSCLK.
-#elif defined(__EFM8BB3__)
-    P0MDOUT |= 0x10;
-    P2_2 = 1;
-    P2MDOUT |= 4; // VCOM enable
-    XBR0 = 1;
-    XBR2 = 0x40;
-    SCON0 = 0x40;
-    TMOD = 0x20;
-    CKCON0 = 0x18;
-    TH1 = TL1 = 256 - 213; // UART0 baud = SYSCLK / (2 * 213)
-    TCON_TR1 = 1;
-#elif defined(__EFM8SB1__)
-    // UART0 TX only. Timer 1 divides the 24.5 MHz clock by 106,
-    // then UART0 divides by two for approximately 115200 baud.
+    CKCON0 = CKCON0_T2ML__SYSCLK;
+#else
     P0MDOUT |= P0MDOUT_B4__PUSH_PULL;
+#ifdef __EFM8BB3__
+    // Enable the SLSTK2022A virtual COM port.
+    P2_2 = 1;
+    P2MDOUT |= P2MDOUT_B2__PUSH_PULL;
+#endif
     XBR0 = XBR0_URT0E__ENABLED;
     XBR2 = XBR2_XBARE__ENABLED;
-    SCON0 = 0x40;
+    SCON0 = 0x40; // 8-bit TX only, reserved bit 6 must be set.
     TMOD = TMOD_T1M__MODE2;
-    CKCON0 = CKCON0_T1M__SYSCLK | 0x10; // Both timers use SYSCLK.
-    TH1 = TL1 = 0x96;
+    CKCON0 = CKCON0_T1M__SYSCLK | CKCON0_T2ML__SYSCLK;
+    // UART0 divides Timer 1 overflows by two. Round to the nearest count.
+    const unsigned divisor = (SYSCLK_HZ + 115200UL) / (2 * 115200UL);
+    TH1 = TL1 = 256 - divisor;
     TCON_TR1 = 1;
 #endif
 }
@@ -67,26 +61,14 @@ inline void start_tick_timer(void) {
     const unsigned reload = 65536UL - SYSCLK_HZ / djnz51_tick_hz;
     TMR2H = TMR2RLH = reload >> 8;
     TMR2L = TMR2RLL = reload & 255;
-#ifdef __EFM8BB3__
-    TMR2CN0 = 4;
-#elif defined(__EFM8SB1__)
     TMR2CN0_TR2 = 1;
-#endif
-    IE = 0xa0; // Enable Timer 2 interrupts and global interrupts.
-}
-
-inline void clear_tick_flag(void) {
-#ifdef __EFM8BB3__
-    TMR2CN0 &= 0x7f;
-#elif defined(__EFM8SB1__)
-    TMR2CN0_TF2H = 0;
-#endif
+    IE = IE_EA__ENABLED | IE_ET2__ENABLED;
 }
 
 // Each Timer 2 overflow supplies one scheduler tick. Clear the interrupt
 // flag before the scheduler can switch to the other thread.
 [[djnz51::interrupt(TIMER2_VECTOR)]] void tick(void) {
-    clear_tick_flag();
+    TMR2CN0_TF2H = 0;
     djnz51_scheduler_tick();
 }
 
@@ -137,12 +119,13 @@ void print_result(const char *name, unsigned char places) {
     sum[places + 1] = 0;
     mtx_lock(&console);
     // Slots 0 and 1 share the console mutex and both progress counters.
-    unsigned char self = thrd_current();
-    while (places > printed[1 - self] + 2)
+    unsigned char current_thread = thrd_current();
+    unsigned char other_thread = 1 - current_thread;
+    while (places > printed[other_thread] + 2)
         cnd_wait(&progress, &console);
     printf("%s %c.%s\r\n", name, sum[0], &sum[1]);
-    printed[self] = places;
-    if (places == max_places && printed[1 - self] == max_places)
+    printed[current_thread] = places;
+    if (places == max_places && printed[other_thread] == max_places)
         puts("Done.\r");
     cnd_signal(&progress);
     mtx_unlock(&console);

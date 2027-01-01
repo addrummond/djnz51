@@ -95,6 +95,9 @@ func (p Profile) PagedFamily() *device.Family {
 	return nil
 }
 func (p Profile) Registers() []device.Register {
+	if p.Name == "efm8bb31f64g" {
+		return device.BB3Registers()
+	}
 	if f := p.PagedFamily(); f != nil {
 		return f.Registers
 	}

@@ -68,8 +68,19 @@ func TestPagedDeviceHeaders(t *testing.T) {
  #if !__EFM8BB31F64G__ || !__EFM8BB3__ || !__DJNZ51_FAR_POINTERS__ || defined(__EFM8LB1__)
  #error wrong target
  #endif
+ _Static_assert(CKCON0_T2ML__SYSCLK == 0x10 && TMOD_T1M__MODE2 == 0x20, "timers");
+ _Static_assert(ADC0CN0_ADGN__GAIN_0P5 == 4 && SPI0CN0_NSSMD__FMASK == 12, "fields");
+ _Static_assert(TMR2RL_PAGE == LEGACY_PAGE && PFE0CN_PAGE == PG2_PAGE, "pages");
+ _Static_assert(SFR_TMR2CN0 == 0xc8 && ADC0EOC_IRQn == ADC0_VECTOR, "aliases");
  [[djnz51::interrupt(TIMER5_VECTOR)]] void tick(void){ P1_6 = true; }
- void main(void){ P1MDOUT |= 0x70; P2_2 = true; }`},
+ void main(void){
+    P1MDOUT |= P1MDOUT_B4__PUSH_PULL;
+    P2_B2 = true;
+    TMR2RL = 0x1234;
+    TMR2CN0_TR2 = 1;
+    TMR2CN0_TF2H = 0;
+    SPI0CN0_NSSMD1 = 1;
+ }`},
 		{"efm8lb12f64e", `
  #if !__EFM8LB12F64E__ || !__EFM8LB1__ || !__CIP51__
  #error wrong target
@@ -87,8 +98,20 @@ func TestPagedDeviceHeaders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if tc.name == "efm8bb3" {
+			for name, addr := range map[string]int{"TMR2CN0_TR2": 0xca, "TMR2CN0_TF2H": 0xcf, "TMR2RL": 0xca, "SPI0CN0_NSSMD1": 0xfb} {
+				if int(out.Map.Locations[name].Address) != addr {
+					t.Fatal(name, out.Map.Locations[name])
+				}
+			}
+		}
 		if out.Image[0x93] != 2 || out.Map.Target.PriorityLevels() != 4 {
 			t.Fatal(tc.name, out.Listing)
+		}
+	}
+	for _, name := range []string{"DEVICEID", "SCON0_RI"} {
+		if _, err := compile("efm8bb3", "void main(void){"+name+"=0;}"); err == nil || !strings.Contains(err.Error(), "const") {
+			t.Fatal(name, err)
 		}
 	}
 	for _, tc := range []struct{ name, vector string }{{"efm8sb1", "13"}, {"efm8sb1", "18"}, {"efm8lb1", "20"}, {"efm8ub1", "21"}} {

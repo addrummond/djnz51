@@ -52,7 +52,9 @@ These are sample measurements for the normal `classic` layout. Rerun the benchma
 ## Peripheral data
 
 [The BB3/LB1, UB1 and UB2 tables](../../internal/device/paged.go) describe page aliases,
-direct registers and vectors. [The SB1 tables](../../internal/device/efm8sb1.go) contain hardware facts
+direct registers and vectors. [The BB3 tables](../../internal/device/efm8bb3.go)
+add reset values, field encodings, access modes and word bindings to the
+shared address map. [The SB1 tables](../../internal/device/efm8sb1.go) contain hardware facts
 derived independently from the register index in chapter 3, interrupt table
 in chapter 6 and individual peripheral chapters. They contain no vendor header
 code. Field values are unshifted in Go. The generator shifts them for C.

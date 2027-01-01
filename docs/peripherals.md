@@ -28,15 +28,26 @@ before relying on a register to change automatically.
 
 ## Busy Bee, Laser Bee and Universal Bee
 
-The [BB3 header](../internal/cpp/include/efm8bb3.h), [LB1 header](../internal/cpp/include/efm8lb1.h),
+The [BB3 header](../internal/cpp/include/efm8bb3.h) covers 231 byte registers,
+20 word bindings, 174 addressable bits and 20 interrupt vectors. The
+[BB3 manual](https://www.silabs.com/documents/public/reference-manuals/efm8bb3-rm.pdf)
+describes the 812 fields. Masks, shifts and named values use the same
+conventions as the SB1. For example, `TMR2CN0_TR2 = 1;` starts Timer 2
+on either device. On the BB3, select page 0x00 or 0x10 first.
+
+Read-only registers and bits are `const volatile`. For example, BB3
+hardware clears `SCON0_RI` when the receive FIFO empties. A word binding
+such as `TMR2RL` accesses two bytes. Use the individual byte bindings
+when the peripheral requires a particular access order.
+
+The [LB1 header](../internal/cpp/include/efm8lb1.h),
 [UB1 header](../internal/cpp/include/efm8ub1.h) and
 [UB2 header](../internal/cpp/include/efm8ub2.h) provide direct SFRs,
 interrupt vectors, GPIO bits and selected core bit names. These family
 headers cover the register index across variants. Check peripheral and
 pin availability on your part before use. For example, LB10 has no DAC.
 The headers omit most peripheral field constants and access qualifiers.
-Consult the [BB3 manual](https://www.silabs.com/documents/public/reference-manuals/efm8bb3-rm.pdf),
-[LB1 manual](https://www.silabs.com/documents/public/reference-manuals/efm8lb1-rm.pdf),
+Consult the [LB1 manual](https://www.silabs.com/documents/public/reference-manuals/efm8lb1-rm.pdf),
 [UB1 manual](https://www.silabs.com/documents/public/reference-manuals/efm8ub1-rm.pdf)
 or [UB2 manual](https://www.silabs.com/documents/public/reference-manuals/efm8ub2-rm.pdf)
 for access permissions, field encodings and multi-byte write order.
