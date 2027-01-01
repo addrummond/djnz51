@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -14,6 +15,8 @@ concurrency: digits-pages
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
     timeout-minutes: 10
     environment:
       name: github-pages
@@ -42,5 +45,23 @@ jobs:
           djnz51 -target efm8sb10f8g -max-threads 2 -semihosting -html -o digits.hex benchmarks/threads/digits.c
           install -Dm644 digits.hex.html _site/index.html
       - uses: actions/upload-pages-artifact@v5
+        with:
+          name: ${{ env.PAGES_ARTIFACT }}
+      # deploy-pages looks up the upload by name as soon as it starts.
+      - name: Wait for the Pages artifact to appear in the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..12}; do
+            if env -u GITHUB_TOKEN gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              -f name="$PAGES_ARTIFACT" --method GET --jq '.total_count' | grep -qx 1; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Expected one artifact named $PAGES_ARTIFACT"
+          exit 1
       - uses: actions/deploy-pages@v5
         id: deploy
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}
