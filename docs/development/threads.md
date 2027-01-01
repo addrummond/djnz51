@@ -24,7 +24,7 @@ page state, handler count and maximum SP. `TestThreadClock` uses a fixed
 24,500-clock grid and delays the first service until three overflows have
 coalesced. Seven overflows deliver five ticks with no accumulated phase
 shift. The five-tick quantum expires once. A tick inside the slice takes
-99 simulated clocks in this three-slot fixture.
+89 simulated clocks in this three-slot fixture.
 
 `TestThreadTimingImage` compares the entire linked image of a timer
 reload calculated from a tick rate defined in another file with the
@@ -65,8 +65,26 @@ still follows the usual calling convention. The linker omits private
 join results and waiter records when no join is reachable, and omits
 detach flags when no detach is reachable.
 
+Placement checks the unused tail of upper
+IDATA after ordinary allocation. Each worker needs its own call depth
+plus the switch, helper and interrupt allowances. Main keeps the full
+stack reservation. The fit check takes linear time in the slot count
+and adds no search candidates. A successful fit replaces each XDATA
+stack length and payload with the absolute SP. The dispatcher changes
+SP in one instruction, so an interrupt always runs on a complete stack.
+A fresh worker starts at its own empty SP even when reusing a slot.
+
+`TestThreadSwitches` covers three slots and slot reuse.
+`TestThreadInterruptWindows` injects interrupts across recursive switches
+with both layouts. `TestThreadResidentFallback` checks an exact fit and
+a one-byte shortfall. `TestThreadPrivateWindow` checks the sixteen-slot
+case that requires swapping.
+`TestThreadContention` checks that two waiting producers split twelve
+signals evenly and that relocking a mutex before a waiter runs does
+not give that waiter priority over a second blocked slot.
+
 With two slots the scheduler reserves one XDATA buffer sized for the
-larger image. On a switch, each byte passes through `MOVX A,@DPTR`,
+larger image. When swapping stacks, each byte passes through `MOVX A,@DPTR`,
 `XCH A,@R0` and `MOVX @DPTR,A`. The dispatcher stores the outgoing
 length and exchanges the larger of the two live stack lengths. It raises
 SP before writing a longer incoming stack and lowers SP only after
@@ -114,7 +132,9 @@ that forces the permanent-frame layout.
 
 ## Timing probes
 
-`TestThreadLatency` uses two synthetic equal-depth stacks and a single
+`TestThreadLatency` links the token example with
+[reserve.c](../../internal/mcs51/testdata/threads/reserve.c) to force
+stack swapping. It uses two synthetic equal-depth stacks and a single
 XDATA buffer, polling both priority levels at every instruction boundary.
 Values are simulated CIP-51 clocks. Entry latency includes interrupt
 acceptance. These are bounds for this probe, not for arbitrary C handlers.
@@ -127,20 +147,22 @@ interrupts throughout the transfers.
 
 | Live bytes per image | Default clocks | Fast clocks | Longest masked interval | Equal priority entry | Higher priority entry |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16 | 396 | 379 | 33 | 92 | 43 |
-| 17 | 409 | 393 | 33 | 92 | 43 |
-| 32 | 604 | 563 | 33 | 92 | 43 |
-| 63 | 1007 | 922 | 33 | 92 | 43 |
-| 64 | 1020 | 931 | 33 | 92 | 43 |
+| 16 | 408 | 391 | 33 | 92 | 43 |
+| 17 | 421 | 405 | 33 | 92 | 43 |
+| 32 | 616 | 575 | 33 | 92 | 43 |
+| 63 | 1019 | 934 | 33 | 92 | 43 |
+| 64 | 1032 | 943 | 33 | 92 | 43 |
 
-The two-slot token image uses 884 bytes of flash by default and 896
-with `-fast-switch`. Both reserve 67 bytes of direct RAM and 41 bytes
+The two-slot token image uses 724 bytes of flash by default and 736
+with `-fast-switch`. Both reserve 62 bytes of direct RAM and 43 bytes
 of stack. The last three columns apply to both modes.
+`TestThreadResidentLatency` measures 185 clocks at 16, 17 and 20 live
+bytes with the same interrupt bounds. That image uses 696 bytes of flash.
 
 `TestThreadFrameLatency` starts at `@dispatch` after the interrupt
-wrapper has saved registers. For the BB3 digits example with a 37-byte
-frame and two 16-byte stacks, switching from main takes 805 simulated
-clocks by default or 710 with `-fast-switch`. The test also checks
+wrapper has saved registers. For the BB3 digits example with a 47-byte
+frame and two 16-byte stacks, switching from main takes 935 simulated
+clocks by default or 816 with `-fast-switch`. The test also checks
 both directions with unequal stack lengths.
 
 For end-to-end costs use the period-zero rows of `TestThreadSwitches`
@@ -149,11 +171,24 @@ to make results independent of injection frequency. Each pair below
 gives the default and fast results. RAM reservations match across modes.
 The driver also runs the same workloads with periodic timer requests.
 
+These fixtures fit resident stacks. The stack column includes main and
+the worker.
+
 | Fixture | Simulated clocks | Flash bytes | DATA bytes | Stack bytes | XDATA bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Ping-pong | 32731 / 30757 | 866 / 879 | 66 | 43 | 29 |
-| Deep calls and recursion | 5667 / 5499 | 1373 / 1385 | 113 | 64 | 31 |
-| Producer and consumer | 32268 / 31266 | 2238 / 2267 | 105 | 47 | 48 |
+| Ping-pong | 11526 / 11526 | 700 / 700 | 61 | 80 | 1 |
+| Deep calls and recursion | 3891 / 3891 | 1012 / 1012 | 111 | 128 | 2 |
+| Producer and consumer | 20780 / 19916 | 1085 / 1102 | 100 | 90 | 24 |
+
+Linking the same fixtures with `reserve.c` forces swapping. The 60
+additional IDATA bytes are separate from the stack column. Clearing
+them at startup adds 300 clocks to each run.
+
+| Fixture | Simulated clocks | Flash bytes | DATA bytes | Stack bytes | XDATA bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ping-pong | 28228 / 26908 | 728 / 740 | 61 | 41 | 25 |
+| Deep calls and recursion | 6135 / 5955 | 1037 / 1049 | 111 | 66 | 34 |
+| Producer and consumer | 25984 / 24712 | 1113 / 1142 | 100 | 45 | 52 |
 
 ## C11 coverage
 

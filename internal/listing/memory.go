@@ -129,11 +129,18 @@ func buildMemory(m mcs51.Map, rows []instruction) memoryMap {
 	}
 	start := m.Placement.DirectEnd
 	if s := m.Scheduler; s != nil {
+		image := "Thread stack image and length"
+		if s.Resident {
+			image = "Saved stack pointer and shared frames"
+			for _, slot := range s.Slots[1:] {
+				upper.add(slot.StackBase, slot.StackBytes, slot.Root+" stack", "Resident calls, switch state and nested interrupts")
+			}
+		}
 		if s.Exchange {
 			external.add(s.Slots[0].XDATA, max(s.Slots[0].Bytes, s.Slots[1].Bytes), "Suspended thread", "Exchanged with the active thread on each switch")
 		} else {
 			for _, slot := range s.Slots {
-				external.add(slot.XDATA, slot.Bytes, slot.Root, "Thread stack image and length")
+				external.add(slot.XDATA, slot.Bytes, slot.Root, image)
 			}
 		}
 		data.add(s.Remaining, 2, "Scheduler", "Time slice and switch guard")

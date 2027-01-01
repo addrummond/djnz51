@@ -380,9 +380,10 @@ function showMemory(){
   if(m.Scheduler){
    const s=m.Scheduler;
    tag(info,'','The scheduler runs at '+s.TickHz+' Hz with '+s.Quantum+' tick'+(s.Quantum===1?'':'s')+' per time slice. The stack includes '+bytes(s.SwitchBytes)+' for switching threads.','p');
+   if(s.Resident)tag(info,'','Each thread has a resident stack. The hardware stack shown above belongs to main.','p');
    if(s.Exchange)tag(info,'','Both threads use the same XDATA buffer. Only the suspended thread needs a saved image.','p');
    for(const slot of s.Slots||[]){
-    tag(info,'','Thread '+slot.Root+' uses '+bytes(slot.FrameEnd-slot.FrameBase)+' for frames and up to '+bytes(slot.CallBytes)+' for calls. Its saved state occupies '+bytes(slot.Bytes)+' in XDATA, including a length byte'+(s.SharedBytes?' and '+bytes(s.SharedBytes)+' of shared frame data':'')+'.','p');
+    tag(info,'','Thread '+slot.Root+' uses '+bytes(slot.FrameEnd-slot.FrameBase)+' for frames and up to '+bytes(slot.CallBytes)+' for calls. Its saved state occupies '+bytes(slot.Bytes)+' in XDATA, including '+(s.Resident?'the stack pointer':'a length byte')+(s.SharedBytes?' and '+bytes(s.SharedBytes)+' of shared frame data':'')+'.','p');
     callPath(info,slot.Path||[]);
    }
   }

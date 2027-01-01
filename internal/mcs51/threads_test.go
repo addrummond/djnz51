@@ -48,7 +48,7 @@ func TestThreadToken(t *testing.T) {
 			if err := c.Step(); err != nil {
 				t.Fatal(err)
 			}
-			if int(c.Direct(0x81)) >= out.Map.StackBase+out.Map.Stack {
+			if !threadSPFits(out.Map, int(c.Direct(0x81))) {
 				t.Fatal("stack overflow")
 			}
 		}
@@ -64,13 +64,40 @@ func TestThreadLatency(t *testing.T) {
 	testSwitchModes(t, checkThreadLatency)
 }
 
+// Reserve enough upper RAM to exercise stack copying with small programs.
+func buildSwappingThreads(t *testing.T, file string, fast bool) Output {
+	t.Helper()
+	dev, _ := target.Parse("efm8lb12f64e")
+	out, err := CompileFilesWithOptions([]string{file, "testdata/threads/reserve.c"}, nil, nil, Options{Target: dev, Threads: 2, FastSwitch: fast})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Map.Scheduler.Resident {
+		t.Fatal("expected stack swapping")
+	}
+	return out
+}
+
 func checkThreadLatency(t *testing.T, fast bool) {
-	out := threadBuildMode(t, "../../benchmarks/threads/token.c", 2, fast)
-	for _, n := range []int{16, 17, 32, 63, 64} {
+	out := buildSwappingThreads(t, "../../benchmarks/threads/token.c", fast)
+	measureThreadLatency(t, out, []int{16, 17, 32, 63, 64})
+}
+
+func TestThreadResidentLatency(t *testing.T) {
+	out := threadBuild(t, "../../benchmarks/threads/token.c", 2)
+	if !out.Map.Scheduler.Resident {
+		t.Fatal("expected resident stacks")
+	}
+	measureThreadLatency(t, out, []int{16, 17, 20})
+}
+
+func measureThreadLatency(t *testing.T, out Output, depths []int) {
+	var first uint64
+	for _, n := range depths {
 		c := threadCPU(out)
 		m := out.Map
 		s := m.Scheduler
-		base := m.StackBase
+		base := max(m.StackBase, m.RAM)
 		c.IRAM[m.Data["__state"]] = 2
 		c.IRAM[m.Data["__state"]+1] = 2
 		c.IRAM[s.Remaining] = 1
@@ -79,9 +106,15 @@ func checkThreadLatency(t *testing.T, fast bool) {
 		c.SetDirect(0x88, 32)
 		c.PC = 0x7777
 		at := s.Slots[0].XDATA + s.SharedBytes
-		c.XRAM[at] = byte(n)
-		c.XRAM[at+n-15] = 0x77
-		c.XRAM[at+n-14] = 0x77
+		if s.Resident {
+			top := s.Slots[1].StackBase + n - 1
+			c.XRAM[at] = byte(top)
+			c.IRAM[top-15], c.IRAM[top-14] = 0x77, 0x77
+		} else {
+			c.XRAM[at] = byte(n)
+			c.XRAM[at+n-15] = 0x77
+			c.XRAM[at+n-14] = 0x77
+		}
 		var masked, peak uint64
 		var waits [2]uint64
 		for j := 0; j < 2000; j++ {
@@ -119,6 +152,10 @@ func checkThreadLatency(t *testing.T, fast bool) {
 		if c.PC != 0x7777 || c.IRAM[m.Data["__current"]] != 1 {
 			t.Fatalf("failed %d pc %x", n, c.PC)
 		}
+		if s.Resident && first != 0 && c.Cycles != first {
+			t.Fatal("resident switch duration depends on depth")
+		}
+		first = c.Cycles
 		t.Logf("%d bytes: total %d masked %d equal/high %v flash %d direct %d stack %d", n, c.Cycles, peak, waits, len(out.Image), m.RAM, m.Stack)
 	}
 }
@@ -134,14 +171,18 @@ func exerciseThreads(t *testing.T, out Output, period int, want byte) {
 		if err := c.Step(); err != nil {
 			t.Fatal(err)
 		}
-		if int(c.Direct(0x81)) >= max(out.Map.StackBase, out.Map.RAM)+out.Map.Stack {
+		if !threadSPFits(out.Map, int(c.Direct(0x81))) {
 			t.Fatal("stack overflow")
 		}
 		if c.IRAM[loc.Address] != 0 {
 			if c.IRAM[loc.Address] != want {
 				t.Fatalf("got %d want %d", c.IRAM[loc.Address], want)
 			}
-			t.Logf("period %d cycles %d code %d DATA %d stack %d XDATA %d", period, c.Cycles, len(out.Image), out.Map.RAM, out.Map.Stack, out.Map.Placement.ExternalEnd)
+			stack := out.Map.Stack
+			for _, slot := range out.Map.Scheduler.Slots[1:] {
+				stack += slot.StackBytes
+			}
+			t.Logf("period %d cycles %d code %d DATA %d stack %d XDATA %d resident %t", period, c.Cycles, len(out.Image), out.Map.RAM, stack, out.Map.Placement.ExternalEnd, out.Map.Scheduler.Resident)
 			return
 		}
 	}
@@ -153,8 +194,13 @@ func TestThreadProducer(t *testing.T) {
 
 func checkThreadProducer(t *testing.T, fast bool) {
 	out := threadBuildMode(t, "../../benchmarks/threads/producer.c", 2, fast)
+	if !out.Map.Scheduler.Resident {
+		t.Fatal("expected resident stacks")
+	}
+	swapped := buildSwappingThreads(t, "../../benchmarks/threads/producer.c", fast)
 	for _, p := range []int{0, 587, 2003} {
 		exerciseThreads(t, out, p, 45)
+		exerciseThreads(t, swapped, p, 45)
 	}
 }
 
@@ -173,18 +219,27 @@ func TestThreadSwitches(t *testing.T) {
 
 func checkThreadSwitches(t *testing.T, fast bool) {
 	for _, tc := range []struct {
-		file  string
-		slots int
-		want  byte
+		file            string
+		slots           int
+		want            byte
+		requireResident bool
 	}{
-		{"../../benchmarks/threads/pingpong.c", 2, 64},
-		{"../../benchmarks/threads/deep.c", 2, 36},
-		{"testdata/threads/pool.c", 3, 24},
+		{"../../benchmarks/threads/pingpong.c", 2, 64, true},
+		{"../../benchmarks/threads/deep.c", 2, 36, true},
+		{"testdata/threads/pool.c", 3, 24, false},
+		{"testdata/threads/three.c", 3, 42, true},
+		{"testdata/threads/reuse.c", 2, 45, true},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			out := threadBuildMode(t, tc.file, tc.slots, fast)
+			if tc.requireResident && !out.Map.Scheduler.Resident {
+				t.Fatal("expected resident stacks")
+			}
 			for _, p := range []int{0, 509, 1231} {
 				exerciseThreads(t, out, p, tc.want)
+			}
+			if tc.slots == 2 {
+				exerciseThreads(t, buildSwappingThreads(t, tc.file, fast), 0, tc.want)
 			}
 		})
 	}
@@ -198,7 +253,12 @@ func TestThreadInterruptWindows(t *testing.T) {
 }
 
 func checkThreadInterruptWindows(t *testing.T, fast bool) {
-	out := threadBuildMode(t, "../../benchmarks/threads/deep.c", 2, fast)
+	const file = "../../benchmarks/threads/deep.c"
+	checkWindows(t, threadBuildMode(t, file, 2, fast))
+	checkWindows(t, buildSwappingThreads(t, file, fast))
+}
+
+func checkWindows(t *testing.T, out Output) {
 	m := out.Map
 	c := threadCPU(out)
 	started := false
@@ -219,7 +279,7 @@ func checkThreadInterruptWindows(t *testing.T, fast bool) {
 					if err := probe.Step(); err != nil {
 						t.Fatal(err)
 					}
-					if int(probe.Direct(0x81)) >= max(m.StackBase, m.RAM)+m.Stack {
+					if !threadSPFits(m, int(probe.Direct(0x81))) {
 						t.Fatalf("stack overflow after %04x", c.PC)
 					}
 				}
@@ -362,7 +422,8 @@ func TestThreadReservations(t *testing.T) {
 			break
 		}
 		end := smaller.Map.Placement.ExternalEnd
-		if end > limit || end <= s.SwitchBytes {
+		ss := smaller.Map.Scheduler
+		if end > limit || end < max(ss.Slots[0].Bytes, ss.Slots[1].Bytes) {
 			t.Fatalf("invalid reservation %d for %d bytes", end, limit)
 		}
 		limit = end - 1
@@ -698,6 +759,9 @@ func TestThreadPrivateWindow(t *testing.T) {
 	testSwitchModes(t, func(t *testing.T, fast bool) {
 		out := threadBuildMode(t, "testdata/threads/swapped.c", 16, fast)
 		s := out.Map.Scheduler
+		if s.Resident {
+			t.Fatal("16 stacks cannot fit in IDATA")
+		}
 		for _, slot := range s.Slots {
 			if slot.FrameBase != s.Remaining-s.SharedBytes {
 				t.Fatalf("expected swapped private frame for %s", slot.Root)
@@ -745,8 +809,8 @@ func TestThreadFrameLatency(t *testing.T) {
 		}
 		m := out.Map
 		s := m.Scheduler
-		if s.SharedBytes == 0 {
-			t.Fatal("expected a shared frame")
+		if s.Resident || s.SharedBytes == 0 {
+			t.Fatal("expected a swapped stack with a shared frame")
 		}
 		c := threadCPU(out)
 		c.IRAM[m.Data["__state"]] = 2
@@ -834,5 +898,35 @@ func TestThreadImageCache(t *testing.T) {
 				cold = got
 			}
 		}
+	}
+}
+
+func TestThreadContention(t *testing.T) {
+	out := threadBuild(t, "testdata/threads/contention.c", 3)
+	exerciseThreads(t, out, 0, 7)
+	exerciseThreads(t, threadBuild(t, "testdata/threads/relock.c", 3), 0, 2)
+}
+
+func threadSPFits(m Map, sp int) bool {
+	if sp < max(m.RAM, m.StackBase)+m.Stack {
+		return true
+	}
+	for _, slot := range m.Scheduler.Slots[1:] {
+		if slot.StackBytes > 0 && sp >= slot.StackBase-1 && sp < slot.StackBase+slot.StackBytes {
+			return true
+		}
+	}
+	return false
+}
+
+func TestThreadResidentFallback(t *testing.T) {
+	// Keep the ordinary stack and XDATA images intact even when the
+	// last worker misses the IDATA limit by just one byte.
+	s := Scheduler{Slots: []ThreadSlot{{CallBytes: 6, Bytes: 25}, {CallBytes: 8, Bytes: 27}, {CallBytes: 8, Bytes: 27}}}
+	if s.placeResident(171, 43) != 171 || s.Resident || s.Slots[1].Bytes != 27 || s.Slots[1].StackBytes != 0 {
+		t.Fatal(s)
+	}
+	if s.placeResident(170, 43) != 256 || !s.Resident || s.Slots[2].StackBase != 213 {
+		t.Fatal(s)
 	}
 }

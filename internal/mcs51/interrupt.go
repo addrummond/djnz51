@@ -180,7 +180,11 @@ func checkPreemption(p *ir.Program, m Map) error {
 			} else if m.MainReturns {
 				h.stack += 2
 			}
-			if slot.FrameBase != m.FrameBase[slot.Root] || slot.FrameEnd != h.end || slot.CallBytes != h.stack || slot.Bytes != h.stack+1+switchBytes+s.SharedBytes {
+			imageBytes := 1 + s.SharedBytes
+			if !s.Resident {
+				imageBytes += h.stack + switchBytes
+			}
+			if slot.FrameBase != m.FrameBase[slot.Root] || slot.FrameEnd != h.end || slot.CallBytes != h.stack || slot.Bytes != imageBytes {
 				return fmt.Errorf("unsafe thread stack bound for %s", slot.Root)
 			}
 		}
@@ -228,6 +232,16 @@ func checkPreemption(p *ir.Program, m Map) error {
 	stack := main.stack + m.HelperStack
 	for _, depth := range peaks {
 		stack += depth
+	}
+	if s := m.Scheduler; s != nil && s.Resident {
+		end := m.Placement.IndirectEnd
+		for i := len(s.Slots) - 1; i > 0; i-- {
+			slot := s.Slots[i]
+			end -= slot.StackBytes
+			if slot.StackBase != end || slot.StackBytes != stack-main.stack+switchBytes+slot.CallBytes || end < 128 {
+				return fmt.Errorf("unsafe resident stack for %s", slot.Root)
+			}
+		}
 	}
 	if m.Stack != stack || !stackFits(m) {
 		return fmt.Errorf("incorrect preemption stack bound")

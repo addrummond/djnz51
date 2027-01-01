@@ -315,6 +315,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 		m.Target = config.Target
 		m.InlineSeed = memo.seed()
 		if s := m.Scheduler; s != nil {
+			r.IndirectEnd = s.placeResident(r.IndirectEnd, m.Stack)
 			start := r.ExternalEnd
 			for j := range s.Slots {
 				slot := &s.Slots[j]
@@ -381,6 +382,16 @@ func checkStorage(p *ir.Program, m Map, objects []place.Object) error {
 
 func checkStorageFrames(p *ir.Program, m Map, objects []place.Object, frames map[string]frame) error {
 	used := make([]byte, 256+m.Device().AllocatableXDATA())
+	if s := m.Scheduler; s != nil && s.Resident {
+		for _, slot := range s.Slots[1:] {
+			if slot.StackBase < 128 || slot.StackBase+slot.StackBytes > 256 {
+				return fmt.Errorf("invalid worker stack")
+			}
+			for i := range slot.StackBytes {
+				used[slot.StackBase+i] = 255
+			}
+		}
+	}
 	for _, irq := range m.Interrupts {
 		if irq.Bank < 0 || irq.Bank > 3 || 8*(irq.Bank+1) > m.Placement.DirectEnd {
 			return fmt.Errorf("invalid bank reservation for %s", irq.Handler)

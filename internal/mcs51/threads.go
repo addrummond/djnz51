@@ -30,6 +30,7 @@ func (o Options) threadRuntime() (ir.Unit, error) {
 // Scheduler describes the fixed reservations and the interrupt that
 // owns preemption. Remaining and Busy are direct DATA addresses.
 type Scheduler struct {
+	Resident                                      bool `json:",omitempty"`
 	Exchange                                      bool `json:",omitempty"` // Two slots share one suspended image.
 	SharedBytes                                   int  `json:",omitempty"` // Direct frame bytes immediately below Remaining.
 	TickHandler                                   string
@@ -37,12 +38,40 @@ type Scheduler struct {
 	Slots                                         []ThreadSlot
 }
 
-// ThreadSlot reserves a frame prefix, one length byte and the maximum live stack image.
+// ThreadSlot saves shared frames followed by either SP or a length and stack image.
 type ThreadSlot struct {
+	StackBase, StackBytes          int `json:",omitempty"`
 	Root                           string
 	Path                           []string
 	XDATA, Bytes                   int
 	FrameBase, FrameEnd, CallBytes int
+}
+
+// Keep the ordinary main stack. Append worker stacks only when the
+// unused IDATA tail covers every worker, including nested interrupts.
+func (s *Scheduler) placeResident(start, stack int) int {
+	deepest := 0
+	for _, slot := range s.Slots {
+		deepest = max(deepest, slot.CallBytes)
+	}
+	overhead := stack - deepest
+	end := start
+	for _, slot := range s.Slots[1:] {
+		end += overhead + slot.CallBytes
+	}
+	if end > 256 {
+		return start
+	}
+	s.Resident = true
+	for i := range s.Slots {
+		slot := &s.Slots[i]
+		slot.Bytes = s.SharedBytes + 1
+		if i != 0 {
+			slot.StackBase, slot.StackBytes = start, overhead+slot.CallBytes
+			start += slot.StackBytes
+		}
+	}
+	return end
 }
 
 // A voluntary call can be interrupted before its first instruction.
@@ -218,7 +247,34 @@ func emitScheduler(a *Asm, m Map, p *ir.Program) {
 		transfer(save)
 		a.jump(opDJNZ, label, 1)
 	}
-	if s.Exchange {
+	if s.Resident {
+		// Interrupts use the outgoing stack until the single write to SP.
+		// A fresh slot ignores the saved SP, including on slot reuse.
+		if s.Exchange {
+			a.emit(opMOVDPTR, s.Slots[0].XDATA)
+			copyFrame("@exchange", true)
+			a.emit(opMOVXAAtDPTR)
+			a.emit(opMOVRA, 4)
+		} else {
+			a.emit(opMOVAD, current)
+			selectImage("@save")
+			copyFrame("@save.frame", true)
+		}
+		a.emit(opMOVAD, sp)
+		a.emit(opMOVXAtDPTRA)
+		a.emit(opMOVDR, current, 2)
+		a.emit(opMOVAR, 3)
+		a.jump(opJNZ, "@start.thread")
+		if s.Exchange {
+			a.emit(opMOVDR, sp, 4)
+		} else {
+			a.emit(opMOVAR, 2)
+			selectImage("@load")
+			copyFrame("@load.frame", false)
+			a.emit(opMOVXAAtDPTR)
+			a.emit(opMOVDA, sp)
+		}
+	} else if s.Exchange {
 		// Exactly one suspended image. Exchange its fixed frame and
 		// the larger of the two live stacks in place. The length byte
 		// excludes padding, so only live bytes are ever consumed.
@@ -287,7 +343,9 @@ func emitScheduler(a *Asm, m Map, p *ir.Program) {
 	a.Label("@start.thread")
 	a.emit(opCLRBIT, ea)
 	a.emit(opMOVDI, s.Busy, 0)
-	a.emit(opMOVDI, sp, base-1)
+	if !s.Resident {
+		a.emit(opMOVDI, sp, base-1)
+	}
 	if paged(m) {
 		a.emit(opMOVDI, page, 0)
 	}
@@ -296,6 +354,9 @@ func emitScheduler(a *Asm, m Map, p *ir.Program) {
 	for j, slot := range s.Slots[1:] {
 		next := fmt.Sprintf("@start.next.%d", j)
 		a.jump(opCJNEA, next, j+1)
+		if s.Resident {
+			a.emit(opMOVDI, sp, slot.StackBase-1)
+		}
 		a.emit(opSETBIT, ea)
 		initial, addresses := p.ThreadInitial(slot.Root)
 		initializeValues(a, m.Placement, initial, true)

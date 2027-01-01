@@ -207,7 +207,7 @@ int mtx_trylock(mtx_t *m) {
 // Each slot waits on at most one condition or mutex. Register the
 // waiter and release the CPU in one masked transition.
 static void *waiting[N];
-static void notify_locked(void *object, byte all);
+static byte notify_locked(void *object, byte all, byte start);
 int mtx_lock(mtx_t *m) {
     for (;;) {
         block_scheduler();
@@ -225,7 +225,14 @@ int mtx_lock(mtx_t *m) {
 static void release_mutex(mtx_t *m) {
     if (--m->depth == 0 && m->waiters) {
         --m->waiters;
-        notify_locked(m, 0);
+        // The low two bits hold the mutex kind. The upper bits
+        // remember where to start the next search for a waiter.
+#if N > 2
+        byte next = notify_locked(m, 0, m->kind >> 2);
+        m->kind = (m->kind & 3) | (next << 2);
+#else
+        notify_locked(m, 0, 0);
+#endif
     }
 }
 int mtx_unlock(mtx_t *m) {
@@ -269,19 +276,36 @@ int cnd_init(cnd_t *c) {
     return thrd_success;
 }
 void cnd_destroy(cnd_t *c) {}
-static void notify_locked(void *c, byte all) {
-    for (byte i = 0; i < N; ++i) {
+static byte notify_locked(void *c, byte all, byte start) {
+#if N == 2
+    // Only the other slot can be waiting.
+    byte i = __current ^ 1;
+    if (waiting[i] == c) {
+        waiting[i] = 0;
+        __state[i] = RUNNING;
+    }
+#else
+    byte i = start;
+    do {
         if (waiting[i] == c) {
             waiting[i] = 0;
             __state[i] = RUNNING;
             if (!all)
-                break;
+                return i + 1 == N ? 0 : i + 1;
         }
-    }
+        if (++i == N)
+            i = 0;
+    } while (i != start);
+#endif
+    return start;
 }
-static int notify(void *c, byte all) {
+static int notify(cnd_t *c, byte all) {
     const byte enabled = lock_scheduler();
-    notify_locked(c, all);
+#if N > 2
+    *c = notify_locked(c, all, *c);
+#else
+    notify_locked(c, all, 0);
+#endif
     unlock_scheduler(enabled);
     return thrd_success;
 }

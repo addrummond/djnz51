@@ -24,7 +24,8 @@ Try `-max-threads 3` for a spare slot and a five-tick slice.
 
 If the pool is full, `thrd_create` returns `thrd_nomem`. Check the result
 before using the handle. A larger pool reserves more RAM even when slots
-are idle. Check the [memory map](#reading-the-map) after resizing it.
+are idle. The compiler keeps stacks in internal RAM when all slots fit.
+Otherwise it swaps suspended stacks to XDATA. Check the [memory map](#reading-the-map) after resizing it.
 
 | Option | Meaning |
 | --- | --- |
@@ -261,6 +262,9 @@ when all worker slots are occupied.
   depth is limited to 255. Use `cnd_init`, `cnd_wait`, `cnd_timedwait`,
   `cnd_signal`, `cnd_broadcast` and `cnd_destroy` with a mutex held once
   on entry to a wait. Recheck the predicate after reacquiring it.
+  Single wakeups rotate through the waiting slots separately for each
+  mutex and condition. This does not guarantee FIFO ordering or transfer
+  ownership. Another thread can acquire a mutex before a woken waiter runs.
 * For absolute timed waits implement
   `int timespec_get(struct timespec *now, int base)` in firmware. Return
   `TIME_UTC` for a coherent calendar reading or zero on failure. The
@@ -293,8 +297,9 @@ recursive saves and callback specializations. Overlays reuse storage
 within that slot. Static objects stay shared. Pointers to live local
 objects keep their addresses while the owner is suspended.
 
-There is one hardware stack. The JSON map's `Scheduler.Slots` and the
-HTML memory map show each slot's call path, frame range and XDATA image.
+The JSON map's
+`Scheduler.Slots` and the HTML memory map show each slot's call path,
+frame range and XDATA image.
 `Scheduler.SharedBytes` gives the number of direct RAM bytes copied
 to each slot's XDATA image on a switch. The compiler can use this space
 to share compiled functions or, when private frames would overflow
@@ -307,10 +312,21 @@ threads in place. Both slots show the same XDATA address in the map
 and `Scheduler.Exchange` is true. The buffer fits the larger image.
 With three or more slots each thread has a separate XDATA reservation.
 
-Each image begins with that optional frame area, then a stack length byte
-and space for the call depth plus 18 bytes of headroom for a voluntary
-call interrupted by a tick, the interrupted PC, registers and SFR page.
-The internal stack covers the deepest stack plus nested interrupts.
-Ordinary handlers can interrupt the transfers.
+The compiler chooses the stack layout after placing ordinary objects
+and reserving the main stack.
+
+* **Resident stacks.** If the remaining upper IDATA fits every worker,
+  each gets `StackBytes` at `StackBase`, including room for nested
+  interrupts. Look for `Scheduler.Resident` in the JSON map or separate
+  worker stacks in the HTML listing. Each XDATA image holds the optional
+  shared frame area and one saved stack pointer. Switch time stays
+  constant as call depth changes.
+* **Swapped stacks.** If any worker would exceed the available space,
+  all threads share a hardware stack sized for the deepest call path
+  plus nested interrupts. Each XDATA image includes the optional shared
+  frame area, a stack length byte and space for the call depth plus
+  18 bytes for a voluntary call interrupted by a tick, the interrupted
+  PC, registers and SFR page. Ordinary handlers can interrupt transfers.
+
 See [scheduler verification](development/threads.md) for the safety
 checks and timing measurements.
