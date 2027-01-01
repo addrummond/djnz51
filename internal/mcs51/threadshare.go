@@ -13,6 +13,20 @@ import (
 // table read. Compare the combined rewrite with the original layout,
 // including any spills and the cost of sharing frames across threads.
 func (memo *searchMemo) measureThreadProgram(p *ir.Program, trial bool) (Output, error) {
+	out, err := memo.searchThreads(p, trial)
+	if err == nil && !fitsFlash(out) {
+		// Retry only on overflow, so the usual build pays for one search.
+		if j := hotTickIndex(p); j >= 0 {
+			compact := *p
+			compact.Funcs = slices.Clone(p.Funcs)
+			compact.Funcs[j].Hot = 1
+			return memo.searchThreads(&compact, trial)
+		}
+	}
+	return out, err
+}
+
+func (memo *searchMemo) searchThreads(p *ir.Program, trial bool) (Output, error) {
 	build := func(t *ir.Program) (Output, error) { return memo.measureThreads(t, trial) }
 	type candidate struct {
 		program  *ir.Program

@@ -139,13 +139,16 @@ XDATA buffer, polling both priority levels at every instruction boundary.
 Values are simulated CIP-51 clocks. Entry latency includes interrupt
 acceptance. These are bounds for this probe, not for arbitrary C handlers.
 
-The default loops copy one byte per iteration. With `-fast-switch`
-the dispatcher transfers stack bytes in pairs and fixed frames in
-groups of up to four. A partial group runs first. The frame length
-is known at link time. The stack length is read at dispatch. Both paths protect the same stack range and allow
-interrupts throughout the transfers.
+The compact loops copy one byte per iteration. A two-byte fixed frame
+can use straight-line saves and restores at the same size. In-place
+exchange costs one extra byte, so it keeps the loop. The tests link
+[a hot declaration of the tick handler](../../internal/mcs51/testdata/threads/hot.c)
+to exercise paired stack transfers and fixed frames in groups of up to
+four. A partial group runs first. The frame length is known at link time.
+The stack length is read at dispatch. Both paths protect the same stack
+range and allow interrupts throughout the transfers.
 
-| Live bytes per image | Default clocks | Fast clocks | Longest masked interval | Equal priority entry | Higher priority entry |
+| Live bytes per image | Default clocks | Hot clocks | Longest masked interval | Equal priority entry | Higher priority entry |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 16 | 408 | 391 | 33 | 92 | 43 |
 | 17 | 421 | 405 | 33 | 92 | 43 |
@@ -153,22 +156,22 @@ interrupts throughout the transfers.
 | 63 | 1019 | 934 | 33 | 92 | 43 |
 | 64 | 1032 | 943 | 33 | 92 | 43 |
 
-The two-slot token image uses 724 bytes of flash by default and 736
-with `-fast-switch`. Both reserve 62 bytes of direct RAM and 43 bytes
+The two-slot token image uses 720 bytes of flash by default and 732
+with a hot tick handler. Both reserve 62 bytes of direct RAM and 43 bytes
 of stack. The last three columns apply to both modes.
 `TestThreadResidentLatency` measures 185 clocks at 16, 17 and 20 live
-bytes with the same interrupt bounds. That image uses 696 bytes of flash.
+bytes with the same interrupt bounds. That image uses 692 bytes of flash.
 
 `TestThreadFrameLatency` starts at `@dispatch` after the interrupt
 wrapper has saved registers. For the BB3 digits example with a 47-byte
 frame and two 16-byte stacks, switching from main takes 935 simulated
-clocks by default or 816 with `-fast-switch`. The test also checks
+clocks by default or 816 with a hot tick handler. The test also checks
 both directions with unequal stack lengths.
 
 For end-to-end costs use the period-zero rows of `TestThreadSwitches`
 and `TestThreadProducer`. They include startup and use voluntary switches
 to make results independent of injection frequency. Each pair below
-gives the default and fast results. RAM reservations match across modes.
+gives the default and hot results. RAM reservations match across modes.
 The driver also runs the same workloads with periodic timer requests.
 
 These fixtures fit resident stacks. The stack column includes main and
@@ -176,9 +179,9 @@ the worker.
 
 | Fixture | Simulated clocks | Flash bytes | DATA bytes | Stack bytes | XDATA bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Ping-pong | 11526 / 11526 | 700 / 700 | 61 | 80 | 1 |
-| Deep calls and recursion | 3891 / 3891 | 1012 / 1012 | 111 | 128 | 2 |
-| Producer and consumer | 20780 / 19916 | 1085 / 1102 | 100 | 90 | 24 |
+| Ping-pong | 11522 / 11522 | 696 / 696 | 61 | 80 | 1 |
+| Deep calls and recursion | 3887 / 3887 | 1008 / 1008 | 111 | 128 | 2 |
+| Producer and consumer | 20496 / 19632 | 1078 / 1095 | 100 | 90 | 24 |
 
 Linking the same fixtures with `reserve.c` forces swapping. The 60
 additional IDATA bytes are separate from the stack column. Clearing
@@ -186,9 +189,9 @@ them at startup adds 300 clocks to each run.
 
 | Fixture | Simulated clocks | Flash bytes | DATA bytes | Stack bytes | XDATA bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Ping-pong | 28228 / 26908 | 728 / 740 | 61 | 41 | 25 |
-| Deep calls and recursion | 6135 / 5955 | 1037 / 1049 | 111 | 66 | 34 |
-| Producer and consumer | 25984 / 24712 | 1113 / 1142 | 100 | 45 | 52 |
+| Ping-pong | 28224 / 26904 | 724 / 736 | 61 | 41 | 25 |
+| Deep calls and recursion | 6131 / 5951 | 1033 / 1045 | 111 | 66 | 34 |
+| Producer and consumer | 25700 / 24428 | 1106 / 1135 | 100 | 45 | 52 |
 
 ## C11 coverage
 
@@ -328,7 +331,7 @@ djnz51 c2 debug -iram 0:128
 
 Two threads increment independent volatile 32-bit counters. Require
 `done` = 42 and both counters nonzero. Compare `a + b` over HZ timer
-interrupts at 1, 5, 10, 20 and 30 kHz, with and without `-fast-switch`.
+interrupts at 1, 5, 10, 20 and 30 kHz, with and without a hot declaration of `tick`.
 This measures useful work per fixed tick count. Timer rounding, missed
 interrupts and code layout can affect comparisons. Avoid stopping the
 board during the timed interval.
