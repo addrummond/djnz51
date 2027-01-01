@@ -110,6 +110,7 @@ type Program struct {
 
 	LoopTraces       []LoopTrace   `json:"-"`
 	Listing          bool          `json:"-"`
+	SlotFolds        []SlotFold    `json:"-"`
 	RemovedTests     []RemovedTest `json:"-"`
 	Unreachable      []int         `json:"-"` // Stable references unreachable in every evaluated copy.
 	xdataBytes       int

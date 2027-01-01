@@ -27,7 +27,7 @@ func linkedKey(project digest, p *ir.Program) digest {
 	enc := json.NewEncoder(h)
 	// A change to the surviving copy must invalidate a merged pair even
 	// when the eliminated copy is unchanged and has no span to patch.
-	if enc.Encode(p.TableAliases()) != nil || enc.Encode(q) != nil || q.Listing && (enc.Encode(q.RemovedTests) != nil || enc.Encode(q.Unreachable) != nil) {
+	if enc.Encode(p.TableAliases()) != nil || enc.Encode(q) != nil || q.Listing && (enc.Encode(q.SlotFolds) != nil || enc.Encode(q.RemovedTests) != nil || enc.Encode(q.Unreachable) != nil) {
 		return digest{}
 	}
 	return digest(h.Sum(nil))
@@ -40,6 +40,7 @@ type linkedTemplate struct {
 	Marks        []*ir.Optimization `json:",omitempty"`
 	RowMarks     map[int]int        `json:",omitempty"`
 	Unreachable  []int              `json:",omitempty"`
+	SlotFolds    []ir.SlotFold      `json:",omitempty"`
 	RemovedTests []ir.RemovedTest   `json:",omitempty"`
 	Image        digest
 	Tables       []ir.Table

@@ -200,3 +200,35 @@ func TestCompactStateListing(t *testing.T) {
 	}
 	t.Fatal("missing state legend")
 }
+
+func TestThreadSlotRemarks(t *testing.T) {
+	dev, _ := target.Parse("efm8sb10f8g")
+	src := new(mcs51.SourceListing)
+	opts := mcs51.Options{Target: dev, Threads: 2, Listing: src, Semihosting: 32}
+	files := []string{"../../benchmarks/threads/digits.c"}
+	out, err := mcs51.CompileFilesWithOptions(files, nil, nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := build("digits", out, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, note := range r.Remarks {
+		if note.Kind == "Folded to constant" && strings.Contains(r.Files[note.File][note.Line-1], "thrd_current()") {
+			got[note.Text] = true
+		}
+	}
+	if !got["thrd_current() = 0 in print_result"] || !got["thrd_current() = 1 in print_result.irq1"] {
+		t.Fatal(got)
+	}
+	opts.Listing = nil
+	plain, err := mcs51.CompileFilesWithOptions(files, nil, nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(plain.Image, out.Image) {
+		t.Fatal("listing changed firmware")
+	}
+}

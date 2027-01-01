@@ -73,6 +73,8 @@ iteration with `DJNZ R5`. **Strength reduced** means the compiler updates
 a pointer or value each time around the loop. For `a[2*i + 1]` with byte
 elements, the assembly can start at `&a[1]` and advance by two bytes.
 **Test removed** explains a condition the compiler proved true or false.
+**Folded to constant** marks a `thrd_current()` call resolved to a fixed
+thread slot. Hover to see the value in each specialized copy.
 **Unrolled** marks a loop whose body was copied. Assembly notes identify
 each surviving copy and the substituted counter value.
 

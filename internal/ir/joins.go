@@ -50,6 +50,7 @@ func (p *Program) propagateBits(threadFacts bool) (*Program, error) {
 	if threadFacts {
 		var folded bool
 		var err error
+		q.SlotFolds = slices.Clip(p.SlotFolds)
 		clones, folded, err = q.specializeSlots()
 		if err != nil {
 			return nil, err

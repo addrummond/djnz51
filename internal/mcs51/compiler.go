@@ -48,6 +48,7 @@ type Output struct {
 	Warnings     []string `json:",omitempty"`
 	traces       []ir.LoopTrace
 	marks        []*ir.Optimization
+	slotFolds    []ir.SlotFold
 	removedTests []ir.RemovedTest
 	unreachable  []int
 	regions      []regionSpan
@@ -872,6 +873,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	}
 	if a.multi {
 		out.marks, out.removedTests = a.marks, p.RemovedTests
+		out.slotFolds = p.SlotFolds
 		out.unreachable = p.Unreachable
 		out.traces = p.LoopTraces
 		out.Conventions = describeCalls(p, slots, borrowed, selected)

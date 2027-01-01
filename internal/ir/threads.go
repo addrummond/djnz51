@@ -317,6 +317,12 @@ func (p *Program) checkThreadMasks() error {
 	return nil
 }
 
+// SlotFold identifies a scheduler lookup replaced in one thread's copy.
+type SlotFold struct {
+	Ref, Slot int
+	Function  string
+}
+
 // Each thread root has a fixed slot before frame sharing. Interrupts
 // can run in any slot and must still read the current slot at runtime.
 func (p *Program) specializeSlots() (map[string]bool, bool, error) {
@@ -355,6 +361,9 @@ func (p *Program) specializeSlots() (map[string]bool, bool, error) {
 			if !copied {
 				f.Code = slices.Clone(f.Code)
 				copied = true
+			}
+			if p.Listing && i.Line > 0 {
+				p.SlotFolds = append(p.SlotFolds, SlotFold{i.Line, slot, f.Name})
 			}
 			f.Code[pc] = Inst{Op: OpConst, Dst: i.Dst, Value: uint64(slot), Line: i.Line, Origin: i.Origin}
 			changed = true

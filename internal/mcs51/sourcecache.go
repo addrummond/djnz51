@@ -39,10 +39,12 @@ func (src *linkedTemplate) resolve(out *Output, lines []int) bool {
 	record := rows == nil
 	if record {
 		src.Marks, src.RemovedTests = out.marks, out.removedTests
+		src.SlotFolds = out.slotFolds
 		src.Unreachable = out.unreachable
 		src.Traces = out.traces
 	}
 	out.marks, out.removedTests = nil, nil
+	out.slotFolds = nil
 	out.unreachable = nil
 	out.traces = nil
 	rest := out.Listing
@@ -150,6 +152,7 @@ type SourceListing struct {
 	Unreachable    []Origin
 	Optimizations  map[int]*ir.Optimization
 	References     map[int]Origin
+	SlotFolds      []ir.SlotFold
 	RemovedTests   []ir.RemovedTest
 	Unused         []ir.UnusedFunction
 	Sources        *cpp.Sources
@@ -231,6 +234,12 @@ func (s *SourceListing) record(p *ir.Program, src *linkedTemplate, units []ir.Un
 	}
 	s.Optimizations = map[int]*ir.Optimization{}
 	s.References = map[int]Origin{}
+	s.SlotFolds = src.SlotFolds
+	for _, fold := range s.SlotFolds {
+		if fold.Ref > 0 && fold.Ref < len(refs) {
+			s.References[fold.Ref] = refs[fold.Ref]
+		}
+	}
 	s.RemovedTests = src.RemovedTests
 	s.Traces = src.Traces
 	for _, tr := range s.Traces {

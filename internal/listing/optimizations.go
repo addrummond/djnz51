@@ -42,6 +42,9 @@ func (r *report) annotate(src *mcs51.SourceListing, marks map[int]*ir.Optimizati
 			seen[note] = true
 		}
 	}
+	for _, fold := range src.SlotFolds {
+		add(fold.Ref, "Folded to constant", fmt.Sprintf("thrd_current() = %d in %s", fold.Slot, fold.Function))
+	}
 	// Copies of a loop and subexpressions on a single line can fold
 	// in different directions. Never dim a line with surviving code.
 	type sourceLine struct{ file, line int }
