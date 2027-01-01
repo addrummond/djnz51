@@ -60,6 +60,9 @@ func TestHeaderSharing(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if len(out.Warnings) != 0 {
+					t.Fatalf("shared=%v: unexpected warnings: %v", shared, out.Warnings)
+				}
 				if shared && size > len(out.Image) {
 					t.Fatalf("ordinary C %d bytes, shared %d", size, len(out.Image))
 				}

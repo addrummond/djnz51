@@ -35,7 +35,7 @@ uint8_t printed[2];
 _Thread_local uint8_t term[17];
 _Thread_local char sum[17];
 
-inline void start_peripherals(void) {
+static inline void start_peripherals(void) {
     start_clock();
 #ifdef __DJNZ51_SEMIHOSTING
     CKCON0 = CKCON0_T2ML__SYSCLK;
@@ -58,7 +58,7 @@ inline void start_peripherals(void) {
 #endif
 }
 
-inline void start_tick_timer(void) {
+static inline void start_tick_timer(void) {
     const uint16_t reload = 65536UL - SYSCLK_HZ / djnz51_tick_hz;
     TMR2H = TMR2RLH = reload >> 8;
     TMR2L = TMR2RLL = reload & 255;

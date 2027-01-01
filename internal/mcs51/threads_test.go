@@ -603,6 +603,9 @@ func TestThreadStressImages(t *testing.T) {
 				t.Fatalf("unexpected timing: %+v", s)
 			}
 			if tc.file == "digits.c" {
+				if len(out.Warnings) != 0 {
+					t.Fatalf("unexpected warnings: %v", out.Warnings)
+				}
 				// The format interpreter should specialize without expanding
 				// every diagnostic string into separate putchar calls.
 				if len(out.Image) > 3350 {

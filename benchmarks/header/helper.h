@@ -4,8 +4,8 @@
 #include <stdint.h>
 
 #ifdef INLINE_LINKAGE
-#define HEADER_SCOPE inline
-#define TABLE_SCOPE inline
+#define HEADER_SCOPE [[djnz51::extended_inline]] inline
+#define TABLE_SCOPE [[djnz51::extended_inline]] inline
 #else
 #define HEADER_SCOPE static inline
 #define TABLE_SCOPE static
