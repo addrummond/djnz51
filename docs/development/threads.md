@@ -246,8 +246,8 @@ python3 benchmarks/threads/check_digits.py < capture.bin
 
 The checker compares each line against the truncated host constants.
 It checks alignment, the two-place lead limit and the final `Done.` line.
-It rejects missing or extra output. For a build with `-DPLACES=6`, pass `--places 6`
-to the checker.
+It rejects missing or extra output. If you set `max_places` to 6 in `digits.c`,
+pass `--places 6` to the checker.
 `TestThreadStressImages` checks that the firmware links on the SB1.
 
 ## Busy Bee hardware probes

@@ -150,7 +150,7 @@ Done.
 ```
 
 Each thread stops after twelve decimal places. To choose a shorter run,
-add `-DPLACES=6` before the source filename. Valid counts are 1 through 12.
+set `max_places` in `digits.c` to a value from 1 to 11 and rebuild.
 The last writer prints `Done.` after both final results. Main calls
 `thrd_exit(0)` after computing e, and the π worker returns. The last
 thread to exit calls `__halt()` with interrupts masked. The simulator

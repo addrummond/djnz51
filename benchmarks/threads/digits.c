@@ -2,7 +2,7 @@
 // Main computes e and the worker computes pi under Timer 2 preemption.
 // Each prints one more decimal place per line and waits if its next line
 // would put it more than two places ahead. The last writer prints Done.
-// Both threads exit after PLACES decimal places (default 12, range 1 to 12).
+// Both threads exit after printing max_places decimal places.
 //
 // From the repository root, choose the command for your board.
 // EFM8SB1
@@ -26,13 +26,7 @@
 
 const unsigned djnz51_tick_hz = 5000;
 const unsigned djnz51_quantum = 1;
-
-#ifndef PLACES
-#define PLACES 12
-#endif
-#if PLACES < 1 || PLACES > 12
-#error PLACES must be between 1 and 12
-#endif
+const unsigned max_places = 12; // 1 to 12 decimal places.
 
 mtx_t console;
 cnd_t progress;
@@ -148,7 +142,7 @@ void print_result(const char *name, unsigned char places) {
         cnd_wait(&progress, &console);
     printf("%s %c.%s\r\n", name, sum[0], &sum[1]);
     printed[self] = places;
-    if (places == PLACES && printed[1 - self] == PLACES)
+    if (places == max_places && printed[1 - self] == max_places)
         puts("Done.\r");
     cnd_signal(&progress);
     mtx_unlock(&console);
@@ -158,7 +152,7 @@ void print_result(const char *name, unsigned char places) {
 // e = 1 + 1/1! + 1/2! + ... . At p places include through 1/(p+6)!.
 void calculate_e(void) {
     start_series(1);
-    for (unsigned char i = 1; i <= PLACES + 6; ++i) {
+    for (unsigned char i = 1; i <= max_places + 6; ++i) {
         divide(i, 0);
         add_term();
         if (i > 6) print_result("e ", i - 6);
@@ -169,7 +163,7 @@ void calculate_e(void) {
 // than half its predecessor. Include 1 + 4p steps for p places.
 void calculate_pi(void) {
     start_series(2);
-    for (unsigned char i = 1; i <= 4 * PLACES + 1; ++i) {
+    for (unsigned char i = 1; i <= 4 * max_places + 1; ++i) {
         float24_t carry = 0;
         for (unsigned char j = sizeof term; j; ) {
             float24_t n = (float24_t)term[--j] * i + carry;
