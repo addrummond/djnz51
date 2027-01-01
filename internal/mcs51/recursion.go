@@ -24,18 +24,8 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 	if memo != nil && memo.stats != nil {
 		defer memo.stats.search.measure()()
 	}
-	if len(p.ThreadRoots) > 0 {
-		out, err := memo.measureThreadProgram(q, trial)
-		for _, t := range memo.tableVariants(q, trial) {
-			opt, fail := memo.measureThreadProgram(t, trial)
-			if fail == nil && (err != nil || compareImages(opt, out) < 0) {
-				out, err = opt, nil
-			}
-		}
-		return out, err
-	}
 	var staged Output
-	stagedSearch := stageSearch(p)
+	stagedSearch := len(p.ThreadRoots) == 0 && stageSearch(p)
 	if memo == nil && stagedSearch {
 		memo = new(searchMemo)
 	}
@@ -55,6 +45,16 @@ func (memo *searchMemo) measureProgram(p, q *ir.Program, trial bool) (Output, er
 		if cap(memo.outlines) != workers {
 			memo.outlines = make(chan *outlineScratch, workers)
 		}
+	}
+	if len(p.ThreadRoots) > 0 {
+		out, err := memo.measureThreadProgram(q, trial)
+		for _, t := range memo.tableVariants(q, trial) {
+			opt, fail := memo.measureThreadProgram(t, trial)
+			if fail == nil && (err != nil || compareImages(opt, out) < 0) {
+				out, err = opt, nil
+			}
+		}
+		return out, err
 	}
 	if stagedSearch && !memo.exactRAM {
 		// Cheaper arithmetic sequences can disrupt sharing and
@@ -111,6 +111,15 @@ func (memo *searchMemo) comparePrograms(p, q *ir.Program, trial bool) (Output, e
 	if err != nil {
 		return Output{}, err
 	}
+	variants, err := memo.programVariants(q, bits, trial)
+	if err != nil {
+		return Output{}, err
+	}
+	if memo != nil && memo.survey && memo.regions != nil && memo.regions.replay {
+		if out, ok := memo.replayRegion(variants, trial); ok {
+			return out, nil
+		}
+	}
 	var base Output
 	if p != q && !q.Required {
 		var fail error
@@ -125,14 +134,14 @@ func (memo *searchMemo) comparePrograms(p, q *ir.Program, trial bool) (Output, e
 	}
 	// Survey variants share the same placement budget. Full searches
 	// also own mutable inlining summaries and run one variant at a time.
-	variants, err := memo.programVariants(q, bits, trial)
-	if err != nil {
-		return Output{}, err
+	var screen map[string]bool
+	if memo != nil && memo.survey && (memo.regions == nil || memo.regions.skip == nil) {
+		screen = memo.screenFamilies(variants, budget, trial)
 	}
-	return memo.compareVariants(variants, base, budget, build)
+	return memo.compareVariants(variants, base, budget, screen, build)
 }
 
-func (memo *searchMemo) compareVariants(variants []programVariant, base, budget Output, build func(*ir.Program) (Output, error)) (Output, error) {
+func (memo *searchMemo) compareVariants(variants []programVariant, base, budget Output, screen map[string]bool, build func(*ir.Program) (Output, error)) (Output, error) {
 	var plan *regionSurvey
 	limit := 1
 	if memo != nil && memo.survey {
@@ -145,7 +154,7 @@ func (memo *searchMemo) compareVariants(variants []programVariant, base, budget 
 	var best Output
 	var pending, deferred []int
 	for i, v := range variants {
-		if plan != nil && plan.skip[v.family] {
+		if screen[v.family] || plan != nil && plan.skip[v.family] {
 			deferred = append(deferred, i)
 			failures[i] = errNoGain
 		} else {
@@ -171,7 +180,11 @@ func (memo *searchMemo) compareVariants(variants []programVariant, base, budget 
 		}
 	}
 	run(pending)
-	if plan != nil {
+	if len(screen) > 0 && (err != nil || !fitsFlash(best) || best.finalist == nil || best.finalist.family == "") {
+		run(deferred)
+		screen = nil
+	}
+	if plan != nil && plan.skip != nil {
 		plan.reduced = len(deferred) > 0
 		if plan.reduced && (err != nil || !plan.close(best)) {
 			run(deferred)
@@ -187,7 +200,14 @@ func (memo *searchMemo) compareVariants(variants []programVariant, base, budget 
 		best.considerAlternate(base)
 		if plan != nil && plan.skip == nil && fitsFlash(best) {
 			plan.size = best.size()
-			plan.skip = make(map[string]bool)
+			plan.primary = best.finalist.family
+			for _, v := range variants {
+				plan.families = append(plan.families, v.family)
+			}
+			plan.skip = screen
+			if plan.skip == nil {
+				plan.skip = make(map[string]bool)
+			}
 			for i, v := range variants {
 				if v.family != "table" && failures[i] == nil && results[i].size() > plan.size+4*surveyWindow {
 					plan.skip[v.family] = true

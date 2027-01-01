@@ -81,6 +81,7 @@ func (m *searchMemo) roundHint(names []string, keep hotSet) (digest, int) {
 // SP's byte value distinct (outlineBytes), and leave switch XOR deltas,
 // addresses, labels and branch displacements literal.
 type immediateClasses struct {
+	adds  [256]struct{ first, count int }
 	loads [8][256]struct{ first, count int }
 	ids   [270][256]byte
 	next  [270]byte
@@ -125,6 +126,13 @@ func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 		n := &a.nodes[i]
 		if n.localCode || n.longBranch || n.pageBranch || n.via != 0 {
 			return digest{}, false
+		}
+		if n.op == opADDI && len(n.args) == 1 && uint(n.args[0]) < 256 {
+			sites := &c.adds[n.args[0]]
+			if sites.count == 0 {
+				sites.first = i
+			}
+			sites.count++
 		}
 		if n.op == opMOVRI {
 			if len(n.args) != 2 || uint(n.args[0]) > 7 || uint(n.args[1]) > 255 {
@@ -184,7 +192,19 @@ func (a *Asm) scoreKey(eligible map[string]bool) (digest, bool) {
 		case opMOVAI:
 			group = 264
 		case opADDI:
-			group = 265
+			if len(n.args) != 1 || uint(n.args[0]) > 255 {
+				return digest{}, false
+			}
+			v := n.args[0]
+			sites := c.adds[v]
+			id := sites.first + 1
+			if v == 0x81 {
+				id = 0
+			} else if sites.count == 2 && i != sites.first && independentAdds(a.nodes, sites.first, i) {
+				id = i + 1
+			}
+			buf = binary.AppendUvarint(buf, uint64(id))
+			continue
 		case opADDCI:
 			group = 266
 		case opSUBBI:
@@ -304,4 +324,54 @@ func (m *searchMemo) recordProbe(key digest, limit int, result Output, failure e
 	} else if failure == nil {
 		m.scores.record(key, result.size()<<1|int(boolValue(!fitsFlash(result))))
 	}
+}
+
+// Signed comparisons often lower to XOR, ADD, then a carry branch.
+// Two equal additions can share at most the four bytes of XOR and ADD
+// if the preceding opcodes differ and the forward branches must include
+// different fallthrough opcodes. Four bytes at two sites cannot pay for
+// two calls and a helper. The branch also blocks tail folding. Replacing
+// either neighbour with a shared call preserves the distinction because
+// equal calls require matching bodies. Keep larger classes intact.
+func independentAdds(nodes []node, x, y int) bool {
+	context := func(i int) (int, int) {
+		step := func(i, d int) int {
+			i += d
+			for i >= 0 && i < len(nodes) && nodes[i].kind == labelNode {
+				i += d
+			}
+			return i
+		}
+		start := step(i, -1)
+		if start < 0 || nodes[start].op != opXRLI {
+			return -1, -1
+		}
+		left := step(start, -1)
+		branch := step(i, 1)
+		if left < 0 || branch >= len(nodes) || nodes[branch].op != opJNC && nodes[branch].op != opJC {
+			return -1, -1
+		}
+		right := step(branch, 1)
+		if right >= len(nodes) {
+			return -1, -1
+		}
+		found := false
+		for j := right + 1; j < min(len(nodes), right+128); j++ {
+			if nodes[j].kind == labelNode && nodes[j].label == nodes[branch].label {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return -1, -1
+		}
+		l, r := outlineBytes(nodes[left]), outlineBytes(nodes[right])
+		if len(l) == 0 || len(r) == 0 {
+			return -1, -1
+		}
+		return int(l[0]), int(r[0])
+	}
+	l, r := context(x)
+	a, b := context(y)
+	return l >= 0 && a >= 0 && l != a && r != b
 }

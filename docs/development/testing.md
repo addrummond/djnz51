@@ -588,7 +588,8 @@ with a separately built reference revision to catch changes shared by
 both paths.
 
 The `skipped_candidates` counter counts inlining alternatives omitted
-before placement by replaying an entire round. The `rejected_by_path`
+before placement by replaying an entire round or sampling similar
+helpers in the first round. The `rejected_by_path`
 counter measures individual RAM placements ruled out by rechecking
 a call path, including paths from other candidates in the same build.
 One candidate may need several placement attempts as locals spill.

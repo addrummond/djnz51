@@ -14,15 +14,15 @@ import (
 // including any spills and the cost of sharing frames across threads.
 func (memo *searchMemo) measureThreadProgram(p *ir.Program, trial bool) (Output, error) {
 	build := func(t *ir.Program) (Output, error) { return memo.measureThreads(t, trial) }
-	base, err := sizeRecursion(p, build)
+	type candidate struct {
+		program  *ir.Program
+		mappings [][]int
+		out      Output
+		err      error
+	}
+	choices := []candidate{{program: p}}
 	try := func(q *ir.Program, mappings ...[]int) {
-		opt, fail := sizeRecursion(q, build)
-		if fail == nil && (err != nil || compareImages(opt, base) < 0) {
-			for _, mapping := range mappings {
-				remapMain(opt, mapping)
-			}
-			base, err = opt, nil
-		}
+		choices = append(choices, candidate{program: q, mappings: mappings})
 	}
 	bits, fail := p.PropagateBits()
 	if fail != nil {
@@ -58,7 +58,26 @@ func (memo *searchMemo) measureThreadProgram(p *ir.Program, trial bool) (Output,
 	} else if fields != specialized {
 		optimize(fields)
 	}
-	return base, err
+	if memo != nil {
+		memo.prepareRoots(p)
+	}
+	// Search independent variants concurrently, then break ties in source
+	// order. Only the winner needs its main instruction numbers restored.
+	memo.parallel(len(choices), len(choices), func(i int) {
+		c := &choices[i]
+		c.out, c.err = sizeRecursion(c.program, build)
+	})
+	best := &choices[0]
+	for i := 1; i < len(choices); i++ {
+		c := &choices[i]
+		if c.err == nil && (best.err != nil || compareImages(c.out, best.out) < 0) {
+			best = c
+		}
+	}
+	for _, mapping := range best.mappings {
+		remapMain(best.out, mapping)
+	}
+	return best.out, best.err
 }
 
 // Threaded programs use a separate search from measureStorage. Compare
@@ -81,7 +100,8 @@ func (memo *searchMemo) threadVariants(p *ir.Program, trial bool) (Output, error
 	var best Output
 	var err error
 	try := func(program *ir.Program, pcs []int) {
-		out, fail := memo.emitCandidate(program, trial, nil, nil, true, nil, 0, true, 0)
+		limit := candidateLimit(best, 0, 0)
+		out, fail := memo.emitCandidate(program, trial, nil, nil, true, nil, 0, true, limit)
 		if fail != nil {
 			if err == nil {
 				err = fail

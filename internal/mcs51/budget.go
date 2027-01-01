@@ -1,27 +1,33 @@
 package mcs51
 
 import (
-	"math"
 	"runtime"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
 )
 
+// Use host capacity rather than fluctuating free pages. Recheck the Go
+// memory limit on each search because the caller can change it at runtime.
+var systemMemory = sync.OnceValue(physicalMemory)
+
+func searchParallelism(instructions int) int {
+	budget := searchBudget(systemMemory(), debug.SetMemoryLimit(-1))
+	return workerCount(instructions, runtime.GOMAXPROCS(0), budget)
+}
+
+func searchBudget(ram uint64, limit int64) int64 {
+	if ram == 0 {
+		return min(limit, 8<<30)
+	}
+	// Divide first so the product cannot overflow.
+	return int64(min((ram/4)*3, uint64(limit)))
+}
+
 // Worker storage includes simultaneous assembly streams, page buffers,
 // outline indices and an IR copy. Leave half the working budget available
 // for shared inputs, memoized analyses and the garbage collector.
-func searchParallelism(instructions int) int {
-	return workerCount(instructions, runtime.GOMAXPROCS(0), debug.SetMemoryLimit(-1))
-}
-
-func workerCount(instructions, cpus int, memory int64) int {
-	// Do not treat the runtime's unlimited sentinel as available RAM.
-	// An explicit heap limit can fund larger searches, up to 4 GiB.
-	budget := min(memory, 4<<30)
-	if memory == math.MaxInt64 {
-		budget = 1536 << 20
-	}
+func workerCount(instructions, cpus int, budget int64) int {
 	available := budget / 2
 	// Charge the fixed scratch separately from the compact assembly
 	// and IR arrays. Keep extra collector headroom under tight limits.
@@ -29,7 +35,7 @@ func workerCount(instructions, cpus int, memory int64) int {
 	if budget < 1536<<20 {
 		perWorker = max(perWorker, 8<<20+int64(instructions)*(10<<10))
 	}
-	return max(1, min(cpus, int(available/perWorker)))
+	return max(1, int(min(int64(cpus), available/perWorker)))
 }
 
 // The calling goroutine already owns one worker. Nested searches can

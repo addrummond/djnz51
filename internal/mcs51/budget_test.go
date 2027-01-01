@@ -41,11 +41,26 @@ func TestWorkerBudgetHeadroom(t *testing.T) {
 			last = got
 		}
 	}
-	const n = 100000
-	def := workerCount(n, 64, math.MaxInt64)
-	large := workerCount(n, 64, 4<<30)
-	if def != workerCount(n, 64, 1536<<20) || large <= def || large != workerCount(n, 64, 8<<30) {
-		t.Fatalf("unexpected default or explicit budget: %d, %d", def, large)
+}
+
+func TestSearchBudgetCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		ram         uint64
+		limit, want int64
+	}{
+		{24 << 30, math.MaxInt64, 18 << 30},
+		{24 << 30, 10 << 30, 10 << 30},
+		{8 << 30, 16 << 30, 6 << 30},
+		{0, math.MaxInt64, 8 << 30},
+		{0, 512 << 20, 512 << 20},
+		{24 << 30, 0, 0},
+	} {
+		if got := searchBudget(tc.ram, tc.limit); got != tc.want {
+			t.Fatalf("RAM %d, limit %d: got %d, want %d", tc.ram, tc.limit, got, tc.want)
+		}
+	}
+	if workerCount(100000, 64, 18<<30) <= workerCount(100000, 64, 4<<30) {
+		t.Fatal("larger memory budget did not admit additional workers")
 	}
 }
 

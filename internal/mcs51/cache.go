@@ -27,13 +27,21 @@ type buildCache struct {
 	stats    *BuildStats
 }
 
-// Include local changes and build flags even for unversioned developer builds.
-var defaultCache = sync.OnceValue(func() buildCache {
+func cacheDir() string {
 	if os.Getenv("DJNZ51_CACHE") == "off" {
-		return buildCache{}
+		return ""
 	}
 	root, err := os.UserCacheDir()
 	if err != nil || !filepath.IsAbs(root) {
+		return ""
+	}
+	return filepath.Join(root, "djnz51", "v1")
+}
+
+// Include local changes and build flags even for unversioned developer builds.
+var defaultCache = sync.OnceValue(func() buildCache {
+	dir := cacheDir()
+	if dir == "" {
 		return buildCache{}
 	}
 	path, err := os.Executable()
@@ -49,7 +57,7 @@ var defaultCache = sync.OnceValue(func() buildCache {
 	if _, err = io.Copy(h, f); err != nil {
 		return buildCache{}
 	}
-	return buildCache{filepath.Join(root, "djnz51", "v1"), digest(h.Sum(nil)), nil}
+	return buildCache{dir, digest(h.Sum(nil)), nil}
 })
 
 // The project key locates a bounded collection of previous ordering decisions.
@@ -59,6 +67,10 @@ func (c buildCache) keys(units []ir.Unit, opts Options) (project, image digest) 
 	h := sha256.New()
 	h.Write(c.compiler[:])
 	add := func(b []byte) { h.Write(binary.AppendUvarint(nil, uint64(len(b)))); h.Write(b) }
+	if opts.InlineSeed == nil {
+		seed := DefaultInlineSeed
+		opts.InlineSeed = &seed
+	}
 	options, _ := json.Marshal(opts)
 	add(options)
 	for _, u := range units {
@@ -91,7 +103,7 @@ func (c buildCache) measure(units []ir.Unit, opts Options) (Output, error) {
 	return c.measureWith(units, opts, new(searchMemo))
 }
 
-func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo) (Output, error) {
+func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo) (result Output, failure error) {
 	if opts.C2D != C2DOff {
 		if !opts.Target.EFM8SB1() || opts.Semihosting != 0 {
 			return Output{}, fmt.Errorf("-stdout=c2d requires EFM8SB1 without -semihosting")
@@ -119,7 +131,6 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		units = append(slices.Clip(units), runtime)
 	}
 	if opts.Threads != 0 || opts.FastSwitch {
-		c.dir = ""
 		runtime, err := opts.threadRuntime()
 		if err != nil {
 			return Output{}, err
@@ -128,6 +139,7 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 	}
 	c.stats = opts.Stats
 	memo.stats = opts.Stats
+	memo.inlineSeed = opts.InlineSeed
 	memo.target = opts.Target
 	memo.listing = opts.Listing != nil
 	memo.profile = opts.Profile
@@ -213,6 +225,18 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 				}
 			}
 		}
+	}
+	// Thread variants have their own search and frame sharing rules.
+	// Only reuse a complete image with identical inputs and scheduler.
+	if c.dir != "" && opts.Threads != 0 {
+		cache := c
+		c.dir = ""
+		defer func() {
+			if failure == nil {
+				cache.writeImage(image, result, opts.Listing, p.RuntimeSource)
+				cache.trim()
+			}
+		}()
 	}
 	if c.dir == "" && opts.Listing == nil {
 		return memo.measureHot(p, opts.Trial)

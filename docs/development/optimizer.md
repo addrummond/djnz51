@@ -569,6 +569,10 @@ the original source buffers, macro spellings and physical line mappings.
 A plain image without annotations cannot answer an HTML request directly.
 On a miss, djnz51 parses and links all units before considering reuse.
 
+Threaded builds reuse only complete images. The key includes the scheduler
+source, thread count and switch mode. A miss runs the threaded search,
+including frame sharing and stack reservation, with fresh placement data.
+
 * A second key covers the project and the whole linked program. Stable
   instruction indices replace line numbers during optimization. A cached
   index for each listing row lets djnz51 apply the current source lines even
@@ -678,6 +682,11 @@ On a miss, djnz51 parses and links all units before considering reuse.
   sequence at both sites. Unknown cases keep the equality dependency.
   Registers stay literal throughout this check. Changing one function's
   register assignments can change sharing with another function.
+  For signed comparisons, two equal immediate additions following
+  immediate XORs can share at most four bytes when the preceding opcodes
+  differ and the forward carry branches must include different fallthrough
+  opcodes. Two sites of that length cannot pay for a helper. The cache
+  can price those additions independently.
 * The initial inlining pass caches substitutions within a budget equal
   to the input program's IR instruction count. A worker can reuse a
   substitution when the call site and callee body both match the cached
@@ -791,6 +800,13 @@ startup and the CODE payload in flash measurements.
 
 ## Whole-program size search
 
+Threaded programs compare independent IR variants within the build's
+worker and memory budgets. Workers share immutable function summaries,
+including register exclusions. Ties follow the original variant order.
+Once a fitting image exists, a later alternative can stop linking when
+its instruction bytes reach that size. Branch relaxation can only add
+bytes. Both the ordinary and outlined layouts get their own check.
+
 [Literal pooling](../../internal/ir/literal_pool.go) collects the bases
 reaching each formal during pointer resolution, including calls through
 wrappers. A candidate needs a byte load inside a loop and at least two
@@ -893,14 +909,23 @@ excluding recursive and speed-directed programs. A register allocation
 probe on the unexpanded program supplies the DATA budget for loop
 expansion. The winner must still satisfy any pointer narrowing assumptions.
 
-For several statement-level speed choices, the initial survey prices
-every applicable rewrite. Subsequent trials defer rewrites more than
-128 occupied bytes behind that baseline. New rewrites, failed probes and
-table specializations stay in contention. The compiler restores the full
-survey if the best probe moves by more than 32 bytes, fails to link or
-overflows flash, or if the finished image fails to fit. This heuristic
-can miss a rewrite whose relative cost improves sharply while the leading
-probe stays close. The shortlist lasts for one region search.
+With four or more rewrite families, the initial survey first links a
+folded, inlined version of each. Families more than 128 occupied bytes
+behind the leader defer their loop, pointer and storage combinations.
+Failed probes and table specializations remain eligible. The survey
+restores deferred families if the shortlist fails to fit or the
+unevaluated program wins.
+
+For several statement-level speed choices, a single baseline finalist
+can supply the rewrite, loop choice and DATA limit for subsequent trials
+with the same families. The compiler checks the new linked size and
+flash fit after recomputing pointer widths and storage. A missing rewrite,
+a failed link or a change of more than 32 bytes triggers a wider search.
+That search can defer families more than 128 bytes behind the baseline,
+restoring them if the leading probe also falls outside the window or the
+finished image fails to fit. These heuristics can miss a smaller image
+when a deferred combination would change the ranking. The shortlist
+lasts for one region search.
 
 Before trying a sequence of changes with a limited first region, the
 compiler checks that first estimate with scheduled code and ranked
@@ -955,9 +980,30 @@ each remaining helper in turn. The search stops when another round
 cannot improve the result. This greedy search can miss a pair of
 helpers that only saves space when retained together.
 
-Each round considers every remaining helper. With N eligible helpers
-the first round tests N + 1 choices and subsequent rounds test at most
-N − 1, N − 2 and so on.
+With N eligible helpers the first round has N + 1 choices and subsequent
+rounds have at most N − 1, N − 2 and so on. Each choice can require
+placing and linking the whole program.
+
+In the first round of an unprofiled staged search with at least 64 helpers,
+the compiler [groups leaf helpers](../../internal/mcs51/sample.go) by caller,
+operation sequence and temporary types. For groups of at least 24 it
+tests the first and last helpers in declaration order and divides the
+interior into ten contiguous groups of nearly equal size. A PCG generator
+uses the [inlining seed](../firmware.md#inlining-seed) to pick one helper
+from each. Restarting the generator for each
+family keeps the positions independent of map iteration, worker order
+and edits to constants. The varying gaps reduce the risk of sampling
+the same position in each cycle of a repeating pattern.
+It tests all other helpers, including those with calls, assembly, atomic
+operations or speed regions. Full inlining establishes the initial size
+cutoff before workers start.
+
+The search can skip the rest only if full inlining wins, leaves at least
+32 bytes of flash above the image and beats every sampled exclusion by
+more than two bytes. A failed placement or a close result triggers the
+remaining trials in the same round. Ties still follow source order.
+This heuristic can miss a smaller image because constants, sharing and
+page boundaries can affect individual helpers differently.
 
 In a staged search, a second helper within two bytes of the winning
 first exclusion can seed an alternative path. Ties follow source order.
@@ -971,8 +1017,10 @@ An equal size preserves the greedy result.
 The [worker budget](../../internal/mcs51/budget.go) is shared across a
 build. Go's available parallelism, the program's IR instruction count
 and the runtime memory limit determine how many workers can run together.
-With no runtime limit the planner assumes a 1536 MiB working set. A finite
-`GOMEMLIMIT` replaces that estimate up to 4 GiB. Half the estimate is
+The planner budgets 75% of detected physical RAM, or 8 GiB if detection
+fails. Linux also checks for a smaller memory limit at the cgroup mount.
+A lower `GOMEMLIMIT` takes precedence. This budget controls worker
+admission without setting the Go heap limit. Half the estimate is
 reserved for shared data and garbage collection. Limits below 1536 MiB
 increase the per-worker estimate for additional collector headroom.
 The planner does not enforce a hard limit on process memory.
@@ -1374,6 +1422,11 @@ keep arithmetic loops and repeated sequences inside the function to save
 call and return cycles. Verify interrupt timing on hardware.
 
 ## Recursion and frame placement
+
+Reserving the stack in upper IDATA can require another placement pass.
+Within one candidate, the compiler reuses instruction selection and the
+allocated frames when the selector's view of all locations and the end
+of direct storage match. It still checks the new stack and XDATA limits.
 
 [Direct scalar recursion](../../internal/ir/recursion.go) can use a
 loop with separate save arrays. [Component lowering](../../internal/ir/cycles.go)

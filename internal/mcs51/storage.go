@@ -151,6 +151,13 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 	if p.DirectLimit != 0 {
 		limit = p.DirectLimit
 	}
+	// Reserving an IDATA stack can leave every selector input and frame
+	// base unchanged. Keep one allocation local to this placement search.
+	var prior map[string]place.Location
+	var plans map[string]plan
+	var frames map[string]frame
+	var m Map
+	var base int
 	heuristic := over
 	for limit >= 8 {
 		over := heuristic
@@ -217,7 +224,6 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 				}
 			}
 		}
-		plans := make(map[string]plan, len(p.Funcs))
 		for _, f := range p.Funcs {
 			// Local addresses depend on frame sizes, but their access
 			// instructions are known before assigning frame bases.
@@ -250,35 +256,39 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 			delete(direct, "__switch_request")
 			delete(direct, "__exit_request")
 		}
-		if memo.exceedsDirect(p, facts, direct, volatile, bounds, requiredDirect) {
-			if memo.stats != nil {
-				memo.stats.pressureSkips.Add(1)
+		if plans == nil || base != r.DirectEnd || !maps.Equal(prior, direct) {
+			prior, base = direct, r.DirectEnd
+			plans = make(map[string]plan, len(p.Funcs))
+			if memo.exceedsDirect(p, facts, direct, volatile, bounds, requiredDirect) {
+				if memo.stats != nil {
+					memo.stats.pressureSkips.Add(1)
+				}
+				return Map{}, nil, nil, errDirectOverflow
 			}
-			return Map{}, nil, nil, errDirectOverflow
-		}
-		var selected func()
-		if memo != nil && memo.stats != nil {
-			selected = memo.stats.selection.measure()
-		}
-		for j, f := range p.Funcs {
-			var pl plan
-			if facts != nil {
-				pl = memo.selectFacts(facts[j], direct, volatile)
-			} else {
-				pl = selectCode(f, direct, volatile)
+			var selected func()
+			if memo != nil && memo.stats != nil {
+				selected = memo.stats.selection.measure()
 			}
-			pl.bounds = bounds
-			plans[f.Name] = pl
+			for j, f := range p.Funcs {
+				var pl plan
+				if facts != nil {
+					pl = memo.selectFacts(facts[j], direct, volatile)
+				} else {
+					pl = selectCode(f, direct, volatile)
+				}
+				pl.bounds = bounds
+				plans[f.Name] = pl
+			}
+			if selected != nil {
+				selected()
+			}
+			m, frames = allocateWithFacts(p, plans, r.DirectEnd, false, banks, facts)
+			if m.RAM+m.Stack+extra > 128 {
+				m, frames = allocateWithFacts(p, plans, r.DirectEnd, true, banks, facts)
+			}
+			m.Stack += extra
+			m.HelperStack = extra
 		}
-		if selected != nil {
-			selected()
-		}
-		m, frames := allocateWithFacts(p, plans, r.DirectEnd, false, banks, facts)
-		if m.RAM+m.Stack+extra > 128 {
-			m, frames = allocateWithFacts(p, plans, r.DirectEnd, true, banks, facts)
-		}
-		m.Stack += extra
-		m.HelperStack = extra
 		reserve := m.RAM - r.DirectEnd
 		// An oversized frame needs spilling even with the entire stack
 		// in IDATA. Trying the upper stack first can reject an otherwise
@@ -303,6 +313,7 @@ func (memo *searchMemo) placeCandidate(p *ir.Program, fixed map[string]string, u
 			continue
 		}
 		m.Target = config.Target
+		m.InlineSeed = memo.seed()
 		if s := m.Scheduler; s != nil {
 			start := r.ExternalEnd
 			for j := range s.Slots {

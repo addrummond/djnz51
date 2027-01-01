@@ -48,7 +48,7 @@ func (m *searchMemo) roundProgram(p *ir.Program, trial, upper bool, hot hotSet) 
 	return digest(h.Sum(nil))
 }
 
-func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, variant func(string) (*ir.Program, []int), best Output, trial, upper bool, hot hotSet, first int, runner *int) (Output, int) {
+func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, variant func(string) (*ir.Program, []int), best Output, trial, upper bool, hot hotSet, first int, runner *inlineSurvey) (Output, int) {
 	if program == (digest{}) || len(names) > 65535 {
 		return m.inlineRound(names, variant, best, trial, upper, hot, first, runner)
 	}
@@ -60,15 +60,15 @@ func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, va
 		secondKey = sha256.Sum256(append(data, "runner"...))
 		saved := m.scores.previous[secondKey]
 		if saved >= 1 && saved <= len(names) {
-			*runner = saved - 1
+			runner.second = saved - 1
 		} else {
-			*runner = -1
+			runner.second = -1
 		}
 	}
 	// 1 denotes a round where even the best exclusion lost. Otherwise
 	// rebuild the winning candidate and its ordinary-stack retry so the
 	// current invocation supplies every source location and emitted byte.
-	if saved := m.scores.previous[key]; saved >= 1 && saved <= len(names)+1 && (runner == nil || *runner >= 0) {
+	if saved := m.scores.previous[key]; saved >= 1 && saved <= len(names)+1 && (runner == nil || runner.second >= 0) {
 		winner := saved - 2
 		out := best
 		if winner >= 0 {
@@ -80,7 +80,7 @@ func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, va
 		}
 		m.scores.record(key, saved)
 		if runner != nil {
-			m.scores.record(secondKey, *runner+1)
+			m.scores.record(secondKey, runner.second+1)
 		}
 		if m.stats != nil {
 			m.stats.roundSkips.Add(int64(len(names) - int(boolValue(winner >= 0))))
@@ -90,7 +90,7 @@ func (m *searchMemo) searchRound(program digest, keep hotSet, names []string, va
 	out, winner := m.inlineRound(names, variant, best, trial, upper, hot, first, runner)
 	m.scores.record(key, winner+2)
 	if runner != nil {
-		m.scores.record(secondKey, *runner+1)
+		m.scores.record(secondKey, runner.second+1)
 	}
 	return out, winner
 }

@@ -98,7 +98,7 @@ func TestRelaxCascadingBranches(t *testing.T) {
 	}
 	a.Label("far")
 	a.Emit("RET")
-	labels, pcs, err := a.relax()
+	labels, pcs, err := a.relax(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,5 +146,16 @@ func TestBufferedSeed(t *testing.T) {
 		if _, _, _, err := a.placeWith(&searchMemo{}, 0); err == nil {
 			t.Fatal("accepted an invalid register in the seed")
 		}
+	}
+}
+
+func TestBuildBelowRelaxedSize(t *testing.T) {
+	// Each call widens from two bytes to three across the page boundary.
+	const size = 4*3 + 1 + 2048 + 1
+	if _, _, _, err := distantHelper().buildBelow(size); err != errNoGain {
+		t.Fatalf("equal size must lose, got %v", err)
+	}
+	if img, _, _, err := distantHelper().buildBelow(size + 1); err != nil || len(img) != size {
+		t.Fatalf("smaller image rejected: %d bytes, %v", len(img), err)
 	}
 }

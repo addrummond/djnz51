@@ -405,3 +405,25 @@ func TestCacheSelectionAcrossEarlierEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineSeedCacheKeys(t *testing.T) {
+	c := buildCache{dir: t.TempDir()}
+	units := []ir.Unit{{Name: "main.c", Source: []byte("volatile unsigned char x;void main(void){x++;}")}}
+	for _, tc := range []struct {
+		seed *uint64
+		want uint64
+		hit  bool
+	}{
+		{nil, 1, false}, {new(uint64(0)), 0, false}, {new(uint64(1)), 1, true},
+		{new(^uint64(0)), ^uint64(0), false}, {new(uint64(0)), 0, true},
+	} {
+		stats := NewBuildStats()
+		got, err := c.measure(units, Options{InlineSeed: tc.seed, Stats: stats})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Map.InlineSeed != tc.want || (stats.parse.calls.Load() == 0) != tc.hit || (!tc.hit && stats.candidates.Load() == 0) {
+			t.Fatalf("seed %d hit %t: map seed %d, parses %d, candidates %d", tc.want, tc.hit, got.Map.InlineSeed, stats.parse.calls.Load(), stats.candidates.Load())
+		}
+	}
+}

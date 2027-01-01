@@ -10,12 +10,15 @@ type loopRewrite func(*ir.Program) (*ir.Program, []int)
 // close to the baseline. Keep four runner-up windows and widen the search
 // if the best probe moves by more than one window.
 type regionSurvey struct {
-	size    int
-	skip    map[string]bool
-	reduced bool
-	family  string
-	loop    loopRewrite
-	direct  int
+	size     int
+	skip     map[string]bool
+	reduced  bool
+	replay   bool
+	families []string
+	primary  string
+	family   string
+	loop     loopRewrite
+	direct   int
 }
 
 func (r *regionSurvey) close(out Output) bool {
@@ -99,6 +102,7 @@ func (m *searchMemo) finishSurvey(out Output, trial bool) Output {
 		best = m.finishSearch(out, trial)
 	}
 	if r := m.regions; r != nil && winner != nil && !r.reduced {
+		r.replay = out.finalist.alternate == nil && winner.family != "" && winner.family != "table" && r.size > 0 && winner.family == r.primary
 		r.family = winner.family
 		r.loop = winner.loop
 		r.direct = winner.p.DirectLimit
@@ -185,4 +189,80 @@ func (o Output) size() int {
 		return o.probe.size
 	}
 	return len(o.Image)
+}
+
+// Price the same folded, inlined representation for each family before
+// expanding its loop, pointer and storage alternatives. Failed probes
+// remain eligible because another representation may fit.
+func (m *searchMemo) screenFamilies(variants []programVariant, budget Output, trial bool) map[string]bool {
+	if len(variants) < 4 {
+		return nil
+	}
+	sizes := make([]int, len(variants))
+	m.parallel(len(variants), len(variants), func(i int) {
+		out, err := buildCandidate(variants[i].p, budget, func(p *ir.Program) (Output, error) {
+			p, _ = p.ForwardCallResults()
+			p, _ = p.FoldConstants()
+			p, _ = inlineExcept(p.BindArguments())
+			return m.emitProgram(p, trial, nil, nil)
+		})
+		if err == nil {
+			sizes[i] = out.size()
+		}
+	})
+	best := 0
+	for _, n := range sizes {
+		if n > 0 && (best == 0 || n < best) {
+			best = n
+		}
+	}
+	skip := map[string]bool{}
+	for i, v := range variants {
+		if v.family != "table" && sizes[i] > best+4*surveyWindow {
+			skip[v.family] = true
+		}
+	}
+	return skip
+}
+
+// A speed edit with a single clear baseline finalist can start from its
+// rewrite and loop choice. Recompute pointer eligibility and placement,
+// and widen the search when the linked cost moves outside the window.
+func (m *searchMemo) replayRegion(variants []programVariant, trial bool) (Output, bool) {
+	r := m.regions
+	if len(r.families) != len(variants) {
+		return Output{}, false
+	}
+	for i, v := range variants {
+		if r.families[i] != v.family {
+			return Output{}, false
+		}
+	}
+	for _, v := range variants {
+		if v.family != r.family {
+			continue
+		}
+		p := *v.p
+		p.DirectLimit = r.direct
+		q := &p
+		var pcs []int
+		if r.loop != nil {
+			q, pcs = r.loop(q)
+			if q == &p {
+				return Output{}, false
+			}
+		}
+		out, err := m.measurePointerSlots(q, trial, nil, nil)
+		if err != nil || out.finalist == nil || !r.close(out) {
+			return Output{}, false
+		}
+		out.finalist.family = r.family
+		out.finalist.loop = r.loop
+		remapMain(out, pcs)
+		remapMain(out, p.MainMapping)
+		out.contributors = p.Contributors
+		r.reduced = true
+		return out, true
+	}
+	return Output{}, false
 }

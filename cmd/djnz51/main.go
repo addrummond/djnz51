@@ -52,6 +52,15 @@ func compile(args []string) error {
 	transport := fs.String("transport", "", "-stdout=c2d timing: pico (fast), spi-gpio or uart-gpio (default timing)")
 	semihost := fs.Bool("semihosting", false, "buffer stdout for an EFM8 C2 breakpoint")
 	capacity := fs.Int("semihosting-buffer", 32, "semihosted stdout capacity in bytes (1..127)")
+	var inlineSeed *uint64
+	fs.Func("inline-seed", fmt.Sprintf("set and remember the inlining sample seed (unsigned integer, default %d)", mcs51.DefaultInlineSeed), func(v string) error {
+		seed, err := strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("expected an unsigned 64-bit decimal integer")
+		}
+		inlineSeed = &seed
+		return nil
+	})
 	fastSwitch := fs.Bool("fast-switch", false, "unroll thread stack and frame transfers at the cost of flash")
 	threads := fs.Int("max-threads", 0, "maximum thread slots including main (2..16, 0 disables threads)")
 	recursionStack := fs.Int("recursion-stack", 0, "XDATA bytes per recursive execution context (0 uses bounded frames)")
@@ -247,7 +256,14 @@ func compile(args []string) error {
 		stats = mcs51.NewBuildStats()
 		defer stats.Write(os.Stderr)
 	}
-	out, err := build(fs.Args(), includes, defines, mcs51.Options{C2D: c2d, Semihosting: *capacity, Threads: *threads, FastSwitch: *fastSwitch, RecursionStack: *recursionStack, Stats: stats, Target: dev, SpeedLimit: speed, Profile: profile, Listing: source, Trial: *trial, Interrupts: interrupts, IRQPriorities: priorities})
+	explicitSeed := inlineSeed != nil
+	if !explicitSeed {
+		if seed, ok := mcs51.CachedInlineSeed(fs.Args()); ok {
+			inlineSeed = &seed
+			fmt.Fprintf(os.Stderr, "djnz51: using cached -inline-seed %d\n", seed)
+		}
+	}
+	out, err := build(fs.Args(), includes, defines, mcs51.Options{InlineSeed: inlineSeed, C2D: c2d, Semihosting: *capacity, Threads: *threads, FastSwitch: *fastSwitch, RecursionStack: *recursionStack, Stats: stats, Target: dev, SpeedLimit: speed, Profile: profile, Listing: source, Trial: *trial, Interrupts: interrupts, IRQPriorities: priorities})
 	if err != nil {
 		return err
 	}
@@ -256,17 +272,21 @@ func compile(args []string) error {
 	}
 	if *measure {
 		fmt.Println(flashReport(out))
-		if *path == "" {
-			return nil
+		if *path != "" {
+			err = out.WriteReport(*path)
 		}
-		return out.WriteReport(*path)
-	}
-	if source != nil {
-		if err := listing.Write(*path+".html", out, source, plugin); err != nil {
-			return err
+	} else {
+		if source != nil {
+			if err := listing.Write(*path+".html", out, source, plugin); err != nil {
+				return err
+			}
 		}
+		err = out.Write(*path)
 	}
-	return out.Write(*path)
+	if err == nil && explicitSeed {
+		mcs51.RememberInlineSeed(fs.Args(), *inlineSeed)
+	}
+	return err
 }
 
 func flashReport(out mcs51.Output) string {

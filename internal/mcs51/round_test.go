@@ -3,6 +3,8 @@ package mcs51
 import (
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/addrummond/djnz51/internal/ir"
@@ -66,13 +68,175 @@ func TestCachedRunnerUp(t *testing.T) {
 	for step := range 2 {
 		m := &searchMemo{stats: NewBuildStats()}
 		m.scores.previous = cache
-		var runner int
+		var runner inlineSurvey
 		out, winner := m.searchRound(digest{1}, nil, names, variant, Output{}, false, false, nil, 3, &runner)
-		if out.Image == nil || winner != 1 || runner != 2 || m.stats.roundSkips.Load() != int64(step*3) {
-			t.Fatalf("step %d winner %d runner %d skips %d", step, winner, runner, m.stats.roundSkips.Load())
+		if out.Image == nil || winner != 1 || runner.second != 2 || m.stats.roundSkips.Load() != int64(step*3) {
+			t.Fatalf("step %d winner %d runner %d skips %d", step, winner, runner.second, m.stats.roundSkips.Load())
 		}
 		for _, v := range m.scores.save() {
 			cache[v.Key] = v.Value
 		}
 	}
+}
+
+func TestInlineSurveyGroups(t *testing.T) {
+	p := &ir.Program{Funcs: []ir.Func{{Name: "main"}, {Name: "other"}}}
+	names := []string{""}
+	for i := 1; i <= 66; i++ {
+		name := fmt.Sprintf("f%d", i)
+		names = append(names, name)
+		f := ir.Func{Name: name, Code: []ir.Inst{{Op: ir.OpConst, Value: uint64(i)}, {Op: ir.OpRet}}, Temps: []ir.Type{ir.Byte}}
+		caller := 0
+		switch i {
+		case 18:
+			caller = 1
+		case 19:
+			f.Code[0].Op = ir.OpCall
+		case 20:
+			f.Code[0].Op = ir.OpAsm
+		case 21:
+			f.Temps[0] = ir.Uint
+		}
+		p.Funcs[caller].Code = append(p.Funcs[caller].Code, ir.Inst{Op: ir.OpCall, Name: name})
+		p.Funcs = append(p.Funcs, f)
+	}
+	var s inlineSurvey
+	s.groupHelpers(p, names, DefaultInlineSeed)
+	if len(s.sample) != 16 || len(s.deferred) != 50 {
+		t.Fatalf("sample %v, deferred %v", s.sample, s.deferred)
+	}
+	for _, i := range []int{1, 18, 19, 20, 21, 66} {
+		if !slices.Contains(s.sample, i) {
+			t.Fatalf("missing %d in %v", i, s.sample)
+		}
+	}
+}
+
+func TestInlineSurveyPeriodicHelpers(t *testing.T) {
+	// With 89 helpers, twelve equally spaced probes all hit phase zero
+	// of an eight-helper cycle. Visit several phases across the caller.
+	p := &ir.Program{Funcs: []ir.Func{{Name: "main"}}}
+	names := []string{""}
+	for i := range 89 {
+		name := fmt.Sprintf("f%d", i)
+		names = append(names, name)
+		p.Funcs[0].Code = append(p.Funcs[0].Code, ir.Inst{Op: ir.OpCall, Name: name})
+		p.Funcs = append(p.Funcs, ir.Func{Name: name, Code: []ir.Inst{
+			{Op: ir.OpConst, Value: uint64(i % 8)}, {Op: ir.OpRet},
+		}})
+	}
+	var before, after inlineSurvey
+	before.groupHelpers(p, names, DefaultInlineSeed)
+	if len(before.sample) != 12 || before.sample[0] != 1 || before.sample[11] != 89 {
+		t.Fatal(before.sample)
+	}
+	phases := map[int]bool{}
+	for i, idx := range before.sample[1:11] {
+		if idx < 2+i*87/10 || idx >= 2+(i+1)*87/10 {
+			t.Fatalf("probe %d outside interval %d", idx, i)
+		}
+		phases[(idx-1)%8] = true
+	}
+	if len(phases) < 4 {
+		t.Fatalf("poor coverage of repeating helpers: %v", before.sample)
+	}
+	var custom inlineSurvey
+	custom.groupHelpers(p, names, 0)
+	if slices.Equal(before.sample, custom.sample) {
+		t.Fatal("seed did not change helper choices")
+	}
+	p.Funcs[17].Code[0].Value++
+	p.Funcs[35].Code[0].Line++
+	after.groupHelpers(p, names, DefaultInlineSeed)
+	if !slices.Equal(before.sample, after.sample) {
+		t.Fatalf("unstable sample: %v vs %v", before.sample, after.sample)
+	}
+}
+
+func TestInlineSurveyFallback(t *testing.T) {
+	parse := func(body string) *ir.Program {
+		p, err := ir.Parse([]byte("volatile unsigned char x;void main(void){" + body + "}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	small := parse("x=1;")
+	medium := parse("x=1;x=2;")
+	large := parse("x=1;x=2;x=3;x=4;")
+	for _, tc := range []struct {
+		name   string
+		sample *ir.Program
+		want   int
+	}{
+		{"clear", large, 0}, {"tie", medium, 1}, {"challenger", small, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			variant := func(name string) (*ir.Program, []int) {
+				switch name {
+				case "":
+					return medium, nil
+				case "later":
+					return tc.sample, nil
+				default:
+					return small, nil
+				}
+			}
+			s := inlineSurvey{sample: []int{2}, deferred: []int{1}}
+			m := &searchMemo{stats: NewBuildStats(), slots: make(chan struct{}, 2)}
+			out, got := m.inlineRound([]string{"", "earlier", "later"}, variant, Output{}, false, false, nil, 1, &s)
+			if got != tc.want || out.Image == nil || (m.stats.roundSkips.Load() == 1) != (got == 0) {
+				t.Fatalf("winner %d, want %d, skipped %d", got, tc.want, m.stats.roundSkips.Load())
+			}
+			if clearInlineWin([]int{out.size(), out.size() + inlineSlack}, out) || clearInlineWin([]int{out.size(), -1}, out) {
+				t.Fatal("close or failed trial must trigger remaining tests")
+			}
+			out.Map.Target = out.Map.Device()
+			out.Map.Target.FlashBytes = out.size() + 1
+			if clearInlineWin([]int{out.size(), 0}, out) {
+				t.Fatal("near-capacity image must trigger remaining tests")
+			}
+		})
+	}
+}
+
+func TestAdaptiveInlining(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("volatile unsigned char a,b; const unsigned char table[8]={1,2,3,4,5,6,7,8};")
+	for i := range 72 {
+		fmt.Fprintf(&src, "void f%d(void){unsigned char x=a+%d;if(x<123)x^=table[x&7];b=x+%d;}", i, i+17, i)
+	}
+	src.WriteString("void main(void){for(;;){")
+	for i := range 72 {
+		fmt.Fprintf(&src, "f%d();", i)
+	}
+	src.WriteString("}}")
+	units := []ir.Unit{{Name: "family.c", Source: []byte(src.String())}}
+	stats := NewBuildStats()
+	got, err := (buildCache{}).measure(units, Options{Stats: stats})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.roundSkips.Load() == 0 {
+		t.Fatal("expected similar helpers to be sampled")
+	}
+	p, err := ir.ParseUnitsWithInterrupts(units, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Compare with the unstaged path, which prices every exclusion.
+	q, err := p.Evaluate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	broad := &searchMemo{stats: NewBuildStats()}
+	want, err := broad.comparePrograms(p, q, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if broad.stats.candidates.Load() < 72 || broad.stats.roundSkips.Load() != 0 {
+		t.Fatal("expected full search")
+	}
+	want = broad.trySchedule(want, false)
+	compareArtifacts(t, got, want)
 }

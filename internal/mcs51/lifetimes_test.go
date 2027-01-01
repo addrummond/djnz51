@@ -45,6 +45,24 @@ func TestLocalBlockLifetimes(t *testing.T) {
 	}
 }
 
+func TestUpperStackReusesSelection(t *testing.T) {
+	p, err := ir.Parse([]byte("volatile unsigned char x; void main(void){x++;}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	memo := &searchMemo{stats: new(BuildStats)}
+	m, _, _, err := memo.layoutSearch(p, nil, true, 2, bankPlan{}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.StackBase < 128 || m.HelperStack != 2 || !stackFits(m) {
+		t.Fatalf("incorrect upper stack reservation: %+v", m)
+	}
+	if calls := memo.stats.selection.calls.Load(); calls != 1 {
+		t.Fatalf("selected instructions %d times for unchanged DATA placement", calls)
+	}
+}
+
 func TestUpperStackFreesDirectStorage(t *testing.T) {
 	p, err := ir.Parse([]byte("volatile unsigned char buf[119]; void main(){buf[0]=1;buf[1]=2;buf[2]=3;}"))
 	if err != nil {

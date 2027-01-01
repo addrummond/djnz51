@@ -14,6 +14,7 @@ import (
 )
 
 type Map struct {
+	InlineSeed    uint64
 	ImageSHA256   string                  `json:",omitempty"`
 	Metadata      []ir.MetadataFact       `json:",omitempty"`
 	StateValues   map[string][]int        `json:",omitempty"` // Stored byte indexes the original integer values.
@@ -770,7 +771,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	normal := func() {
 		if err == nil {
 			if m.Scheduler != nil {
-				img, labels, lst, err = a.buildThreaded(eligible, hot, m, memo)
+				img, labels, lst, err = a.buildThreaded(eligible, hot, m, memo, limit)
 				return
 			}
 			img, labels, lst, err = a.buildOutlined(eligible, hot, m, memo, limit, cost)

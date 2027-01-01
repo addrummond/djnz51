@@ -403,7 +403,7 @@ func (a *Asm) measureLayout(buf *pageBuffer, limit int, validateAll bool) (pageS
 	plan := relaxPlans.Get().(*relaxPlan)
 	defer relaxPlans.Put(plan)
 	if buf == nil {
-		labels, pcs, err = a.relaxWith(plan)
+		labels, pcs, err = a.relaxWith(plan, 0)
 	} else {
 		if len(buf.positions) > 0 {
 			plan.positions = buf.positions

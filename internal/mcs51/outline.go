@@ -557,7 +557,7 @@ func (a *Asm) buildOutlined(eligible map[string]bool, hot hotSet, m Map, memo *s
 // Bind asynchronous entry points before sharing machine code. Only C
 // bodies with room for one return address on every incoming path may
 // supply runs. The dispatcher and its stack copies have no such entry.
-func (a *Asm) buildThreaded(eligible map[string]bool, hot hotSet, m Map, memo *searchMemo) (ihex.Image, map[string]int, string, error) {
+func (a *Asm) buildThreaded(eligible map[string]bool, hot hotSet, m Map, memo *searchMemo, limit int) (ihex.Image, map[string]int, string, error) {
 	link := func(b *Asm) (ihex.Image, map[string]int, string, error) {
 		foldTails(b, hot)
 		for j := range b.nodes {
@@ -565,7 +565,7 @@ func (a *Asm) buildThreaded(eligible map[string]bool, hot hotSet, m Map, memo *s
 				b.nodes[j].op = opCALL
 			}
 		}
-		return b.Build()
+		return b.buildBelow(limit)
 	}
 	delete(eligible, m.Scheduler.TickHandler)
 	if len(eligible) == 0 {
@@ -575,6 +575,11 @@ func (a *Asm) buildThreaded(eligible map[string]bool, hot hotSet, m Map, memo *s
 	defer other.releaseNodes()
 	memo.outlineCalls(&other, eligible, 2, false)
 	img, labels, lst, err := link(a)
+	// Branch relaxation only adds bytes. An outlined alternative must
+	// strictly beat a fitting image, including the unoutlined one.
+	if err == nil && fitsFlash(Output{Map: m, Image: img}) {
+		limit = len(img)
+	}
 	small, syms, listing, fail := link(&other)
 	if fail == nil && (err != nil || compareImages(Output{Map: m, Image: small}, Output{Map: m, Image: img}) < 0) {
 		return small, syms, listing, nil

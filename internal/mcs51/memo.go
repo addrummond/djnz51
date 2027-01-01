@@ -21,6 +21,7 @@ type searchMemo struct {
 	reverseSlots              bool // Isolated differential candidates only.
 	skipPeephole, skipOutline bool // Differential probes only.
 	stats                     *BuildStats
+	inlineSeed                *uint64
 	deferWordArithmetic       bool // Price word arithmetic separately on the winning graph.
 	upperFirst                atomic.Bool
 	regions                   *regionSurvey
@@ -43,6 +44,7 @@ type searchMemo struct {
 	scores         scoreBook
 	pressure       sync.Map // spill stage to pressurePaths
 	pressureBudget memoBudget
+	labels         sync.Map // Function name to immutable instruction labels.
 	plans          sync.Map
 	outlines       chan *outlineScratch
 
@@ -114,7 +116,7 @@ func (m *searchMemo) selectFacts(x *functionFacts, loc map[string]place.Location
 		}
 		pl := selectWindows(f, loc, vol, starts)
 		pl.deferWordArithmetic = m.deferWordArithmetic
-		pl.frames = &frameCache{owner: owner, inputs: x.inputs, labels: funcLabels(f)}
+		pl.frames = &frameCache{owner: owner, inputs: x.inputs, labels: owner.funcLabels(f)}
 		return pl
 	})
 	if !owner.planBudget.admit(&owner.plans, int64(len(f.Code)+1)*512, 192<<20) {
@@ -135,11 +137,17 @@ func boolValue(v bool) byte {
 
 // All candidates sharing a selection use the same names for its IR
 // positions, even when their byte addresses and register assignments differ.
-func funcLabels(f ir.Func) []string {
+func (m *searchMemo) funcLabels(f ir.Func) []string {
+	if cached, ok := m.labels.Load(f.Name); ok {
+		if labels := cached.([]string); len(labels) >= len(f.Code) {
+			return labels[:len(f.Code)]
+		}
+	}
 	labels := make([]string, len(f.Code))
 	for i := range labels {
 		labels[i] = f.Name + "." + strconv.Itoa(i)
 	}
+	m.labels.Store(f.Name, labels)
 	return labels
 }
 

@@ -1,0 +1,118 @@
+package mcs51
+
+import (
+	"math/rand/v2"
+
+	"github.com/addrummond/djnz51/internal/ir"
+)
+
+const DefaultInlineSeed uint64 = 1
+
+// Placement and scheduling retries share the enclosing build's seed.
+func (m *searchMemo) seed() uint64 {
+	for ; m != nil; m = m.parent {
+		if m.inlineSeed != nil {
+			return *m.inlineSeed
+		}
+	}
+	return DefaultInlineSeed
+}
+
+type inlineSurvey struct {
+	second           int
+	sample, deferred []int
+}
+
+// Group single-use leaves by caller and typed instruction sequence.
+// Constants, names and call sites can change linked cost, so this is a
+// sampling heuristic only. Keep unusual bodies and both ends of each group.
+func (s *inlineSurvey) groupHelpers(p *ir.Program, names []string, seed uint64) {
+	type shape struct {
+		caller     int
+		ops, temps string
+	}
+	callers := make(map[string]int)
+	for id, f := range p.Funcs {
+		for _, i := range f.Code {
+			if i.Op == ir.OpCall {
+				callers[i.Name] = id
+			}
+		}
+	}
+	groups := make(map[shape][]int)
+	j := 1
+next:
+	for _, f := range p.Funcs {
+		if j == len(names) {
+			break
+		}
+		if f.Name != names[j] {
+			continue
+		}
+		idx := j
+		j++
+		ops := make([]byte, len(f.Code))
+		for pc, i := range f.Code {
+			if i.Op == ir.OpCall || i.Op == ir.OpAsm || i.Region != nil || i.Atomic != nil {
+				continue next
+			}
+			ops[pc] = byte(i.Op)
+		}
+		key := shape{callers[f.Name], string(ops), string(f.Temps)}
+		groups[key] = append(groups[key], idx)
+	}
+	var skip []bool
+	const probes = 12
+	for _, group := range groups {
+		if len(group) < 2*probes {
+			continue
+		}
+		if skip == nil {
+			skip = make([]bool, len(names))
+		}
+		for _, idx := range group {
+			skip[idx] = true
+		}
+		// A constant stride can land on the same part of every repeated
+		// pattern. Restart the generator for each group so map order and
+		// edits to other groups cannot move its probes.
+		rng := rand.New(rand.NewPCG(seed, 2))
+		skip[group[0]], skip[group[len(group)-1]] = false, false
+		const bins = probes - 2
+		for i := range bins {
+			lo := 1 + i*(len(group)-2)/bins
+			hi := 1 + (i+1)*(len(group)-2)/bins
+			skip[group[lo+rng.IntN(hi-lo)]] = false
+		}
+	}
+	if skip != nil {
+		for i := 1; i < len(names); i++ {
+			if skip[i] {
+				s.deferred = append(s.deferred, i)
+			} else {
+				s.sample = append(s.sample, i)
+			}
+		}
+	}
+}
+
+// A zero size means the link was cut off beyond the runner-up window
+// or the helper was deferred. A negative size needs a full search.
+func clearInlineWin(sizes []int, out Output) bool {
+	// A few bytes can affect deployment close to the flash boundary.
+	if out.Image == nil || !fitsFlash(out) {
+		return false
+	}
+	for addr := range out.Image {
+		if int(addr)+surveyWindow >= out.Map.Device().FlashBytes {
+			return false
+		}
+	}
+	best := out.size()
+	for _, size := range sizes[1:] {
+		if size != 0 && size <= best+inlineSlack {
+			return false
+		}
+	}
+	return true
+}

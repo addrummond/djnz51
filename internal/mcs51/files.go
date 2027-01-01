@@ -38,6 +38,7 @@ func CompileFiles(paths, includes, defines []string, trial bool) (Output, error)
 
 type Options struct {
 	skipped        map[string][]int
+	InlineSeed     *uint64
 	C2D            C2DMode     `json:",omitempty"`
 	Semihosting    int         `json:",omitempty"` // Output capacity in bytes, or zero to disable.
 	FastSwitch     bool        `json:",omitempty"`

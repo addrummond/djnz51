@@ -807,3 +807,32 @@ func TestSchedulerVolatileBytes(t *testing.T) {
 		t.Fatal(safe)
 	}
 }
+
+func TestThreadImageCache(t *testing.T) {
+	dev, _ := target.Parse("efm8sb10f8g")
+	opts := Options{Target: dev, Threads: 2}
+	units, err := preprocess([]string{"../../benchmarks/threads/sb1.c"}, nil, append(dev.Defines(), opts.threadDefines()...), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := buildCache{dir: t.TempDir()}
+	for _, fast := range []bool{false, true} {
+		opts.FastSwitch = fast
+		var cold Output
+		for _, warm := range []bool{false, true} {
+			opts.Stats = new(BuildStats)
+			got, err := cache.measure(units, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (opts.Stats.candidates.Load() == 0) != warm || got.Map.Scheduler == nil {
+				t.Fatalf("fast=%t warm=%t candidates=%d scheduler=%v", fast, warm, opts.Stats.candidates.Load(), got.Map.Scheduler)
+			}
+			if warm {
+				compareArtifacts(t, got, cold)
+			} else {
+				cold = got
+			}
+		}
+	}
+}

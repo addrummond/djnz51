@@ -370,7 +370,7 @@ func TestRegionSurveyReuse(t *testing.T) {
 	run := func(want string, n int32) {
 		t.Helper()
 		calls.Store(0)
-		best, err := m.compareVariants(variants, Output{}, Output{}, func(p *ir.Program) (Output, error) {
+		best, err := m.compareVariants(variants, Output{}, Output{}, nil, func(p *ir.Program) (Output, error) {
 			calls.Add(1)
 			size := sizes[p]
 			if size == 0 {
@@ -428,5 +428,60 @@ func TestParallelLoopSurvey(t *testing.T) {
 	want := build(1)
 	for _, n := range []int{2, 4, 8} {
 		compareArtifacts(t, build(n), want)
+	}
+}
+
+func TestFamilyScreenFallback(t *testing.T) {
+	a, b := new(ir.Program), new(ir.Program)
+	variants := []programVariant{{"early", a}, {"late", b}}
+	for _, size := range []int{100, 0, 8200} {
+		m := &searchMemo{survey: true}
+		var calls atomic.Int32
+		out, err := m.compareVariants(variants, Output{}, Output{}, map[string]bool{"early": true}, func(p *ir.Program) (Output, error) {
+			calls.Add(1)
+			n := size
+			if p == a {
+				n = 99
+			}
+			if n == 0 {
+				return Output{}, errPlacement
+			}
+			return Output{probe: &probe{size: n, overflow: n > 8192}, finalist: &finalist{p: p}}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size == 100 {
+			if out.size() != 100 || calls.Load() != 1 {
+				t.Fatal("expanded distant family")
+			}
+		} else if out.size() != 99 || calls.Load() != 2 {
+			t.Fatal("missing full search after failure")
+		}
+	}
+}
+
+func TestReplayRegionWindow(t *testing.T) {
+	p, err := ir.Parse([]byte("volatile unsigned char x; void main(){x=1;}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &regionSurvey{family: "evaluated", families: []string{"evaluated"}}
+	m := &searchMemo{survey: true, regions: r}
+	ref, err := m.measurePointerSlots(p, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.size = ref.size() + surveyWindow
+	variants := []programVariant{{"evaluated", p}}
+	if out, ok := m.replayRegion(variants, false); !ok || !r.reduced || out.size() != ref.size() {
+		t.Fatal("missing close replay")
+	}
+	if _, ok := m.replayRegion(append(variants, programVariant{"new", p}), false); ok {
+		t.Fatal("ignored new rewrite")
+	}
+	r.size++
+	if _, ok := m.replayRegion(variants, false); ok {
+		t.Fatal("accepted distant replay")
 	}
 }

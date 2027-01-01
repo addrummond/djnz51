@@ -42,11 +42,14 @@ func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot
 	program := memo.roundProgram(p, trial, upper, hot)
 	initial := best
 	var choices []string
-	var second int
-	var runner *int
+	var survey inlineSurvey
+	var runner *inlineSurvey
 	if branch {
 		choices = slices.Clone(names)
-		runner = &second
+		runner = &survey
+		if memo != nil && len(names) > 64 && len(hot) == 0 && memo.profile == nil {
+			survey.groupHelpers(p, names, memo.seed())
+		}
 	}
 	for len(names) > 0 {
 		key, first := memo.roundHint(names, keep)
@@ -65,6 +68,7 @@ func (memo *searchMemo) explorePaths(p *ir.Program, best Output, trial bool, hot
 			names = names[1:]
 		}
 	}
+	second := survey.second
 	if second <= 0 || len(keep) == 0 || slices.Contains(keep, choices[second]) {
 		return best, Output{}
 	}
@@ -110,7 +114,7 @@ func inlineChoices(p, all *ir.Program) []string {
 	return names
 }
 
-func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Program, []int), best Output, trial, upper bool, hot hotSet, first int, runner *int) (Output, int) {
+func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Program, []int), best Output, trial, upper bool, hot hotSet, first int, runner *inlineSurvey) (Output, int) {
 	var sizes []int
 	if runner != nil {
 		sizes = make([]int, len(names))
@@ -122,19 +126,14 @@ func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Pr
 	for _, f := range all.Funcs {
 		instructions += len(f.Code)
 	}
-	memo.parallel(len(names), searchParallelism(instructions), func(pos int) {
-		index := pos
-		if pos == 0 {
-			index = first
-		} else if pos <= first {
-			index--
-		}
+	workers := searchParallelism(instructions)
+	test := func(index int) {
 		name := names[index]
 		limit := 0
 		if memo != nil {
 			mu.Lock()
 			limit = candidateLimit(best, index, winner)
-			if runner != nil && limit > 0 {
+			if sizes != nil && limit > 0 {
 				limit = best.size() + inlineSlack + 1
 			}
 			mu.Unlock()
@@ -145,11 +144,17 @@ func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Pr
 		// control flow check also covers nested calls down different paths.
 		out, err := memo.emitCandidate(q, trial, nil, hot, upper, borrowed, 2*outlinePasses, true, limit)
 		if err != nil {
+			if sizes != nil && err != errNoGain {
+				sizes[index] = -1
+			}
 			return
 		}
 		recordInline(out, source, pcs)
-		if runner != nil && fitsFlash(out) {
-			sizes[index] = out.size()
+		if sizes != nil {
+			sizes[index] = -1
+			if fitsFlash(out) {
+				sizes[index] = out.size()
+			}
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -157,7 +162,29 @@ func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Pr
 		if c := compareImages(out, best); c < 0 || c == 0 && index < winner {
 			best, winner = out, index
 		}
-	})
+	}
+	if runner != nil && len(runner.deferred) > 0 {
+		// Establish the cutoff before starting workers. Every sample must
+		// compete against the same fully inlined image regardless of hints.
+		test(0)
+		memo.parallel(len(runner.sample), workers, func(i int) { test(runner.sample[i]) })
+		if winner != 0 || !clearInlineWin(sizes, best) {
+			// Finish the round with original indices for ties and the runner-up.
+			memo.parallel(len(runner.deferred), workers, func(i int) { test(runner.deferred[i]) })
+		} else if memo != nil && memo.stats != nil {
+			memo.stats.roundSkips.Add(int64(len(runner.deferred)))
+		}
+	} else {
+		memo.parallel(len(names), workers, func(pos int) {
+			index := pos
+			if pos == 0 {
+				index = first
+			} else if pos <= first {
+				index--
+			}
+			test(index)
+		})
+	}
 	// Nested helpers need a conservative stack reservation. Retry the
 	// winning inlining choice with the ordinary stack and no extra calls.
 	if winner >= 0 {
@@ -170,7 +197,7 @@ func (memo *searchMemo) inlineRound(names []string, variant func(string) (*ir.Pr
 		}
 	}
 	if runner != nil {
-		*runner = nearExclusion(sizes, winner, best.size())
+		runner.second = nearExclusion(sizes, winner, best.size())
 	}
 	return best, winner
 }

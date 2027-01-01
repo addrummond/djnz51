@@ -338,21 +338,25 @@ func (a *Asm) layoutInto(labels map[string]int, addresses []int, plan *relaxPlan
 // Build encodes the program into a sparse image, returns symbol addresses, and
 // produces a listing containing address, bytes, source line, and instruction.
 func (a *Asm) Build() (ihex.Image, map[string]int, string, error) {
-	labels, addresses, err := a.relax()
+	return a.buildBelow(0)
+}
+
+func (a *Asm) buildBelow(limit int) (ihex.Image, map[string]int, string, error) {
+	labels, addresses, err := a.relax(limit)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	return a.encode(labels, addresses)
 }
 
-func (a *Asm) relax() (map[string]int, []int, error) {
+func (a *Asm) relax(limit int) (map[string]int, []int, error) {
 	plan := relaxPlans.Get().(*relaxPlan)
 	defer relaxPlans.Put(plan)
-	return a.relaxWith(plan)
+	return a.relaxWith(plan, limit)
 }
 
-func (a *Asm) relaxWith(plan *relaxPlan) (map[string]int, []int, error) {
-	return a.relaxInto(make(map[string]int, len(a.nodes)/2), make([]int, len(a.nodes)), 0, plan)
+func (a *Asm) relaxWith(plan *relaxPlan, limit int) (map[string]int, []int, error) {
+	return a.relaxInto(make(map[string]int, len(a.nodes)/2), make([]int, len(a.nodes)), limit, plan)
 }
 
 var errNoGain = fmt.Errorf("order cannot improve occupied size")

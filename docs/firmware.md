@@ -430,7 +430,32 @@ directory. Pass all C files on every
 invocation. djnz51 reruns preprocessing, so changes to macros, headers and
 include search order are visible immediately. The SHA-256 key covers
 the compiler executable, ordered filenames and preprocessed contents,
-trial origin and interrupt bindings. Output paths can change freely.
+trial origin, interrupt bindings and the effective inlining seed.
+Output paths can change freely.
+
+### Inlining seed
+
+For large families of similar helpers, the compiler samples which calls
+to keep out of line. Trying a different sample can change flash use.
+The default seed is `1`. Pass an unsigned 64-bit decimal integer, including
+zero, to select another sample.
+
+```sh
+djnz51 -target efm8ub2 -inline-seed 42 -o firmware.hex main.c drivers.c
+```
+
+After a successful build the CLI remembers the override under
+`djnz51/v1/inline-seeds`. The same set of absolute source paths shares the
+setting across edits, input order, targets and compiler versions. A build
+that uses a remembered value reports it on standard error, including on
+cache hits. The map records the effective value in `InlineSeed`.
+
+Pass `-inline-seed 1` to restore the default. Clearing the cache also
+removes remembered seeds. With `DJNZ51_CACHE=off`, an explicit seed applies
+to that invocation only and the compiler ignores remembered values.
+To reproduce a build elsewhere, pass the seed from its map explicitly.
+
+### Reusing build results
 
 A hit restores the image, map and listing together. When only source lines
 or same-length CODE table payloads change without changing evaluated code, djnz51

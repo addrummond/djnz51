@@ -32,10 +32,11 @@ func orderedBranch(f ir.Func, e []ir.Inst, sink ir.Inst) emitter {
 	default:
 		return nil
 	}
+	name, target := load.Name, sink.Target
 	return func(a *Asm, data map[string]int, label func(int) string) {
-		a.emit(opMOVAD, data[load.Name])
+		a.emit(opMOVAD, data[name])
 		a.emit(opADDI, 256-limit)
-		a.jump(branch, label(sink.Target))
+		a.jump(branch, label(target))
 	}
 }
 
@@ -93,6 +94,9 @@ func leafReturn(e []ir.Inst, result, pc int) emitter {
 // masked byte load and all loads occur in argument order. A nested unary
 // call can take the preceding return register as its only argument.
 func callStore(f ir.Func, e []ir.Inst, sink ir.Inst) emitter {
+	if len(e) == 0 || e[len(e)-1].Op != ir.OpCall || e[len(e)-1].Dst != sink.X {
+		return nil
+	}
 	type input struct {
 		name string
 		mask byte
@@ -132,9 +136,6 @@ func callStore(f ir.Func, e []ir.Inst, sink ir.Inst) emitter {
 		}
 		calls = append(calls, call.Name)
 		ids = []int{call.Dst}
-	}
-	if ids[0] != sink.X {
-		return nil
 	}
 	return func(a *Asm, data map[string]int, _ func(int) string) {
 		for j, arg := range args {

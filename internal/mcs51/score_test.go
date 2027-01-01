@@ -239,3 +239,54 @@ func TestLiveScores(t *testing.T) {
 		t.Fatal("unexpected bound for another candidate")
 	}
 }
+
+func TestScoreComparisonThreshold(t *testing.T) {
+	key := func(value int, left, right opcode, third, forward bool) digest {
+		var a Asm
+		for i, v := range []int{126, value} {
+			target := fmt.Sprint("end", i)
+			if i == 0 {
+				a.emit(opORLI, 7)
+			} else {
+				a.emit(left, 7)
+			}
+			a.emit(opXRLI, 128)
+			a.emit(opADDI, v)
+			if !forward {
+				a.Label(target)
+			}
+			a.jump(opJNC, target)
+			if i == 0 {
+				a.emit(opANLI, 5)
+			} else {
+				a.emit(right, 5)
+			}
+			if forward {
+				a.Label(target)
+			}
+		}
+		if third {
+			a.emit(opADDI, 126)
+		}
+		k, ok := a.scoreKey(nil)
+		if !ok {
+			t.Fatal("invalid key")
+		}
+		return k
+	}
+	for _, tc := range []struct {
+		left, right         opcode
+		third, forward, hit bool
+	}{
+		{opANLI, opORLI, false, true, true},
+		{opORLI, opORLI, false, true, false},
+		{opANLI, opANLI, false, true, false},
+		{opANLI, opORLI, true, true, false},
+		{opANLI, opORLI, false, false, false},
+	} {
+		get := func(n int) digest { return key(n, tc.left, tc.right, tc.third, tc.forward) }
+		if (get(126) == get(127)) != tc.hit || get(126) == get(129) {
+			t.Fatal(tc)
+		}
+	}
+}
