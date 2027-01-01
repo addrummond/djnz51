@@ -104,31 +104,19 @@ func (plan splicePlan) apply(cache spliceCache, record bool, keep ...string) (*i
 	type spliceState struct{ changed, private bool }
 	edits := make([]spliceState, len(p.Funcs))
 	changed := false
-	// Group calls by their current owner. Once a caller is inlined,
-	// its remaining calls can share a single copy with their new siblings.
-	// Resolve the group before merging it so nested calls wait until
-	// their enclosing body is present. Preserve callee visitation order.
-	callerOf := func(idx int) int {
-		j := plan.caller[idx] - 1
-		for owner[j] != j {
-			owner[j] = owner[owner[j]]
-			j = owner[j]
-		}
-		return j
-	}
-	for len(eligible) > 0 {
-		j := callerOf(eligible[0])
-		count := 1
-		for count < len(eligible) && callerOf(eligible[count]) == j {
-			count++
-		}
-		group := eligible[:count]
-		eligible = eligible[count:]
-		if slices.Contains(group, j) {
-			group = slices.DeleteFunc(group, func(k int) bool { return k == j })
-		}
+	// Edits to independent callers commute. Accumulate each caller's
+	// substitutions in visitation order until another splice needs its
+	// expanded body or a call site introduced by one of its children.
+	pending := make([][]int, len(p.Funcs))
+	queued := make([]bool, len(p.Funcs))
+	flush := func(j int) {
+		group := pending[j]
 		if len(group) == 0 {
-			continue
+			return
+		}
+		pending[j] = nil
+		for _, k := range group {
+			queued[k] = false
 		}
 		if len(group) > 1 {
 			key := spliceKey{call: &q.Funcs[j].Code[0]}
@@ -159,13 +147,10 @@ func (plan splicePlan) apply(cache spliceCache, record bool, keep ...string) (*i
 					}
 				}
 			}
-			for _, k := range group {
-				owner[k] = j
-			}
 			edits[j] = spliceState{true, !shared}
 			q.Funcs[j] = result
 			changed = true
-			continue
+			return
 		}
 		idx := group[0]
 		caller, callee := q.Funcs[j], q.Funcs[idx]
@@ -177,7 +162,8 @@ func (plan splicePlan) apply(cache spliceCache, record bool, keep ...string) (*i
 			}
 		}
 		if pc < 0 {
-			continue
+			owner[idx] = idx
+			return
 		}
 		key := spliceKey{&caller.Code[pc], &callee.Code[0]}
 		entry, hit := cache[key]
@@ -205,7 +191,30 @@ func (plan splicePlan) apply(cache spliceCache, record bool, keep ...string) (*i
 				}
 			}
 		}
+	}
+	for _, idx := range eligible {
+		site := plan.caller[idx] - 1
+		j := site
+		for owner[j] != j && !queued[j] {
+			j = owner[j]
+		}
+		// Stop at the first pending substitution. Its destination cannot
+		// itself be pending, since each caller is flushed before it moves.
+		if queued[j] {
+			j = owner[j]
+			flush(j)
+		}
+		owner[site] = j
+		if idx == j {
+			continue
+		}
+		flush(idx)
+		pending[j] = append(pending[j], idx)
+		queued[idx] = true
 		owner[idx] = j
+	}
+	for j := range pending {
+		flush(j)
 	}
 	if !changed {
 		return p, nil

@@ -78,7 +78,8 @@ func (p *Program) stateSlots() map[string]*stateSlot {
 func stateUses(f Func, slots map[string]*stateSlot) {
 	defs := make([]int, len(f.Temps))
 	uses := make([]int, len(f.Temps))
-	for pc, i := range f.Code {
+	for pc := range f.Code {
+		i := &f.Code[pc]
 		if i.definesTemp() {
 			defs[i.Dst] = pc
 		}
@@ -92,7 +93,8 @@ func stateUses(f Func, slots map[string]*stateSlot) {
 		}
 		s.values = append(s.values, lit.Value)
 	}
-	for _, i := range f.Code {
+	for pc := range f.Code {
+		i := &f.Code[pc]
 		if s := slots[i.Name]; s != nil && i.Op == OpStore {
 			src := f.Code[defs[i.X]]
 			if src.Op == OpLoad && slots[src.Name] != nil {

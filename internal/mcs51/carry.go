@@ -92,8 +92,12 @@ func shortenCarryLoads(a *Asm, live []byteSet, drop []bool) {
 // Select comparisons after copy reuse. A zero on an equality edge can
 // feed a later store, so neither successor may need A for CJNE. Testing
 // against one by decrementing still produces zero on the equal edge.
-func shortenTests(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
+func shortenTests(a *Asm, live []byteSet, drop []bool) {
 	var carry []bool
+	lookup := func(n *node) (int, bool) {
+		i := a.refs.positions[n.ordinal]
+		return i, n.ordinal != 0 && a.nodes[i].kind == labelNode && a.nodes[i].ordinal == n.ordinal
+	}
 	for j := range a.nodes {
 		n := &a.nodes[j]
 		if j == 0 || (n.op != opJNZ && n.op != opJZ) || n.caseTest {
@@ -110,7 +114,7 @@ func shortenTests(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
 		if x.op != opANLI && (i != j-1 || x.op != opXRLI) {
 			continue
 		}
-		dst, ok := labels[n.label]
+		dst, ok := lookup(n)
 		if !ok {
 			continue
 		}
@@ -143,10 +147,7 @@ func shortenTests(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
 			continue
 		}
 		if carry == nil {
-			carry = carryLive(a.nodes, func(n *node) (int, bool) {
-				i, ok := labels[n.label]
-				return i, ok
-			})
+			carry = carryLive(a.nodes, lookup)
 		}
 		if carry[j] {
 			continue
@@ -170,8 +171,8 @@ func shortenTests(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
 // A bit selecting between zero and a byte constant needs no branch.
 // SUBB A,ACC computes A-A-C, turning carry into an all-ones mask.
 // Only collapse a closed diamond with one entry and a dead A at the join.
-func maskBitChoices(a *Asm, labels map[string]int, live []byteSet, drop []bool) {
-	var refs map[string]int
+func maskBitChoices(a *Asm, live []byteSet, drop []bool) {
+	var refs []int
 	for j := range a.nodes {
 		test := &a.nodes[j]
 		if !test.bitTest || test.op != opMOVCBIT || j+1 >= len(a.nodes) {
@@ -182,40 +183,43 @@ func maskBitChoices(a *Asm, labels map[string]int, live []byteSet, drop []bool) 
 			continue
 		}
 		if refs == nil {
-			refs = map[string]int{}
+			refs = resizeScratch(&a.refs.next, len(a.refs.positions))
+			clear(refs)
 			for i := range a.nodes {
 				n := &a.nodes[i]
 				if n.kind == instructionNode && n.label != "" {
-					refs[n.label]++
+					refs[n.ordinal]++
 				}
 			}
 		}
-		next := func(i int, allow string) int {
+		next := func(i int, allow uint32) int {
 			for i < len(a.nodes) && a.nodes[i].kind == labelNode {
-				name := a.nodes[i].label
-				if refs[name] > 0 && name != allow {
+				id := a.nodes[i].ordinal
+				if refs[id] > 0 && id != allow {
 					return len(a.nodes)
 				}
 				i++
 			}
 			return i
 		}
-		x := next(j+2, "")
+		x := next(j+2, 0)
 		if x >= len(a.nodes) || a.nodes[x].op != opMOVRI || drop[x] {
 			continue
 		}
-		jump := next(x+1, "")
+		jump := next(x+1, 0)
 		if jump >= len(a.nodes) || a.nodes[jump].op != opJMP {
 			continue
 		}
-		y := next(jump+1, branch.label)
-		if y >= len(a.nodes) || a.nodes[y].op != opMOVRI || drop[y] || refs[branch.label] != 1 || labels[branch.label] <= jump || labels[branch.label] >= y {
+		y := next(jump+1, branch.ordinal)
+		taken := a.refs.positions[branch.ordinal]
+		if y >= len(a.nodes) || a.nodes[y].op != opMOVRI || drop[y] || refs[branch.ordinal] != 1 || taken <= jump || taken >= y {
 			continue
 		}
-		join, ok := labels[a.nodes[jump].label]
-		if !ok || join <= y || live[y+1].has(acc) {
+		join := a.refs.positions[a.nodes[jump].ordinal]
+		if join <= y || live[y+1].has(acc) {
 			continue
 		}
+		ok := true
 		for k := y + 1; k < join; k++ {
 			if a.nodes[k].kind != labelNode {
 				ok = false
@@ -239,7 +243,7 @@ func maskBitChoices(a *Asm, labels map[string]int, live []byteSet, drop []bool) 
 		} else {
 			drop[j+1] = true
 		}
-		a.nodes[jump].label = ""
+		a.nodes[jump].label, a.nodes[jump].ordinal = "", 0
 		switch mask := l[1] | r[1]; mask {
 		case 255:
 			// A - A - C already supplies the complete mask.

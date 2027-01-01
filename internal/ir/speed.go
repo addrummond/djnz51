@@ -205,7 +205,8 @@ func (l *countedLoop) bitScan(p *Program, f Func) bool {
 	// No other observations or edges skipping the shift. A jump to its
 	// first instruction lands at the end of a shortened copy.
 	uses := make([]int, len(f.Temps))
-	for pc, i := range f.Code {
+	for pc := range f.Code {
+		i := &f.Code[pc]
 		if pc >= l.head && pc <= l.end && i.Name == name && pc != l.body && pc != l.latch-6 && pc != l.latch-1 {
 			return false
 		}

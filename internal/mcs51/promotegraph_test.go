@@ -81,7 +81,10 @@ func TestPromotionJoinsAllCallers(t *testing.T) {
 	live[3].include(7) // R7 is busy only at the second call.
 	info := moveAnalysis{inputs: map[string]byteSet{"f": live[6]}, slots: map[string]frame{}}
 	info.safe.include(32)
-	info.promote(a.nodes, live, make([]bool, len(a.nodes)), map[string]int{"f": 6}, map[string]int{"f": 32}, false, new(moveScratch))
+	refs := bindRegisterLabels(a.nodes)
+	defer refs.release()
+	refs.refresh(a.nodes)
+	info.promote(a.nodes, live, make([]bool, len(a.nodes)), refs.positions, nil, map[string]int{"f": 32}, false, new(moveScratch))
 	for _, i := range []int{0, 2, 7} {
 		n := a.nodes[i]
 		if n.args[0] != 6 || (i == 7 && n.op != opMOVAR) || (i != 7 && n.op != opMOVRI) {

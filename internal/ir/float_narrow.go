@@ -9,7 +9,8 @@ func (f *Func) narrowFloatOps() {
 	def := make([]int, len(f.Temps))
 	uses := make([]int, len(f.Temps))
 	user := make([]int, len(f.Temps))
-	for pc, i := range f.Code {
+	for pc := range f.Code {
+		i := &f.Code[pc]
 		if i.definesTemp() {
 			def[i.Dst] = pc
 		}

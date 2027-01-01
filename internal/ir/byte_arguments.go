@@ -18,7 +18,8 @@ func (p *Program) ByteArguments() *Program {
 		}
 		reads := make([]int, len(f.Params))
 		uses := make([]int, len(f.Temps))
-		for _, i := range f.Code {
+		for pc := range f.Code {
+			i := &f.Code[pc]
 			if i.Op == OpParam {
 				reads[i.Value]++
 			}

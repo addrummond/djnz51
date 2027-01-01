@@ -222,6 +222,17 @@ var byteOperands = func() (values [256]int) {
 	return
 }()
 
+// Register and byte pairs cover common moves in both directions.
+// Limit the shared table to the eight register numbers on one side.
+var registerOperands = func() (pairs [8][256][2][2]int) {
+	for r := range pairs {
+		for v := range pairs[r] {
+			pairs[r][v] = [2][2]int{{r, v}, {v, r}}
+		}
+	}
+	return
+}()
+
 func byteOperand(v int) []int {
 	if uint(v) < 256 {
 		return byteOperands[v : v+1 : v+1]
@@ -234,6 +245,10 @@ func (a *Asm) jump(op opcode, label string, args ...int) {
 	var operands []int
 	if len(args) == 1 {
 		operands = byteOperand(args[0])
+	} else if len(args) == 2 && uint(args[0]) < 8 && uint(args[1]) < 256 {
+		operands = registerOperands[args[0]][args[1]][0][:]
+	} else if len(args) == 2 && uint(args[1]) < 8 && uint(args[0]) < 256 {
+		operands = registerOperands[args[1]][args[0]][1][:]
 	} else if len(args) > 1 {
 		operands = append([]int(nil), args...)
 	}

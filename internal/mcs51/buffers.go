@@ -18,6 +18,7 @@ type assemblyBuffers struct {
 	pages     [len(pageBuffers)][]spareBuffer[*pageBuffer]
 	orders    []spareBuffer[*orderBuffer]
 	moves     []spareBuffer[*moveScratch]
+	schedules []spareBuffer[*scheduleScratch]
 }
 
 // Estimate space on a 64-bit host, including alignment. Page orders also

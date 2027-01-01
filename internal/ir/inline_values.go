@@ -196,7 +196,8 @@ func (e *evaluator) forwardLocals(q *Program, f *Func) {
 	cells := map[evalCell]int{}
 	constants := map[int]uint64{}
 	alias := map[int]int{}
-	for pc, i := range code {
+	for pc := range code {
+		i := &code[pc]
 		if leaders[pc] {
 			clear(cells)
 		}
@@ -206,7 +207,6 @@ func (e *evaluator) forwardLocals(q *Program, f *Func) {
 				*id = x
 			}
 		})
-		code[pc] = i
 		if i.Op == OpConst && !i.DepthLimit {
 			constants[i.Dst] = i.Value
 		}

@@ -8,6 +8,8 @@ var labelScratch = sync.Pool{New: func() any { return new(registerLabels) }}
 // initial references once, then rebuild only the facts invalidated by
 // compaction and branch rewrites. ID zero denotes an unreferenced label.
 type registerLabels struct {
+	calls        [][]int
+	states       []valueState
 	live         []byte // Scratch between whole-program forwarding and ABI trials.
 	positions    []int
 	next         []int
@@ -54,7 +56,7 @@ func bindRegisterLabels(nodes []node) *registerLabels {
 }
 
 func (r *registerLabels) release() {
-	if cap(r.next) <= maxPooledNodes && cap(r.positions) <= maxPooledNodes {
+	if cap(r.states) <= 1024 && cap(r.next) <= maxPooledNodes && cap(r.positions) <= maxPooledNodes {
 		labelScratch.Put(r)
 	}
 }

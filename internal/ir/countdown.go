@@ -18,7 +18,7 @@ type countedLoop struct {
 func controlStart(code []Inst, last int, name string) int {
 	need := map[int]bool{}
 	for pc := last; pc >= 0; pc-- {
-		i := code[pc]
+		i := &code[pc]
 		switch i.Op {
 		case OpJz:
 			if pc != last {

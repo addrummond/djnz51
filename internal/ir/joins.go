@@ -339,7 +339,7 @@ func (e *evaluator) simplifyBits(f *Func, values []knownBits, live []bool, q *Pr
 		case OpParam, OpLoad, OpALoad, OpLookup, OpCall, OpAsmOut, OpIndLoad, OpAddr:
 			derived[i.Dst] = true
 		default:
-			i.operands(func(id *int) { derived[i.Dst] = derived[i.Dst] || derived[*id] })
+			f.Code[pc].operands(func(id *int) { derived[i.Dst] = derived[i.Dst] || derived[*id] })
 		}
 		// A known result does not make the call free of side effects.
 		if i.Op == OpCall || i.Op == OpParam || !derived[i.Dst] || !values[i.Dst].exact(f.Temps[i.Dst]) {

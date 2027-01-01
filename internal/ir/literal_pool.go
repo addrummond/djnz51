@@ -147,7 +147,8 @@ func (p *Program) poolLiteralArguments(pools map[string]string) error {
 	for _, f := range p.Funcs {
 		defs := map[int]int{}
 		uses := make([]int, len(f.Temps))
-		for pc, i := range f.Code {
+		for pc := range f.Code {
+			i := &f.Code[pc]
 			if pools[i.Name] != "" {
 				return fmt.Errorf("literal has non-call use")
 			}

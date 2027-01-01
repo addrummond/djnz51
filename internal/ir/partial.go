@@ -318,7 +318,7 @@ tail:
 	// A read-modify-write instruction may inherit the source ID of the
 	// load or arithmetic operation as well as that of the final store.
 	for k := len(f.Code) - 1; k >= 0; k-- {
-		i := f.Code[k]
+		i := &f.Code[k]
 		if drop[k] {
 			continue
 		}
@@ -385,14 +385,14 @@ func (e *evaluator) eliminatePlan(owner string, code []Inst, extra map[int][]Ins
 			if drop[k] {
 				continue
 			}
-			i := code[k]
+			i := &code[k]
 			if i.definesTemp() && !used[i.Dst] && i.pureComputation() {
 				drop[k] = true
 				continue
 			}
 			i.operands(func(id *int) { used[*id] = true })
-			for _, op := range extra[k] {
-				op.operands(func(id *int) { used[*id] = true })
+			for j := range extra[k] {
+				extra[k][j].operands(func(id *int) { used[*id] = true })
 			}
 		}
 	}

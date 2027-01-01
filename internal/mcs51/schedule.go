@@ -471,6 +471,7 @@ type scheduleScratch struct {
 	ops    []scheduleOp
 	at     []int
 	counts scheduleCounts
+	peak   int
 }
 
 var scheduleBuffers = sync.Pool{New: func() any { return &scheduleScratch{counts: scheduleCounts{ids: make(map[scheduleKey]int)}} }}
@@ -479,7 +480,8 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 	if !peepholeAllowed(a) {
 		return false
 	}
-	targets := map[string]bool{}
+	targets := targetSets.Get().(map[string]bool)
+	defer releaseTargets(targets)
 	for _, n := range a.nodes {
 		if n.kind == instructionNode && n.label != "" {
 			targets[n.label] = true
@@ -490,7 +492,13 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 	if len(a.nodes) > 1<<31-1 {
 		return changed
 	}
-	scratch := scheduleBuffers.Get().(*scheduleScratch)
+	var scratch *scheduleScratch
+	if a.owner != nil {
+		scratch = reuseBuffer(a.owner, &a.owner.schedules)
+	}
+	if scratch == nil {
+		scratch = scheduleBuffers.Get().(*scheduleScratch)
+	}
 	ops, at, counts := scratch.ops[:0], scratch.at[:0], &scratch.counts
 	ids := map[string]uint32{}
 	end := ""
@@ -544,7 +552,15 @@ func scheduleSharing(a *Asm, eligible map[string]bool, safe byteSet) bool {
 	}
 	if cap(ops) <= 32768 && len(counts.ids) <= 1<<17 {
 		scratch.ops, scratch.at = ops, at
-		scheduleBuffers.Put(scratch)
+		if a.owner == nil {
+			scheduleBuffers.Put(scratch)
+		} else {
+			// Charge the high-water mark of the window map even after a
+			// smaller trial clears it. The keys hold only instruction IDs.
+			scratch.peak = max(scratch.peak, len(counts.ids))
+			size := 72*cap(ops) + 8*cap(at) + 88*cap(counts.starts) + 8*cap(counts.totals) + 64*scratch.peak
+			retainBuffer(a.owner, &a.owner.schedules, scratch, size)
+		}
 	}
 	return changed
 }

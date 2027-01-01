@@ -67,7 +67,9 @@ func TestBitChoice(t *testing.T) {
 				a.Label("done")
 				a.Emit("RET")
 				drop := make([]bool, len(a.nodes))
-				maskBitChoices(&a, map[string]int{"taken": 4, "done": 6}, make([]byteSet, len(a.nodes)+1), drop)
+				a.refs = bindRegisterLabels(a.nodes)
+				a.refs.refresh(a.nodes)
+				maskBitChoices(&a, make([]byteSet, len(a.nodes)+1), drop)
 				var b Asm
 				for i, n := range a.nodes {
 					if !drop[i] {
@@ -281,7 +283,9 @@ func TestSingleBitBranch(t *testing.T) {
 					live[use].include(acc)
 				}
 				drop := make([]bool, 6)
-				shortenTests(&a, map[string]int{"taken": 4}, live, drop)
+				a.refs = bindRegisterLabels(a.nodes)
+				a.refs.refresh(a.nodes)
+				shortenTests(&a, live, drop)
 				n := a.nodes[2]
 				if use >= 0 || mask == 3 {
 					if drop[0] || n.op != branch {

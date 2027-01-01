@@ -126,14 +126,15 @@ func (l savedLayout) restore(src []node, dst *Asm) bool {
 			return false
 		}
 		data = data[n:]
+		offset := len(dst.nodes)
+		dst.nodes = append(dst.nodes, src[start:start+count]...)
 		for j := start; j < start+count; j++ {
 			if used[j] {
 				return false
 			}
 			used[j] = true
-			v := src[j]
+			v := &dst.nodes[offset+int(j-start)]
 			v.longBranch, v.pageBranch = false, false
-			dst.nodes = append(dst.nodes, v)
 		}
 	}
 	return len(dst.nodes) == len(src)
@@ -179,6 +180,14 @@ func (l savedLayout) replayOrder(a *Asm, cost *pageCost) (ihex.Image, map[string
 		*cost = pageCost{size, syms.end}
 		return nil, nil, "", true
 	}
-	img, labels, lst, err := best.Build()
+	// Replayed streams include every source marker. Size the published
+	// symbol table for all of them, including unreferenced labels.
+	nlabels := 0
+	for i := range best.nodes {
+		if best.nodes[i].kind == labelNode {
+			nlabels++
+		}
+	}
+	img, labels, lst, err := best.buildSized(0, nlabels)
 	return img, labels, lst, err == nil && len(img) == l.Size
 }

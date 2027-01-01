@@ -44,8 +44,8 @@ func (p *Program) ExpandMemcpy() (*Program, []int) {
 			continue
 		}
 		used := make([]bool, len(f.Temps))
-		for _, i := range f.Code {
-			i.operands(func(id *int) { used[*id] = true })
+		for pc := range f.Code {
+			f.Code[pc].operands(func(id *int) { used[*id] = true })
 		}
 		f.Temps = slices.Clone(f.Temps)
 		f.Locals = slices.Clone(f.Locals)

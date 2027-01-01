@@ -26,7 +26,8 @@ func (p *Program) OptimizeLoopValues() *Program {
 		uses := make([]int, len(f.Temps))
 		target := make([]bool, len(f.Code))
 		candidate := false
-		for pc, i := range f.Code {
+		for pc := range f.Code {
+			i := &f.Code[pc]
 			if i.Op == OpJmp || i.Op == OpJz {
 				target[i.Target] = true
 				candidate = candidate || i.Target < pc

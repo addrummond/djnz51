@@ -223,9 +223,20 @@ func (b *moveScratch) release() {
 }
 
 func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
+	if a.refs == nil {
+		a.refs = bindRegisterLabels(a.nodes)
+		defer func() { a.refs.release(); a.refs = nil }()
+	}
 	reuseCopies(a, info.safe)
-	labels := borrowLabels()
-	defer releaseLabels(labels)
+	// Compaction moves definitions but preserves the numeric branch IDs.
+	// Only promotion in function order needs entry and end names.
+	positions := a.refs.positions
+	clear(positions)
+	var labels map[string]int
+	if info.slots != nil && (across || len(info.priority) > 0) {
+		labels = borrowLabels()
+		defer releaseLabels(labels)
+	}
 	out := a.nodes[:0]
 	scratch := a.owner.borrowMoves()
 	defer a.owner.recycleMoves(scratch)
@@ -250,7 +261,12 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 			}
 		}
 		if n.kind == labelNode && !n.marker {
-			labels[n.label] = len(out)
+			if n.ordinal != 0 {
+				positions[n.ordinal] = len(out)
+			}
+			if labels != nil {
+				labels[n.label] = len(out)
+			}
 			if r, ok := info.results[n.label]; ok {
 				mask = r
 			}
@@ -284,10 +300,10 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 			}
 			v = v.union(info.inputs[n.label])
 		case opJMP, opLJMP, opSJMP:
-			target = labels[n.label]
+			target = positions[n.ordinal]
 			v = live[target]
 		case opJC, opJNC, opJZ, opJNZ, opJB, opJNB, opDJNZR0, opDJNZ, opCJNE:
-			target = labels[n.label]
+			target = positions[n.ordinal]
 			v = v.union(live[target])
 		}
 		if n.op != opRET && (info.slots == nil || n.op != opLCALL && n.op != opCALL) {
@@ -296,13 +312,13 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 		return v, target
 	})
 	if info.slots != nil {
-		info.promote(a.nodes, live, drop, labels, m.FrameBase, across, scratch)
+		info.promote(a.nodes, live, drop, positions, labels, m.FrameBase, across, scratch)
 	}
 	if (across || info.slots == nil) && peepholeAllowed(a) {
 		reuseBorrow(a, live, drop)
 		shortenCarryLoads(a, live, drop)
-		shortenTests(a, labels, live, drop)
-		maskBitChoices(a, labels, live, drop)
+		shortenTests(a, live, drop)
+		maskBitChoices(a, live, drop)
 		shortenRegisterUpdates(a, live, drop)
 	}
 	out = a.nodes[:0]
@@ -312,8 +328,8 @@ func (info moveAnalysis) reduce(a *Asm, m Map, across bool) {
 		// Copy reuse can exploit A == 0 on the taken edge. A table
 		// delivers a byte offset instead, so require a dead accumulator.
 		if n.op == opJMP {
-			n.caseTest = !live[labels[n.label]].has(acc)
-		} else if n.caseTest && live[labels[n.label]].has(acc) {
+			n.caseTest = !live[positions[n.ordinal]].has(acc)
+		} else if n.caseTest && live[positions[n.ordinal]].has(acc) {
 			n.caseTest = false
 		}
 		if !drop[j] {

@@ -77,7 +77,11 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 	defer releaseLabels(labels)
 	refs := a.registerIndex()
 	clear(refs.targets)
-	calls := map[string][]int{}
+	// Collect call sites by the same symbol ID used for branch targets.
+	calls := resizeScratch(&refs.calls, len(refs.positions))
+	for i := range calls {
+		calls[i] = calls[i][:0]
+	}
 	for j, n := range a.nodes {
 		if n.marker {
 			continue
@@ -96,7 +100,7 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 			refs.targets[n.ordinal] = true
 		}
 		if n.op == opLCALL {
-			calls[n.label] = append(calls[n.label], j)
+			calls[n.ordinal] = append(calls[n.ordinal], j)
 		}
 	}
 	// For inline assembly, use the exact result mask alongside the
@@ -197,12 +201,16 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 			b.reset()
 		}
 	}
+	var exits []int
 	for _, f := range p.Funcs {
-		sites := calls[f.Name]
+		start, ok := labels[f.Name]
+		if !ok {
+			continue
+		}
+		sites := calls[a.nodes[start].ordinal]
 		if len(sites) == 0 || f.Name == "main" {
 			continue
 		}
-		start := labels[f.Name]
 		var choice accumulatorABI
 		for j, t := range f.Params {
 			if borrowed[f.Name][j] {
@@ -227,7 +235,7 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 		}
 		apply(best)
 		if width(f.Ret) > 0 {
-			var exits []int
+			exits = exits[:0]
 			for j := start; j < labels["@end."+f.Name]; j++ {
 				if a.nodes[j].op == opRET {
 					exits = append(exits, j)

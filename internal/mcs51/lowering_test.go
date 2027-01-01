@@ -51,9 +51,12 @@ func TestLoweredBindings(t *testing.T) {
 
 func TestForwardingKeepsSharedOperands(t *testing.T) {
 	for _, op := range []opcode{opMOVRD, opMOVRI} {
-		args := []int{3, 42}
-		first := node{op: op, args: args}
-		next := node{op: opMOVDR, args: []int{23, 3}}
+		var a Asm
+		a.emit(op, 3, 42)
+		a.emit(opMOVDR, 23, 3)
+		a.emit(op, 3, 42)
+		first, next := a.nodes[0], a.nodes[1]
+		args := a.nodes[2].args
 		if !foldRegisterMove(&first, &next, 0) || args[0] != 3 || first.args[0] != 23 {
 			t.Fatal("register forwarding modified a shared operand")
 		}

@@ -886,8 +886,9 @@ including frame sharing and stack reservation, with fresh placement data.
   versions. A single-site helper remembers the index of its caller.
   If that caller is inlined, the index chain leads to its current owner.
   Function indices stay stable until the final compaction.
-  Consecutive single-use helpers with the same current owner can
-  share one expansion pass, even when their original callers differ.
+  Single-use helpers with the same current owner share an expansion
+  pass even when visits to other callers intervene. Apply pending edits
+  before moving their owner or expanding a call they introduce.
   A prefix sum maps old PCs to final positions,
   including calls that disappear entirely. The pass assigns temporaries
   and storage in definition order and emits code in call-site order.

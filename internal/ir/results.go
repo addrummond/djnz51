@@ -25,8 +25,8 @@ func (q *Program) discardResults(e *evaluator, order []int) bool {
 			}
 		}
 		used := make([]bool, len(f.Temps))
-		for _, i := range f.Code {
-			i.operands(func(id *int) { used[*id] = true })
+		for pc := range f.Code {
+			f.Code[pc].operands(func(id *int) { used[*id] = true })
 		}
 		for _, i := range f.Code {
 			if i.Op == OpCall {
@@ -107,7 +107,7 @@ func (e *evaluator) deadResultCode(f *Func, code []Inst) []bool {
 	reaching := f.ScalarStores()
 	for len(work) > 0 {
 		load := work[0]
-		i := code[load]
+		i := &code[load]
 		work = work[1:]
 		i.operands(func(id *int) { mark(def[*id]) })
 		if i.Op == OpLoad && private[i.Name] && !reaching.Reaching(load, mark) {

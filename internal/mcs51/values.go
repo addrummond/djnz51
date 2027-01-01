@@ -1,5 +1,8 @@
 package mcs51
 
+// Direct RAM, A, DPL and DPH. A free snapshot stores its successor in slot zero.
+type valueState [128 + 3]int32
+
 // Number scalar values through forward branches. Literal bytes use 0..255;
 // other values receive a fresh number on each definition. A private byte
 // can have several copies. Prefer the cheapest encoding at each read.
@@ -14,10 +17,10 @@ func reuseCopies(a *Asm, safe byteSet) {
 	// Only internal RAM, A and DPTR carry reusable values. Keep branch
 	// snapshots compact and reserve a contiguous range of IDs on reset.
 	const aSlot, lo, hi = 128, 129, 130
-	type state [hi + 1]int32
 	refs := a.registerIndex()
 	refs.refresh(a.nodes)
-	barrier := make([]bool, len(refs.positions))
+	barrier := resizeScratch(&refs.entry, len(refs.positions))
+	clear(barrier)
 	barrier[0] = true // Explicit displacements have no symbolic join.
 	for j := range a.nodes {
 		n := &a.nodes[j]
@@ -34,19 +37,23 @@ func reuseCopies(a *Asm, safe byteSet) {
 		// facts from just the modeled predecessors.
 		barrier[n.ordinal] = true
 	}
-	incoming := make([]*state, len(barrier))
+	incoming := resizeScratch(&refs.next, len(barrier))
+	clear(incoming)
 	// A forward join owns its snapshot only until its label is consumed.
-	var free []*state
+	// One-based indices keep the snapshot pool pointer-free.
+	states := refs.states[:0]
+	free := 0
+	defer func() { refs.states = states[:0] }()
 	next := int32(256)
 	freshID := func() int32 { next++; return next }
-	var values state
+	var values valueState
 	reset := func() {
 		for k := range values {
 			values[k] = next + 1 + int32(k)
 		}
 		next += int32(len(values))
 	}
-	merge := func(dst *state, src *state) {
+	merge := func(dst *valueState, src *valueState) {
 		for k, v := range dst {
 			if v != src[k] {
 				dst[k] = freshID()
@@ -69,14 +76,16 @@ func reuseCopies(a *Asm, safe byteSet) {
 			}
 			if n.kind != labelNode || n.ordinal != 0 && barrier[n.ordinal] {
 				reset()
-			} else if v := incoming[n.ordinal]; v != nil {
+			} else if id := incoming[n.ordinal]; id != 0 {
+				v := &states[id-1]
 				if fall {
 					merge(&values, v)
 				} else {
 					values = *v
 				}
-				incoming[n.ordinal] = nil
-				free = append(free, v)
+				incoming[n.ordinal] = 0
+				v[0] = int32(free)
+				free = id
 			} else if !fall {
 				reset()
 			}
@@ -215,17 +224,16 @@ func reuseCopies(a *Asm, safe byteSet) {
 				if n.op == opJZ {
 					values[aSlot] = 0
 				}
-				if prev := incoming[n.ordinal]; prev == nil {
-					if k := len(free); k > 0 {
-						prev = free[k-1]
-						free = free[:k-1]
-					} else {
-						prev = new(state)
-					}
-					*prev = values
-					incoming[n.ordinal] = prev
+				if id := incoming[n.ordinal]; id != 0 {
+					merge(&states[id-1], &values)
+				} else if free != 0 {
+					incoming[n.ordinal] = free
+					v := &states[free-1]
+					free = int(v[0])
+					*v = values
 				} else {
-					merge(prev, &values)
+					states = append(states, values)
+					incoming[n.ordinal] = len(states)
 				}
 				values[aSlot] = saved
 			}

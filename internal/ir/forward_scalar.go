@@ -97,7 +97,8 @@ func (p *Program) forwardScalars(eligible func(string) bool, across bool) (*Prog
 		clear(values)
 		aliases := map[int]int{}
 		code := slices.Clone(f.Code)
-		for pc, i := range code {
+		for pc := range code {
+			i := &code[pc]
 			if len(aliases) > 0 {
 				i.Args = slices.Clone(i.Args)
 				i.operands(func(id *int) {
@@ -105,7 +106,6 @@ func (p *Program) forwardScalars(eligible func(string) bool, across bool) (*Prog
 						*id = src
 					}
 				})
-				code[pc] = i
 			}
 			if used[i.Name] {
 				if i.Op == OpStore {

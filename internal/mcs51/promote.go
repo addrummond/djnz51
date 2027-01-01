@@ -54,7 +54,7 @@ type moveEdges struct {
 // definition to the same register, including definitions on back edges.
 // A parameter joins all its callers at function entry. On the second
 // pass, consider only caller values that must survive a call.
-func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labels, base map[string]int, across bool, scratch *moveScratch) {
+func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, positions []int, labels, base map[string]int, across bool, scratch *moveScratch) {
 	graph := resizeScratch(&scratch.graph, len(nodes)+1)
 	busy := resizeScratch(&scratch.busy, len(nodes))
 	for i := range nodes {
@@ -68,7 +68,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 			g.falls = false
 			fallthrough
 		case opJC, opJNC, opJZ, opJNZ, opJB, opJNB, opCJNE, opDJNZR0, opDJNZ:
-			j := labels[n.label]
+			j := positions[n.ordinal]
 			g.branch = uint32(j + 1)
 			if !graph[j].entry {
 				g.next = graph[j].first
@@ -78,7 +78,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 			// An entry has no fallthrough from the preceding function.
 			// Keep only incoming calls, and only while allocating
 			// arguments. The second pass must stay in the caller.
-			entry := &graph[labels[n.label]]
+			entry := &graph[positions[n.ordinal]]
 			if !entry.entry {
 				entry.entry = true
 				entry.first = 0
@@ -167,7 +167,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 				// Only private bytes below the callee frame can survive
 				// in a register. Exclude borrowed inputs and any byte
 				// the callee reads before defining it.
-				to := labels[v.label]
+				to := positions[v.ordinal]
 				floor, ok := base[v.label]
 				if across {
 					crosses = true

@@ -146,7 +146,7 @@ func TestRankedFramePromotion(t *testing.T) {
 	info := moveAnalysis{ranked: true}
 	info.safe.include(32)
 	info.safe.include(33)
-	info.promote(a.nodes, live, make([]bool, len(a.nodes)), nil, nil, false, new(moveScratch))
+	info.promote(a.nodes, live, make([]bool, len(a.nodes)), nil, nil, nil, false, new(moveScratch))
 	for i, op := range []opcode{opMOVDI, opMOVRI, opINCR, opINCR, opADD, opADDR} {
 		want := 7
 		if i == 0 || i == 4 {

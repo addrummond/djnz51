@@ -462,3 +462,46 @@ func TestInlineMovedSiblings(t *testing.T) {
 		q, pcs = inlineWith(p, cache, false)
 	}
 }
+
+func TestSpliceInterleavedCallers(t *testing.T) {
+	p, err := ir.Parse([]byte(`
+ volatile unsigned char v;
+ void a(void){v=1;}
+ void b(void){v=2;}
+ void c(void){v=3;}
+ void d(void){v=4;}
+ void left(void){c();a();}
+ void right(void){b();d();}
+ void main(void){right();left();v=5;}
+ `))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]ir.Func{}
+	for _, f := range p.Funcs {
+		byName[f.Name] = f
+	}
+	for j, name := range []string{"a", "b", "c", "d", "left", "right", "main"} {
+		p.Funcs[j] = byName[name]
+	}
+	cache := make(spliceCache)
+	q, pcs := inlineWith(p, cache, true)
+	for _, name := range []string{"left", "right"} {
+		if len(cache[spliceKey{call: &byName[name].Code[0]}].bodies) != 2 {
+			t.Fatalf("expected both calls in %s to expand together", name)
+		}
+	}
+	if len(q.Funcs) != 1 || len(pcs) != len(byName["main"].Code) {
+		t.Fatal("missing caller or mapping")
+	}
+	body := q.Funcs[0].Code
+	var values []uint64
+	for _, i := range body {
+		if i.Op == ir.OpConst {
+			values = append(values, i.Value)
+		}
+	}
+	if !slices.Equal(values, []uint64{2, 4, 3, 1, 5}) || body[pcs[0]].Value != 2 || body[pcs[1]].Value != 3 || body[pcs[2]].Value != 5 {
+		t.Fatalf("values %v, main mapping %v", values, pcs)
+	}
+}

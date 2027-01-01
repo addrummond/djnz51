@@ -37,7 +37,8 @@ func (p *Program) FuseDivMod() *Program {
 		}
 		targets := make([]bool, len(f.Code))
 		uses := make([]int, len(f.Temps))
-		for _, i := range f.Code {
+		for pc := range f.Code {
+			i := &f.Code[pc]
 			if i.Op == OpJmp || i.Op == OpJz {
 				targets[i.Target] = true
 			}
