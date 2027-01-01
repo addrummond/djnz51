@@ -1,7 +1,7 @@
 // EFM8SB10F8G. Build with -semihosting. UART0 TX on P0.4 only.
 // Send the same 18-bit sequence number over both links. The printable
 // encoding keeps each record to one newline-triggered C2 flush.
-#include "clock.h"
+#include "../common/sb1_clock.h"
 #include <stdio.h>
 
 void emit(unsigned char c) {

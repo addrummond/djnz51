@@ -1,5 +1,5 @@
-#ifndef SERIAL_BENCHMARK_CLOCK_H
-#define SERIAL_BENCHMARK_CLOCK_H
+#ifndef SB1_CLOCK_H
+#define SB1_CLOCK_H
 
 #include <efm8sb1.h>
 

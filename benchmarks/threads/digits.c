@@ -12,12 +12,12 @@
 //
 // For C2 semihosting instead of UART0, add -semihosting before -html.
 // Open digits.hex.html in a browser to run the simulator. See docs/threads.md.
-#if !defined(__EFM8BB3__) && !defined(__EFM8SB1__)
-#error digits.c requires an EFM8SB1 or EFM8BB3 target
-#elif defined(__EFM8BB3__)
-#include "bb3_clock.h"
+#if defined(__EFM8BB3__)
+#include "../common/bb3_clock.h"
 #elif defined(__EFM8SB1__)
-#include "../serial/clock.h"
+#include "../common/sb1_clock.h"
+#else
+#error digits.c requires an EFM8SB1 or EFM8BB3 target
 #endif
 #include <float24.h>
 #include <threads.h>

@@ -1,5 +1,5 @@
 // SLSTK2022A. Count foreground work over one nominal second of Timer 2 ticks.
-#include "bb3_clock.h"
+#include "../common/bb3_clock.h"
 #include <threads.h>
 #include <djnz51/threads.h>
 

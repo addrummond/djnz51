@@ -1,4 +1,4 @@
-#include "clock.h"
+#include "../common/sb1_clock.h"
 
 #ifndef SERIAL_DIRECT
 #include <djnz51.h>
