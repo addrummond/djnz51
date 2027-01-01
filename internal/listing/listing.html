@@ -20,6 +20,12 @@ section+section{border-left:1px solid #bdccd9}
 label{font-weight:650;white-space:nowrap}
 select,input,button{background:var(--paper);color:inherit;border:1px solid #bacad7;border-radius:5px;font:inherit;padding:6px 8px;height:32px}
 select{min-width:40px;flex:1}
+@media(forced-colors:none){
+select{appearance:none;padding-right:28px;
+background-image:linear-gradient(45deg,transparent 34%,currentColor 45% 55%,transparent 66%),
+                 linear-gradient(-45deg,transparent 34%,currentColor 45% 55%,transparent 66%);
+background-size:5px 5px;background-position:right 15px center,right 10px center;background-repeat:no-repeat}
+}
 button,select{cursor:pointer}
 button:hover:enabled{border-color:var(--accent);color:var(--accent)}
 button:disabled{opacity:.4;cursor:default}
@@ -159,7 +165,7 @@ body.memory{display:block;height:auto}
 body.debugging{grid-template-rows:auto minmax(0,1fr) auto auto}
 #debug{background:var(--slab);border-top:1px solid var(--border);max-height:45dvh;overflow:auto;padding:8px 16px}
 #debug .controls,.inspect,.bytesView{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#debug button,#debug input,#debug select{height:28px;padding:3px 8px;font-size:13px}
+#debug button,#debug input,#debug select{height:28px;padding-block:3px;font-size:13px}
 #debug select{flex:none;max-width:230px}
 #debug input{width:66px}
 #run{background:var(--accent);color:var(--paper);border-color:transparent;font-weight:600}
