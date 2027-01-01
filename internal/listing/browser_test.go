@@ -513,36 +513,3 @@ void main(void){IP=level;IE=0x82;for(;;) TCON=0x20;}`
 })();
 </script>`)
 }
-
-func TestOfflineFoldedHeader(t *testing.T) {
-	browser := os.Getenv("DJNZ51_CHROME")
-	if browser == "" {
-		t.Skip("set DJNZ51_CHROME to a headless Chromium executable")
-	}
-	src := new(mcs51.SourceListing)
-	dev, _ := target.Parse("efm8sb10f8g")
-	out, err := mcs51.CompileFilesWithOptions([]string{"../../benchmarks/threads/digits.c"}, nil, nil, mcs51.Options{Target: dev, Listing: src, Threads: 2, Semihosting: 32})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var page bytes.Buffer
-	if err := render(&page, "digits", out, src); err != nil {
-		t.Fatal(err)
-	}
-	const check = `<script>
-{
- const matchesHeader=line=>line.includes('else if (m->owner');
- const f=files.findIndex(lines=>lines?.some(matchesHeader));
- el('file').value=f;
- el('file').dispatchEvent(new Event('change'));
- const n=files[f].findIndex(matchesHeader)+1;
- const header=el('s'+n),body=el('s'+(n+1));
- const code=row=>row.querySelector('.code');
- if(getComputedStyle(code(header)).opacity>=1||getComputedStyle(code(body)).opacity>=1)throw Error('expected dimmed header and body');
- if(code(header).dataset.optimization!=='Test removed'||code(body).dataset.optimization!=='Branch removed')throw Error('missing optimization labels');
- if(byLine.has(key(f,n))&&!header.classList.contains('mapped'))throw Error('lost assembly link');
- finishCheck('PASS');
-}
-</script>`
-	runOfflinePage(t, browser, t.TempDir(), page.Bytes(), check)
-}

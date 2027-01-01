@@ -102,6 +102,16 @@ func foldFunction(f *Func, volatile map[string]bool, identities *bool) []int {
 			def[i.Dst] = pc
 		}
 		switch i.Op {
+		case OpJz:
+			// After folding a short-circuit operand, both edges can
+			// reach the same instruction. Forward jumps are threaded
+			// by trimMapped, including the jump on the fallthrough path.
+			next := code[pc+1]
+			if i.Target == pc+1 || next.Op == OpJmp && next.Target == i.Target {
+				edit()
+				drop[pc] = true
+			}
+			continue
 		case OpStore:
 			if identities != nil && !volatile[i.Name] && forwardsRemainder(f, pc, targets) {
 				edit()
@@ -172,11 +182,14 @@ func foldFunction(f *Func, volatile map[string]bool, identities *bool) []int {
 	}
 	used := make([]bool, len(f.Temps))
 	for pc := len(code) - 1; pc >= 0; pc-- {
+		if drop[pc] {
+			continue
+		}
 		i := code[pc]
 		if i.definesTemp() {
 			_, alias := aliases[i.Dst]
-			discardable := i.Op == OpConst || i.Op == OpParam || i.Op == OpConv ||
-				i.Op == OpLoad && !volatile[i.Name] && i.Atomic == nil
+			discardable := i.pureComputation() ||
+				i.Op == OpLoad && !volatile[i.Name] && !i.Volatile && i.Atomic == nil
 			if alias || !used[i.Dst] && discardable {
 				drop[pc] = true
 				continue

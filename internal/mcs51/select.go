@@ -198,10 +198,20 @@ func selectWindows(f ir.Func, locations map[string]place.Location, volatile map[
 // MOV direct,direct performs one byte read and one byte write in order.
 // Keep wider peripheral accesses on the ordinary path for latch ordering.
 func registerAccess(f ir.Func, pc int, leaders []bool, uses []int, loc map[string]place.Location, vol map[string]bool) (int, emitter) {
+	x := &f.Code[pc]
+	// A discarded volatile byte still needs its read, but no frame slot.
+	if x.Op == ir.OpLoad && uses[x.Dst] == 0 && f.Temps[x.Dst].IsByte() && x.Atomic == nil {
+		switch src := loc[x.Name]; src.Space {
+		case place.DATA:
+			return pc, func(a *Asm, data map[string]int, _ func(int) string) { a.emit(opMOVAD, data[x.Name]) }
+		case place.SFR:
+			return pc, func(a *Asm, _ map[string]int, _ func(int) string) { a.emit(opMOVAD, src.Address) }
+		}
+	}
 	if pc+1 >= len(f.Code) || leaders[pc+1] {
 		return 0, nil
 	}
-	x, y := &f.Code[pc], &f.Code[pc+1]
+	y := &f.Code[pc+1]
 	if x.Op == ir.OpConst || x.Op == ir.OpLoad && f.Temps[x.Dst] == ir.Byte {
 		if end, emit := peripheralExpr(f, pc, leaders, uses, loc, vol); emit != nil {
 			return end, emit

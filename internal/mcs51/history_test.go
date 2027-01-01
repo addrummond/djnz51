@@ -182,3 +182,26 @@ func TestDiscardedVolatileReads(t *testing.T) {
 		t.Fatalf("saw %d port reads, want 5\n%s", reads, out.Listing)
 	}
 }
+
+// Both comparisons are dead. Each volatile byte still needs a read,
+// and neither result needs a temporary in the frame.
+func TestDiscardedBranchComparisons(t *testing.T) {
+	out, err := Compile([]byte(`
+ [[djnz51::sfr(0x90)]] volatile unsigned char port;
+ [[djnz51::data]] volatile unsigned char shared;
+ unsigned char owner;
+ void main(void) {
+   if (owner == shared && 0) port = 0;
+   if (owner == port && 0) port = 1;
+ }`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := out.Map.Code["main"]
+	// MOV A,shared / MOV A,port / RET
+	for j, want := range []byte{0xe5, byte(out.Map.Data["shared"]), 0xe5, 0x90, 0x22} {
+		if out.Image[uint32(pc+j)] != want {
+			t.Fatalf("expected only the two reads and return\n%s", out.Listing)
+		}
+	}
+}

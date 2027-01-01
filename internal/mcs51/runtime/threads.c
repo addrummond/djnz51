@@ -188,7 +188,7 @@ static int trylock_locked(mtx_t *m) {
         m->owner = __current;
         m->depth = 1;
         r = thrd_success;
-    } else if (m->owner == __current && (m->kind & mtx_recursive)) {
+    } else if ((m->kind & mtx_recursive) && m->owner == __current) {
         if (m->depth == 255)
             r = thrd_error;
         else {

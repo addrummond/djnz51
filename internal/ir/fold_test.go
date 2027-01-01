@@ -128,3 +128,73 @@ func TestForwardRemainder(t *testing.T) {
 		}
 	}
 }
+
+func TestFoldConvergingBranches(t *testing.T) {
+	const decl = `
+unsigned char owner;
+volatile unsigned char input, output;
+unsigned char sample(void) { ++output; return input; }
+`
+	for _, tc := range []struct {
+		name, body             string
+		branches, reads, calls int
+	}{
+		{"empty", "if (owner == input) {}", 0, 1, 0},
+		{"short circuit", "if (owner == input && 0) output = 1;", 0, 1, 0},
+		{"call", "if (owner == sample() && 0) output = 1;", 0, 0, 1},
+		{"conditional read", "if (input && input) {}", 1, 2, 0},
+		{"live", "if (owner == input) output = 1;", 1, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := mustParseIR(t, decl+"void main(void) {"+tc.body+"}")
+			bits, err := p.PropagateBits()
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, _ := bits.FoldConstants()
+			if err := q.Verify(); err != nil {
+				t.Fatal(err)
+			}
+			var branches, reads, calls int
+			for _, f := range q.Funcs {
+				if f.Name != "main" {
+					continue
+				}
+				for _, i := range f.Code {
+					switch i.Op {
+					case OpJz:
+						branches++
+					case OpCall:
+						calls++
+					case OpLoad:
+						if i.Name == "input" {
+							reads++
+						}
+						if i.Name == "owner" && tc.branches == 0 {
+							t.Fatal("dead owner load")
+						}
+					case OpEq:
+						if tc.branches == 0 {
+							t.Fatal("dead comparison")
+						}
+					}
+				}
+			}
+			if branches != tc.branches || reads != tc.reads || calls != tc.calls {
+				t.Fatalf("got %d branches, %d reads, %d calls", branches, reads, calls)
+			}
+			for _, input := range []uint64{0, 1} {
+				a, b := newMachine(p), newMachine(q)
+				for _, m := range []*machine{a, b} {
+					m.mem["input"] = input
+					if _, err := m.run("main"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !reflect.DeepEqual(a.trace, b.trace) {
+					t.Fatal(a.trace, b.trace)
+				}
+			}
+		})
+	}
+}

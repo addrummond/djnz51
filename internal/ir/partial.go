@@ -365,6 +365,14 @@ func (q *Program) rebuild(f *Func, code []Inst, extra map[int][]Inst, drop []boo
 	return g, true
 }
 
+func (i Inst) pureComputation() bool {
+	switch i.Op {
+	case OpConst, OpAddr, OpConv, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpAnd, OpOr, OpXor, OpShl, OpShr, OpLt, OpGt, OpLe, OpGe, OpEq, OpNe, OpLookup, OpParam:
+		return true
+	}
+	return false
+}
+
 // Eliminate stores only after checking all remaining references, including
 // calls whose specialized array bases need no runtime pointer.
 func (e *evaluator) eliminatePlan(owner string, code []Inst, extra map[int][]Inst, drop []bool, ntemps int, writes map[string]bool) bool {
@@ -378,12 +386,9 @@ func (e *evaluator) eliminatePlan(owner string, code []Inst, extra map[int][]Ins
 				continue
 			}
 			i := code[k]
-			if i.definesTemp() && !used[i.Dst] {
-				switch i.Op {
-				case OpConst, OpAddr, OpConv, OpAdd, OpSub, OpMul, OpDiv, OpMod, OpAnd, OpOr, OpXor, OpShl, OpShr, OpLt, OpGt, OpLe, OpGe, OpEq, OpNe, OpLookup, OpParam:
-					drop[k] = true
-					continue
-				}
+			if i.definesTemp() && !used[i.Dst] && i.pureComputation() {
+				drop[k] = true
+				continue
 			}
 			i.operands(func(id *int) { used[*id] = true })
 			for _, op := range extra[k] {
