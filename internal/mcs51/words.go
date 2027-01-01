@@ -134,7 +134,7 @@ func laneTransfer(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]bool
 	}
 }
 
-// Compare two promoted bytes or compute the low byte of their sum.
+// Compare two promoted bytes or compute the low byte of their sum or difference.
 // Operand reversal is only allowed for ordinary nonvolatile objects.
 func bytePair(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]bool) emitter {
 	if len(e) != 5 && len(e) != 6 {
@@ -151,11 +151,18 @@ func bytePair(f ir.Func, e []ir.Inst, sink ir.Inst, volatile map[string]bool) em
 		wx.Op != ir.OpConv || wx.X != x.Dst || wy.Op != ir.OpConv || wy.X != y.Dst || op.X != wx.Dst || op.Y != wy.Dst {
 		return nil
 	}
-	if len(e) == 6 && sink.Op == ir.OpStore && f.Temps[sink.X] == ir.Byte && op.Op == ir.OpAdd && e[5].Op == ir.OpConv && e[5].X == op.Dst && e[5].Dst == sink.X {
-		left, right, dst := x.Name, y.Name, sink.Name
+	if len(e) == 6 && sink.Op == ir.OpStore && f.Temps[sink.X] == ir.Byte && e[5].Op == ir.OpConv &&
+		e[5].X == op.Dst && e[5].Dst == sink.X &&
+		(op.Op == ir.OpAdd || op.Op == ir.OpSub && independentLocal(f, sink.Name)) {
+		left, right, dst, subtract := x.Name, y.Name, sink.Name, op.Op == ir.OpSub
 		return func(a *Asm, data map[string]int, _ func(int) string) {
 			a.emit(opMOVAD, data[left])
-			a.emit(opADD, data[right])
+			if subtract {
+				a.emit(opCLR)
+				a.emit(opSUBB, data[right])
+			} else {
+				a.emit(opADD, data[right])
+			}
 			a.emit(opMOVDA, data[dst])
 		}
 	}
@@ -313,11 +320,15 @@ func narrowRight(f ir.Func, e []ir.Inst, sink ir.Inst, pc int) emitter {
 // fuseUpdates uses facts from the instruction immediately before a branch.
 // Both selections must already be legal direct operations. No incoming
 // edge may bypass the update, and the elided reads must be nonvolatile.
-func fuseUpdates(f ir.Func, p plan, leaders []bool, volatile map[string]bool) {
+func fuseUpdates(f ir.Func, p plan, leaders, shared []bool, volatile map[string]bool) {
 	for start := range f.Code {
 		update, ok := p.at[start]
 		if !ok {
 			continue
+		}
+		if j := f.Code[update.end]; j.Op == ir.OpJz && update.end-start == 5 && j.Target > update.end &&
+			(shared == nil || !shared[j.Target]) {
+			reuseGuardDifference(f, p, start, update.end, j.Target, volatile)
 		}
 		next := update.end + 1
 		branch, ok := p.at[next]

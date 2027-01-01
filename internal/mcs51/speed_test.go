@@ -543,3 +543,43 @@ func TestWideArithmeticBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetedLoopReturns(t *testing.T) {
+	const src = `volatile unsigned char samples[16], stop, result;
+ void main(void) {
+ unsigned char x=0;
+ [[djnz51::hot(3,%d)]] for(unsigned char i=0;i<16;++i){
+   unsigned char v=samples[i];
+   if(v==stop)return;
+   x+=v;
+ }
+ result=x;
+ }`
+	for _, budget := range []int{0, 32} {
+		m := buildTestImage(t, fmt.Sprintf(src, budget))
+		r := m.out.Map.Speed
+		if r == nil || r.ByteDelta > budget {
+			t.Fatalf("budget %d: %+v", budget, r)
+		}
+		paired := slices.ContainsFunc(r.Changes, func(s ir.SpeedSite) bool { return s.Kind == "loop pair" && s.Trips == 16 })
+		if paired != (budget == 32) {
+			t.Fatalf("budget %d: %+v", budget, r)
+		}
+		for stop := range 17 {
+			m.start()
+			for i := range 16 {
+				m.slot("samples")[i] = byte(i)
+			}
+			m.write("stop", uint64(stop))
+			m.write("result", 255)
+			m.until("@halt")
+			want := uint64(255)
+			if stop == 16 {
+				want = 120
+			}
+			if got := m.read("result"); got != want {
+				t.Fatalf("budget %d stop %d: got %d want %d", budget, stop, got, want)
+			}
+		}
+	}
+}

@@ -6,11 +6,11 @@ import "slices"
 // [body,latch) is the payload. Evaluate only the control instructions,
 // keeping the counter value at each body entry for optional unrolling.
 type countedLoop struct {
-	init, head, body, latch, end int
-	local                        Global
-	values                       []uint64
-	final                        uint64
-	pure, exits, cycle, observed bool
+	init, head, body, latch, end          int
+	local                                 Global
+	values                                []uint64
+	final                                 uint64
+	pure, exits, returns, cycle, observed bool
 }
 
 // Trace the inputs of a store or test backwards within its block. Include
@@ -149,7 +149,7 @@ func traceCountedLoop(f Func, end, limit int) *countedLoop {
 			case OpAsm, OpAsmOut:
 				return nil
 			case OpRet:
-				l.exits = true
+				l.returns = true
 			case OpJmp, OpJz:
 				if i.Target <= l.init || i.Target > end {
 					l.exits = true
@@ -339,25 +339,10 @@ func (f *Func) countdowns(p *Program, loops []*countedLoop) ([]int, bool) {
 		for pc := l.latch; pc <= l.end; pc++ {
 			drop[pc] = true
 		}
-		// Use ordinary promoted subtraction and conversion. JZ skips
-		// the back edge when the new byte is zero.
+		init, latch := f.byteCountdown(name, len(l.values), l.body, l.end+1, code[l.end].Trips)
 		initStart, latchStart := len(edits[l.init]), len(edits[l.latch])
-		id := len(f.Temps)
-		f.Temps = append(f.Temps, Byte, Byte, Int, Int, Int, Byte)
-		edits[l.init] = append(edits[l.init], []Inst{
-			{Op: OpConst, Dst: id, Value: uint64(len(l.values) % 256)},
-			{Op: OpStore, Name: name, X: id},
-		}...)
-		edits[l.latch] = append(edits[l.latch], []Inst{
-			{Op: OpLoad, Name: name, Dst: id + 1},
-			{Op: OpConst, Dst: id + 2, Value: 1},
-			{Op: OpConv, Dst: id + 3, X: id + 1},
-			{Op: OpSub, Dst: id + 4, X: id + 3, Y: id + 2},
-			{Op: OpConv, Dst: id + 5, X: id + 4},
-			{Op: OpStore, Name: name, X: id + 5},
-			{Op: OpJz, X: id + 5, Target: l.end + 1},
-			{Op: OpJmp, Target: l.body, Trips: code[l.end].Trips},
-		}...)
+		edits[l.init] = append(edits[l.init], init...)
+		edits[l.latch] = append(edits[l.latch], latch...)
 		if p.Listing {
 			info := l.description(f, "countdown")
 			markOperations(edits[l.init][initStart:], info)
@@ -386,4 +371,24 @@ func (f *Func) countdowns(p *Program, loops []*countedLoop) ([]int, bool) {
 		}
 	}
 	return mapping, reduced
+}
+
+// Use ordinary promoted subtraction and conversion. JZ skips the back
+// edge when the new byte is zero. An initial zero encodes 256 trips.
+func (f *Func) byteCountdown(name string, count, body, exit, trips int) ([]Inst, []Inst) {
+	id := len(f.Temps)
+	f.Temps = append(f.Temps, Byte, Byte, Int, Int, Int, Byte)
+	return []Inst{
+			{Op: OpConst, Dst: id, Value: uint64(count % 256)},
+			{Op: OpStore, Name: name, X: id},
+		}, []Inst{
+			{Op: OpLoad, Name: name, Dst: id + 1},
+			{Op: OpConst, Dst: id + 2, Value: 1},
+			{Op: OpConv, Dst: id + 3, X: id + 1},
+			{Op: OpSub, Dst: id + 4, X: id + 3, Y: id + 2},
+			{Op: OpConv, Dst: id + 5, X: id + 4},
+			{Op: OpStore, Name: name, X: id + 5},
+			{Op: OpJz, X: id + 5, Target: exit},
+			{Op: OpJmp, Target: body, Trips: trips},
+		}
 }

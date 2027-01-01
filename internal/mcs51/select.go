@@ -147,7 +147,7 @@ func selectWindows(f ir.Func, locations map[string]place.Location, volatile map[
 			p.sumTests[pc] = true
 		}
 	}
-	fuseUpdates(f, p, leaders, volatile)
+	fuseUpdates(f, p, leaders, shared, volatile)
 	// A verified temporary cannot cross the branch at the end of its block.
 	// An immediately consumed comparison needs only flags, with no result slot.
 	for pc, i := range f.Code[:len(f.Code)-1] {
@@ -256,6 +256,9 @@ func match(f ir.Func, code []ir.Inst, pc int, leaf bool, volatile map[string]boo
 		if i.Dst >= 0 && (f.Temps[i.Dst].Width() > 2 || f.Temps[i.Dst] == ir.Sbyte) {
 			return nil
 		}
+	}
+	if emit := byteComparisonShift(f, expr, last, volatile, false); emit != nil {
+		return emit
 	}
 	if emit := shiftInBit(f, expr, last, volatile); emit != nil {
 		return emit

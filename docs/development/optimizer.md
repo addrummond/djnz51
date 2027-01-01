@@ -168,7 +168,17 @@ complete linked images with and without the eligible countdowns as a
 group. The [unroller](../../internal/ir/speed.go) substitutes the original
 counter value at each body entry and restores its final value on exit.
 Forward branches stay within each copy. A `continue` advances to the
-next copy or the final store.
+next copy or the final store. A return leaves the function from its own
+copy. A branch leaving the loop could require a different final counter
+value and prevents unrolling.
+
+Only level 3 hot functions and statements enter the loop expansion search.
+For budgeted statements and loops above the full expansion limit, the
+selector also considers pairs of iterations. Each copy retains the
+original counter update. A separate byte countdown controls the number
+of pairs. This requires a side-effect-free header test, an even count of
+at least four and at most 8,192 copied IR instructions. The two forms
+compete for the same back edge and cannot be applied together.
 
 ### XDATA byte copies
 
@@ -245,6 +255,19 @@ known backing object supplies a bound. Recursion save arrays whose
 depth depends on final RAM placement have no fixed size at this stage.
 
 ## Right shifts
+
+When a word shifts left and takes a comparison bit at the low end,
+the selector can rotate the bit in through carry. For promoted unsigned
+bytes this includes comparing a sum or difference cast back to a byte.
+The cast keeps the low byte in A. A guard such as `if (x < y) return;`
+can supply both `x - y` in A and a clear carry on the continuing edge.
+Reuse requires unchanged nonvolatile operands and a single incoming edge.
+
+When only one byte of a shifted intermediate is needed, the selector
+can extract it from two adjacent bytes. For offsets of two through six
+bits it replaces the low bits of the first byte with those of the second
+using XOR and a mask, then rotates the result into place. This also works
+for signed shifts when none of the requested bits come from sign extension.
 
 For a logical word shift by four, the low byte of the result combines
 two nibbles. The selector uses XOR and a mask to replace the low nibble
