@@ -1,9 +1,6 @@
 package mcs51
 
-import (
-	"github.com/addrummond/djnz51/internal/ir"
-	"maps"
-)
+import "github.com/addrummond/djnz51/internal/ir"
 
 // frameParts groups private scalars that never occupy the same basic block.
 // Instruction selection can forward a direct load to a later use within a
@@ -52,7 +49,7 @@ func frameParts(f ir.Func) map[string]localPart {
 		block[pc] = count - 1
 	}
 	preds := make([][]int, count)
-	live := map[string]map[int]bool{}
+	live := make(map[string]blockSet, len(private))
 	reads := map[string][]int{}
 	for pc, i := range f.Code {
 		b := block[pc]
@@ -67,12 +64,11 @@ func frameParts(f ir.Func) map[string]localPart {
 			continue
 		}
 		if live[i.Name] == nil {
-			live[i.Name] = map[int]bool{}
+			live[i.Name] = make(blockSet, (count+63)/64)
 		}
-		if !live[i.Name][b] && i.Op == ir.OpLoad {
+		if live[i.Name].add(b) && i.Op == ir.OpLoad {
 			reads[i.Name] = append(reads[i.Name], b)
 		}
-		live[i.Name][b] = true
 	}
 
 	var slots []string
@@ -85,11 +81,10 @@ func frameParts(f ir.Func) map[string]localPart {
 		// Propagate reads through untouched predecessors. A first write
 		// kills the incoming value, and first reads are already queued.
 		for work := reads[name]; len(work) > 0; {
-			b := work[0]
-			work = work[1:]
+			b := work[len(work)-1]
+			work = work[:len(work)-1]
 			for _, prev := range preds[b] {
-				if !occupied[prev] {
-					occupied[prev] = true
+				if occupied.add(prev) {
 					work = append(work, prev)
 				}
 			}
@@ -110,16 +105,29 @@ func frameParts(f ir.Func) map[string]localPart {
 			slots = append(slots, name)
 			continue
 		}
-		maps.Copy(live[best], occupied)
+		for j, word := range occupied {
+			live[best][j] |= word
+		}
 		parts[best] = localPart{first: best, size: max(parts[best].size, parts[name].size)}
 		parts[name] = localPart{first: best}
 	}
 	return parts
 }
 
-func intersectBlocks(a, b map[int]bool) bool {
-	for k := range a {
-		if b[k] {
+// Blocks are numbered densely. add reports the first visit, including
+// the first access to a scalar within its defining block.
+type blockSet []uint64
+
+func (s blockSet) add(block int) bool {
+	word, bit := block/64, uint64(1)<<(block%64)
+	fresh := s[word]&bit == 0
+	s[word] |= bit
+	return fresh
+}
+
+func intersectBlocks(a, b blockSet) bool {
+	for k, word := range a {
+		if word&b[k] != 0 {
 			return true
 		}
 	}

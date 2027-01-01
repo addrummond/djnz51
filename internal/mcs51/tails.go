@@ -39,14 +39,25 @@ type tailKey struct {
 	next         int
 }
 
+var targetSets = sync.Pool{New: func() any { return make(map[string]bool) }}
+
+func releaseTargets(targets map[string]bool) {
+	if len(targets) <= maxPooledNodes {
+		clear(targets)
+		targetSets.Put(targets)
+	}
+}
+
 var tailIndexes = sync.Pool{New: func() any { return make(map[tailKey]int) }}
 
 // A suffix ends at RET or an unconditional jump. Matching backwards by
 // instruction and successor makes equal suffixes interchangeable even
 // across function boundaries. A jump to one consumes no extra stack.
 func foldTails(a *Asm, hot hotSet) {
-	targets := map[string]bool{}
-	for _, n := range a.nodes {
+	targets := targetSets.Get().(map[string]bool)
+	defer releaseTargets(targets)
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.kind == instructionNode && n.label != "" {
 			targets[n.label] = true
 		}

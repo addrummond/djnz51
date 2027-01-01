@@ -4,11 +4,29 @@ import (
 	"github.com/addrummond/djnz51/internal/ir"
 	"maps"
 	"slices"
+	"sync"
 )
 
 type conventionPlan struct {
 	before, after, replace map[int]node
 	saving                 int
+}
+
+// Keep two independent plans while comparing argument lanes. The
+// winning edits are copied into the combined plan before either is reused.
+var conventionBuffers = sync.Pool{New: func() any {
+	plans := new([3]conventionPlan)
+	for i := range plans {
+		plans[i] = conventionPlan{map[int]node{}, map[int]node{}, map[int]node{}, 0}
+	}
+	return plans
+}}
+
+func (b *conventionPlan) reset() {
+	clear(b.before)
+	clear(b.after)
+	clear(b.replace)
+	b.saving = 0
 }
 
 // Redirect a final assignment into A. An empty replacement means A
@@ -96,7 +114,18 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 		}
 	}
 	live := registerLiveness(a, refs.positions, results)
-	before, after, replace := map[int]node{}, map[int]node{}, map[int]node{}
+	plans := conventionBuffers.Get().(*[3]conventionPlan)
+	defer func() {
+		if len(a.nodes) > maxPooledNodes {
+			return
+		}
+		for i := range plans {
+			plans[i].reset()
+		}
+		conventionBuffers.Put(plans)
+	}()
+	trial, best := &plans[0], &plans[1]
+	before, after, replace := plans[2].before, plans[2].after, plans[2].replace
 	// A move between two calls may belong to either convention. Never
 	// fold it twice or move a transfer across another entry point.
 	neighbor := func(i, step int) int {
@@ -112,8 +141,9 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 		}
 		return j
 	}
-	plan := func(r int, send, receive []int) conventionPlan {
-		b := conventionPlan{map[int]node{}, map[int]node{}, map[int]node{}, 0}
+	plan := func(r int, send, receive []int) bool {
+		b := trial
+		b.reset()
 		for _, i := range send {
 			j := neighbor(i, -1)
 			if j >= 0 {
@@ -125,9 +155,9 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 			// Only defer a frame store to the callee when every call
 			// ends with that store. Never add a read of the frame.
 			if r >= 8 {
-				return conventionPlan{}
+				return false
 			}
-			b.before[i] = node{op: opMOVAR, args: []int{r}, line: a.nodes[i].line, origin: a.nodes[i].origin}
+			b.before[i] = node{op: opMOVAR, args: byteOperand(r), line: a.nodes[i].line, origin: a.nodes[i].origin}
 			b.saving--
 		}
 		for _, i := range receive {
@@ -138,28 +168,33 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 				if j >= 0 && a.nodes[j].op == opMOVAD && a.nodes[j].args[0] == r {
 					b.rewrite(j, a.nodes[j], node{})
 				}
-				b.after[i] = node{op: opMOVDA, args: []int{r}}
+				b.after[i] = node{op: opMOVDA, args: byteOperand(r)}
 				b.saving -= 2
 				continue
 			}
 			if _, taken := b.replace[j]; j >= 0 && !taken {
 				n := a.nodes[j]
-				move := node{op: opMOVRA, args: []int{r}, line: n.line, origin: n.origin}
+				move := node{op: opMOVRA, args: byteOperand(r), line: n.line, origin: n.origin}
 				if foldRegisterMove(&move, &n, live[j+1]) {
 					b.rewrite(j, n, move)
 					continue
 				}
 			}
-			b.after[i] = node{op: opMOVRA, args: []int{r}, line: a.nodes[i].line, origin: a.nodes[i].origin}
+			b.after[i] = node{op: opMOVRA, args: byteOperand(r), line: a.nodes[i].line, origin: a.nodes[i].origin}
 			b.saving--
 		}
-		return b
+		if b.saving <= best.saving {
+			return false
+		}
+		best, trial = trial, best
+		return true
 	}
-	apply := func(b conventionPlan) {
+	apply := func(b *conventionPlan) {
 		if b.saving > 0 {
 			maps.Copy(before, b.before)
 			maps.Copy(after, b.after)
 			maps.Copy(replace, b.replace)
+			b.reset()
 		}
 	}
 	for _, f := range p.Funcs {
@@ -168,7 +203,6 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 			continue
 		}
 		start := labels[f.Name]
-		var best conventionPlan
 		var choice accumulatorABI
 		for j, t := range f.Params {
 			if borrowed[f.Name][j] {
@@ -186,8 +220,7 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 				if reg, ok := slots[f.Name].incoming[addr]; ok {
 					addr = reg
 				}
-				if b := plan(addr, sites, []int{start}); b.saving > best.saving {
-					best = b
+				if plan(addr, sites, []int{start}) {
 					choice.input, choice.lane = j+1, k
 				}
 			}
@@ -201,14 +234,12 @@ func (a *Asm) planAccumulatorCalls(p *ir.Program, slots map[string]frame, borrow
 				}
 			}
 			if len(exits) > 0 {
-				var result conventionPlan
 				for k := range width(f.Ret) {
-					if b := plan(resultReg(f.Ret)+k, exits, sites); b.saving > result.saving {
-						result = b
+					if plan(resultReg(f.Ret)+k, exits, sites) {
 						choice.output = k + 1
 					}
 				}
-				apply(result)
+				apply(best)
 			}
 		}
 		if choices != nil {

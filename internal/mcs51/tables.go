@@ -35,9 +35,11 @@ func denseCases(nodes []node, j int, next func(int) int, entries *[86]*node) ([]
 // follow all original control flow edges. Carry and DPTR are scratch
 // across C statement boundaries. Check A separately after copy reuse.
 func (a *Asm) switchTables() *Asm {
-	targets := map[string]bool{}
+	targets := targetSets.Get().(map[string]bool)
+	defer releaseTargets(targets)
 	var dispatch map[string]bool
-	for _, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.kind == instructionNode && n.label != "" {
 			targets[n.label] = true
 			if n.caseFirst && n.op == opJMP {

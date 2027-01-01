@@ -285,7 +285,7 @@ func TestIndexedPageMoves(t *testing.T) {
 	score := func(addr int) int {
 		count := 0
 		for _, c := range r.calls {
-			if (addr+c.local)>>11 == (c.other.addr+c.remote)>>11 {
+			if (addr+int(c.local))>>11 == (c.other.addr+int(c.remote))>>11 {
 				count++
 			}
 		}

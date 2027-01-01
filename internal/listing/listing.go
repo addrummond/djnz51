@@ -344,7 +344,7 @@ func build(name string, out mcs51.Output, src *mcs51.SourceListing) (report, err
 			}
 		}
 	}
-	owners := map[int]string{}
+	owners := make(map[int]string, len(out.Image))
 	for _, fn := range mcs51.SortedSymbols(out.Map.Code) {
 		n, ok := out.Map.FunctionBytes[fn]
 		if !ok || n == 0 {
@@ -452,7 +452,9 @@ func build(name string, out mcs51.Output, src *mcs51.SourceListing) (report, err
 	count := 0
 	marks := map[int]*ir.Optimization{}
 	origins := map[int][]mcs51.Origin{}
-	for i, row := range strings.Split(strings.TrimSuffix(out.Listing, "\n"), "\n") {
+	rows := strings.Split(strings.TrimSuffix(out.Listing, "\n"), "\n")
+	r.Rows = make([]instruction, 0, len(rows))
+	for i, row := range rows {
 		prefix, tail, ok := strings.Cut(row, "  L")
 		number, op, hasOp := strings.Cut(tail, "  ")
 		address, bytes, hasBytes := strings.Cut(prefix, "  ")

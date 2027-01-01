@@ -216,8 +216,8 @@ func (p *Program) filterReachable(files map[string]string, beforeSpecialization 
 // Verify checks the backend contract. Temporaries never cross block boundaries,
 // so a backend may recycle their storage after the final local use.
 func (p *Program) Verify() error {
-	globals := map[string]Type{}
-	funcs := map[string]Func{}
+	globals := make(map[string]Type, len(p.Globals))
+	funcs := make(map[string]*Func, len(p.Funcs))
 	tables := map[string]bool{}
 	for _, g := range p.Globals {
 		if globals[g.Name] != Void || g.Type == Void || g.Type > UlongLong {
@@ -296,7 +296,8 @@ func (p *Program) Verify() error {
 			return fmt.Errorf("cannot take address of register %s", r.Base)
 		}
 	}
-	for _, f := range p.Funcs {
+	for j := range p.Funcs {
+		f := &p.Funcs[j]
 		if len(f.Params) > MaxParams || f.Name == "main" && len(f.Params) > 0 {
 			return fmt.Errorf("invalid parameter count for %s", f.Name)
 		}
@@ -336,7 +337,7 @@ func (p *Program) Verify() error {
 		// Only the declaring function may access a local. Inlining can
 		// transfer an existing local name into its caller.
 		for _, v := range f.Locals {
-			if v.Name == "" || localNames[v.Name] || globals[v.Name] != Void || tables[v.Name] || funcs[v.Name].Name != "" || v.Type == Void || v.Type > UlongLong {
+			if v.Name == "" || localNames[v.Name] || globals[v.Name] != Void || tables[v.Name] || funcs[v.Name] != nil || v.Type == Void || v.Type > UlongLong {
 				return fmt.Errorf("%s: invalid local %s", f.Name, v.Name)
 			}
 			localNames[v.Name] = true
@@ -525,7 +526,7 @@ func checkObjects(objects []Object, globals map[string]Type) (map[string]bool, e
 	return arrays, nil
 }
 
-func (f *Func) verify(globals map[string]Type, funcs map[string]Func, tables, arrays map[string]bool, recordTypes map[string][]Type, pointerType Type) error {
+func (f *Func) verify(globals map[string]Type, funcs map[string]*Func, tables, arrays map[string]bool, recordTypes map[string][]Type, pointerType Type) error {
 	element := func(name string, t Type) bool {
 		if types := recordTypes[name]; len(types) > 0 {
 			return slices.Contains(types, t)
@@ -616,7 +617,7 @@ func (f *Func) verify(globals map[string]Type, funcs map[string]Func, tables, ar
 			valid = x >= Int && y == x && dst == Int
 		case OpCall:
 			fn, ok := funcs[i.Name]
-			defines = fn.Ret != Void
+			defines = ok && fn.Ret != Void
 			valid = ok && (defines && dst == fn.Ret || !defines && i.Dst == -1) && len(i.Args) == len(fn.Params)
 			for k, arg := range i.Args {
 				valid = valid && use(arg) == fn.Params[k]

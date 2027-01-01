@@ -421,3 +421,44 @@ func TestCachedSiblingGroups(t *testing.T) {
 		}
 	}
 }
+
+// The first two calls move into main before their children are visited.
+// The children are then siblings, even though they started in different files.
+func TestInlineMovedSiblings(t *testing.T) {
+	p, err := ir.Parse([]byte(`
+ volatile unsigned char v;
+ void a(void){v=1;}
+ void b(void){v=2;}
+ void left(void){a();v=3;}
+ void right(void){b();v=4;}
+ void main(void){right();left();v=5;}
+ `))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]ir.Func{}
+	for _, f := range p.Funcs {
+		byName[f.Name] = f
+	}
+	p.Funcs = []ir.Func{byName["left"], byName["right"], byName["a"], byName["b"], byName["main"]}
+	p.Funcs[2].File = "a.c"
+	p.Funcs[3].File = "b.c"
+	cache := make(spliceCache)
+	q, pcs := inlineWith(p, cache, true)
+	for range 2 {
+		if len(q.Funcs) != 1 || len(pcs) != len(byName["main"].Code) {
+			t.Fatal("missing inlined body or main mapping")
+		}
+		body := q.Funcs[0].Code
+		var values []uint64
+		for _, i := range body {
+			if i.Op == ir.OpConst {
+				values = append(values, i.Value)
+			}
+		}
+		if !slices.Equal(values, []uint64{2, 4, 1, 3, 5}) || body[pcs[0]].Origin != "b.c" || body[pcs[1]].Origin != "a.c" || body[pcs[2]].Value != 5 {
+			t.Fatalf("values %v, main mapping %v", values, pcs)
+		}
+		q, pcs = inlineWith(p, cache, false)
+	}
+}

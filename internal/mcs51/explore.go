@@ -204,16 +204,26 @@ func (memo *searchMemo) priceRound(names []string, variant func(string) (*ir.Pro
 	// winning inlining choice with the ordinary stack and no extra calls.
 	if winner >= 0 {
 		source, pcs := chosen, mapping
-		if best.probe != nil {
-			linked, err := best.probe.rebuild()
-			if err != nil || compareImages(linked, best) != 0 {
+		// Both links start from the winning source. Compare the ordinary
+		// stack only after the measured winner has been verified.
+		var out Output
+		var err error
+		ordinary := func() {
+			q, borrowed := borrowInputs(source)
+			out, err = memo.emitCandidate(q, trial, nil, hot, false, borrowed, 0, true, 0)
+		}
+		if hit := best.probe; hit != nil {
+			var linked Output
+			var fail error
+			memo.pair(ordinary, func() { linked, fail = hit.rebuild() })
+			if fail != nil || compareImages(linked, best) != 0 {
 				return memo.priceRound(names, variant, initial, trial, upper, hot, first, runner, false)
 			}
 			recordInline(linked, source, pcs)
 			best = linked
+		} else {
+			ordinary()
 		}
-		q, borrowed := borrowInputs(source)
-		out, err := memo.emitCandidate(q, trial, nil, hot, false, borrowed, 0, true, 0)
 		if c := compareImages(out, best); err == nil && (c < 0 || c == 0 && out.Map.Stack < best.Map.Stack) {
 			recordInline(out, source, pcs)
 			best = out

@@ -204,10 +204,12 @@ type moveAnalysis struct {
 // A reduction owns this scratch through promotion and compaction.
 // Nothing here references the assembly or the returned program.
 type moveScratch struct {
-	live, seen []byteSet
-	drop       []bool
-	busy       []byte
-	graph      []moveEdges
+	live   []byteSet
+	seen   [][2]uint64 // Only addresses below 128 can be promoted.
+	region []int
+	drop   []bool
+	busy   []byte
+	graph  []moveEdges
 }
 
 var moveBuffers = sync.Pool{New: func() any { return new(moveScratch) }}

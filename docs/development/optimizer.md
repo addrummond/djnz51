@@ -700,6 +700,8 @@ to preserve zero bytes. Longer keys receive separate IDs for each run.
 
 Optimization candidates can share instruction slices. Clone the body
 before the first edit and copy any operand slices that will change.
+The assembler also shares single-byte operands across instructions
+and builds. Replace the slice when patching a table or literal.
 [Uncommon payloads](../../internal/ir/ir.go) such as inline assembly and
 trap messages are immutable. Replacing a payload keeps other candidates
 intact. The [inliner](../../internal/mcs51/inline.go) reuses a group of
@@ -884,8 +886,9 @@ including frame sharing and stack reservation, with fresh placement data.
   versions. A single-site helper remembers the index of its caller.
   If that caller is inlined, the index chain leads to its current owner.
   Function indices stay stable until the final compaction.
-  Consecutive single-use helpers with the same original caller can
-  share one expansion pass. A prefix sum maps old PCs to final positions,
+  Consecutive single-use helpers with the same current owner can
+  share one expansion pass, even when their original callers differ.
+  A prefix sum maps old PCs to final positions,
   including calls that disappear entirely. The pass assigns temporaries
   and storage in definition order and emits code in call-site order.
   Once a worker makes a private copy of a caller it can splice
@@ -1246,6 +1249,9 @@ call sites in source order. Each worker builds, verifies and prices its
 own specialization. Nested trials borrow idle workers and run locally
 when the budget is full. Each inlining round finishes before the next
 one starts because its winner determines the remaining choices.
+The winner's verification link and ordinary stack trial can overlap.
+When a second inlining path qualifies for refinement, each path owns
+its linked image and the primary path wins ties.
 
 A fitting image wins over an overflowing one. Occupied bytes and source
 order determine the winner among peers. The search uses direct RAM for

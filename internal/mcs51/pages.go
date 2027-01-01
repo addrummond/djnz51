@@ -410,7 +410,8 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 			expanded.expandStep(seed.full, n)
 		}
 	}
-	return expanded.Build()
+	// Reordering preserves the full set of labels, including packed markers.
+	return expanded.buildSized(0, len(seed.original.symbols.names))
 }
 
 // Validate every order before it can seed another search. Only the winner

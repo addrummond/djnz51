@@ -213,9 +213,31 @@ func (a *Asm) Jump(op, label string, args ...int) {
 	a.jump(id, label, args...)
 }
 
+// Single-byte operands (especially table data) share immutable storage.
+// Any rewrite that changes an operand must replace or clone its slice.
+var byteOperands = func() (values [256]int) {
+	for i := range values {
+		values[i] = i
+	}
+	return
+}()
+
+func byteOperand(v int) []int {
+	if uint(v) < 256 {
+		return byteOperands[v : v+1 : v+1]
+	}
+	return []int{v}
+}
+
 func (a *Asm) emit(op opcode, args ...int) { a.jump(op, "", args...) }
 func (a *Asm) jump(op opcode, label string, args ...int) {
-	a.nodes = append(a.nodes, node{kind: instructionNode, mark: a.mark, origin: a.origin, op: op, args: append([]int(nil), args...), label: label, line: a.currentLine})
+	var operands []int
+	if len(args) == 1 {
+		operands = byteOperand(args[0])
+	} else if len(args) > 1 {
+		operands = append([]int(nil), args...)
+	}
+	a.nodes = append(a.nodes, node{kind: instructionNode, mark: a.mark, origin: a.origin, op: op, args: operands, label: label, line: a.currentLine})
 }
 
 // Line sets the source line recorded by subsequent instructions and labels.
@@ -365,9 +387,13 @@ func (a *Asm) Build() (ihex.Image, map[string]int, string, error) {
 }
 
 func (a *Asm) buildBelow(limit int) (ihex.Image, map[string]int, string, error) {
+	return a.buildSized(limit, len(a.nodes)/4)
+}
+
+func (a *Asm) buildSized(limit, labelCount int) (ihex.Image, map[string]int, string, error) {
 	plan := relaxPlans.Get().(*relaxPlan)
 	defer relaxPlans.Put(plan)
-	labels, addresses, err := a.relaxInto(make(map[string]int, len(a.nodes)/4), resizeScratch(&plan.pcs, len(a.nodes)), limit, plan)
+	labels, addresses, err := a.relaxInto(make(map[string]int, labelCount), resizeScratch(&plan.pcs, len(a.nodes)), limit, plan)
 	if err != nil {
 		return nil, nil, "", err
 	}

@@ -24,7 +24,11 @@ func useLiterals(nodes []node, values []byte) {
 			continue
 		}
 		v := int(values[k])
-		ins.args[index] = v
+		if index == 0 {
+			ins.args = byteOperand(v)
+		} else {
+			ins.args = []int{ins.args[0], v}
+		}
 		switch ins.op {
 		case opMOVDD:
 			ins.op = opMOVDI

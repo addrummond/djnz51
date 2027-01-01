@@ -184,17 +184,22 @@ func (m *searchMemo) finishSearch(best Output, trial bool) Output {
 		}
 		return m.trySchedule(opt, trial)
 	}
-	out := finish(primary)
+	// The two paths own separate linked images. Share the worker budget
+	// while refining them, retaining the primary on an equal score.
+	var out, other Output
+	if alternate.Image != nil {
+		m.pair(func() { out = finish(primary) }, func() { other = finish(alternate) })
+	} else {
+		out = finish(primary)
+	}
 	if out.Image == nil {
 		for _, pcs := range f.mappings {
 			remapMain(best, pcs)
 		}
 		out = m.trySchedule(best, trial)
 	}
-	if alternate.Image != nil {
-		if other := finish(alternate); other.Image != nil && compareImages(other, out) < 0 {
-			return other
-		}
+	if other.Image != nil && compareImages(other, out) < 0 {
+		return other
 	}
 	return out
 }

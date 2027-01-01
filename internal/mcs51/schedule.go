@@ -107,11 +107,21 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 	}
 	var uses bankOptions
 	var ordinary windowLink
-	out := memo.scheduleWithWindow(best, trial, plan, plan.wordArithmetic, &uses, nil, &ordinary)
+
 	// Reorder promotions only on the winning graph. Different register
 	// choices can break sharing even when individual instructions shrink.
 	ranked := *plan
 	ranked.rankRegisters = true
+	// Ranking is independent of the bank opportunities collected by the
+	// ordinary pass. Start it while that pass prepares the window trial.
+	var out, promoted Output
+	memo.pair(
+		func() { out = memo.scheduleWithWindow(best, trial, plan, plan.wordArithmetic, &uses, nil, &ordinary) },
+		func() { promoted = memo.scheduleVariant(best, trial, &ranked, plan.wordArithmetic, nil, nil) },
+	)
+	if compareImages(promoted, out) < 0 {
+		out = promoted
+	}
 	// All trials start from the same graph. Compare results in the
 	// original preference order, independent of worker completion.
 	type variant struct {
@@ -119,7 +129,7 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 		deferArithmetic bool
 		use             *bankOptions
 	}
-	variants := []variant{{&ranked, plan.wordArithmetic, nil}}
+	var variants []variant
 	if plan.wordArithmetic {
 		variants = append(variants, variant{plan, false, nil})
 	}

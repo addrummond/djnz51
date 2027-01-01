@@ -3,6 +3,9 @@ package mcs51
 import (
 	"strings"
 	"testing"
+
+	"github.com/addrummond/djnz51/internal/ir"
+	"github.com/addrummond/djnz51/internal/place"
 )
 
 func TestVectorGapTables(t *testing.T) {
@@ -43,5 +46,15 @@ func TestVectorGapTables(t *testing.T) {
 		if len(p.Tables) != 3 || strings.Count(out.Listing, "DB [") != 14 {
 			t.Fatal(out.Listing)
 		}
+	}
+}
+
+func TestTableFixupKeepsOtherBytes(t *testing.T) {
+	a := Asm{tableStarts: make(map[string]int)}
+	a.table(ir.Table{Name: "ptr", Data: []byte{0, 0, 0}})
+	a.fixTablePointers([]ir.AddressInit{{Destination: "ptr", Base: "data"}}, Map{Locations: map[string]place.Location{"data": {Space: place.DATA, Address: 42}}})
+	img, _, _, err := a.Build()
+	if err != nil || len(img) != 3 || img[0] != 42 || img[1] != internalPage || img[2] != 0 {
+		t.Fatalf("table bytes %v, error %v", img, err)
 	}
 }

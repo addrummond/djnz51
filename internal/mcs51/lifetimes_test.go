@@ -106,3 +106,25 @@ func TestBranchLocalStorage(t *testing.T) {
 	}
 	runStorage(t, src, out, []byte{0, 1, 252, 255}, []byte{128, 2, 191, 0})
 }
+
+func TestFrameLiveAcrossBlockWords(t *testing.T) {
+	f := ir.Func{Locals: []ir.Global{{Name: "x", Type: ir.Byte}, {Name: "y", Type: ir.Byte}, {Name: "z", Type: ir.Byte}}}
+	for b := range 131 {
+		switch b {
+		case 0:
+			f.Code = append(f.Code, ir.Inst{Op: ir.OpStore, Name: "x"})
+		case 64:
+			f.Code = append(f.Code, ir.Inst{Op: ir.OpStore, Name: "y"})
+		case 129:
+			f.Code = append(f.Code, ir.Inst{Op: ir.OpLoad, Name: "x"})
+		case 130:
+			f.Code = append(f.Code, ir.Inst{Op: ir.OpStore, Name: "z"})
+		}
+		f.Code = append(f.Code, ir.Inst{Op: ir.OpJmp, Target: len(f.Code) + 1})
+	}
+	f.Code = append(f.Code, ir.Inst{Op: ir.OpRet})
+	parts := frameParts(f)
+	if parts["y"].first == "x" || parts["z"].first != "x" {
+		t.Fatalf("incorrect slot sharing: %v", parts)
+	}
+}

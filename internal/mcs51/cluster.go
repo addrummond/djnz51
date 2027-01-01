@@ -21,12 +21,12 @@ type routine struct {
 // so scoring a move needs neither the direction nor a second owner pointer.
 type pageCall struct {
 	other         *routine
-	local, remote int
+	local, remote int32
 }
 
 func (r *routine) connect(other *routine, after, offset int) {
-	r.calls = append(r.calls, pageCall{other, after, offset})
-	other.calls = append(other.calls, pageCall{r, offset, after})
+	r.calls = append(r.calls, pageCall{other, int32(after), int32(offset)})
+	other.calls = append(other.calls, pageCall{r, int32(offset), int32(after)})
 }
 
 // Count endpoints strictly below each offset, including calls whose
@@ -38,11 +38,11 @@ func (r *routine) indexCalls() {
 	if !r.indexed {
 		return
 	}
-	slices.SortFunc(r.calls, func(a, b pageCall) int { return a.local - b.local })
+	slices.SortFunc(r.calls, func(a, b pageCall) int { return int(a.local - b.local) })
 	bins := resizeScratch(&r.bins, r.size+2)
 	k := 0
 	for i, c := range r.calls {
-		for ; k <= c.local; k++ {
+		for ; k <= int(c.local); k++ {
 			bins[k] = uint16(i)
 		}
 	}
@@ -64,8 +64,8 @@ func (r *routine) crossing(boundary, distance int) []pageCall {
 func (r *routine) shift(delta int, calls []pageCall) int {
 	gain := 0
 	for _, c := range calls {
-		local := r.addr + c.local
-		page := (c.other.addr + c.remote) >> 11
+		local := r.addr + int(c.local)
+		page := (c.other.addr + int(c.remote)) >> 11
 		gain += int(boolValue((local+delta)>>11 == page)) - int(boolValue(local>>11 == page))
 	}
 	r.addr += delta

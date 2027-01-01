@@ -46,7 +46,7 @@ func promotionSavings(nodes []node, drop []bool, region []int, x, r int) int {
 // call. Chain those edges through their source nodes, using one-based
 // indices so a zeroed graph needs no initialization.
 type moveEdges struct {
-	branch, first, next int
+	branch, first, next uint32
 	falls, entry        bool
 }
 
@@ -69,10 +69,10 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 			fallthrough
 		case opJC, opJNC, opJZ, opJNZ, opJB, opJNB, opCJNE, opDJNZR0, opDJNZ:
 			j := labels[n.label]
-			g.branch = j + 1
+			g.branch = uint32(j + 1)
 			if !graph[j].entry {
 				g.next = graph[j].first
-				graph[j].first = i + 1
+				graph[j].first = uint32(i + 1)
 			}
 		case opLCALL, opCALL:
 			// An entry has no fallthrough from the preceding function.
@@ -85,7 +85,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 			}
 			if !across {
 				g.next = entry.first
-				entry.first = i + 1
+				entry.first = uint32(i + 1)
 			}
 		}
 		busy[i] = byte(live[i][0])
@@ -115,7 +115,8 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 	}
 	seen := resizeScratch(&scratch.seen, len(nodes))
 	clear(seen)
-	var region []int
+	region := scratch.region[:0]
+	defer func() { scratch.region = region[:0] }()
 	type candidate struct{ site, gain int }
 	var choices []candidate
 	pricing := info.ranked && !across
@@ -125,14 +126,15 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 			return
 		}
 		x := frameDestination(*n)
-		if x < 8 || x >= 128 || !info.safe.has(x) || live[i].has(x) || !live[i+1].has(x) || seen[i].has(x) {
+		if x < 8 || x >= 128 || !info.safe.has(x) || live[i].has(x) || !live[i+1].has(x) || seen[i][x/64]&(1<<(x%64)) != 0 {
 			return
 		}
 		region = append(region[:0], i)
-		seen[i].include(x)
+		word, bit := x/64, uint64(1)<<(x%64)
+		seen[i][word] |= bit
 		add := func(j int) {
-			if !seen[j].has(x) {
-				seen[j].include(x)
+			if seen[j][word]&bit == 0 {
+				seen[j][word] |= bit
 				region = append(region, j)
 			}
 		}
@@ -150,13 +152,13 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, labe
 					free = 0
 				}
 				for link := g.first; link != 0; link = graph[link-1].next {
-					add(link - 1)
+					add(int(link) - 1)
 				}
 			} else if drop[j] || frameDestination(*v) != x {
 				free = 0
 			}
 			if g.branch != 0 && live[g.branch-1].has(x) {
-				add(g.branch - 1)
+				add(int(g.branch) - 1)
 			}
 			if g.falls && live[j+1].has(x) {
 				add(j + 1)

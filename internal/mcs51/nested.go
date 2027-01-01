@@ -1,6 +1,17 @@
 package mcs51
 
-import "fmt"
+import (
+	"fmt"
+	"sync"
+)
+
+type stackState struct{ i, d int }
+type stackScratch struct {
+	seen []int
+	work []stackState
+}
+
+var stackBuffers = sync.Pool{New: func() any { return new(stackScratch) }}
 
 // Trace both successors of each branch. A call adds two bytes on the
 // callee edge only, and a tail jump inherits the current depth. A loop
@@ -8,19 +19,26 @@ import "fmt"
 func checkNested(a *Asm, m Map) error {
 	labels := borrowLabels()
 	defer releaseLabels(labels)
-	for i, n := range a.nodes {
+	for i := range a.nodes {
+		n := &a.nodes[i]
 		if n.kind == labelNode {
 			labels[n.label] = i
 		}
 	}
-	seen := make([]int, len(a.nodes))
+	buf := stackBuffers.Get().(*stackScratch)
+	defer func() {
+		if cap(buf.seen) <= maxPooledNodes && cap(buf.work) <= maxPooledNodes {
+			stackBuffers.Put(buf)
+		}
+	}()
+	seen := resizeScratch(&buf.seen, len(a.nodes))
 	peak := func(root string, initial int) int {
 		start, ok := labels[root]
 		if !ok {
 			return m.Stack + 1
 		}
-		type state struct{ i, d int }
-		work := []state{{start, initial}}
+		work := append(buf.work[:0], stackState{start, initial})
+		defer func() { buf.work = work[:0] }()
 		clear(seen)
 		high := initial
 		for len(work) > 0 {
@@ -35,7 +53,7 @@ func checkNested(a *Asm, m Map) error {
 			}
 			seen[i] = d + 1
 			high = max(high, d)
-			n := a.nodes[i]
+			n := &a.nodes[i]
 			switch n.op {
 			case opRET, opRETI:
 				continue
@@ -54,12 +72,12 @@ func checkNested(a *Asm, m Map) error {
 				if n.op == opLCALL {
 					depth += 2
 				}
-				work = append(work, state{target, depth})
+				work = append(work, stackState{target, depth})
 				if n.op == opJMP || n.op == opLJMP || n.op == opSJMP {
 					continue
 				}
 			}
-			work = append(work, state{i + 1, d})
+			work = append(work, stackState{i + 1, d})
 		}
 		return high
 	}

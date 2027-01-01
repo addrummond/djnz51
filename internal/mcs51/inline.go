@@ -104,23 +104,26 @@ func (plan splicePlan) apply(cache spliceCache, record bool, keep ...string) (*i
 	type spliceState struct{ changed, private bool }
 	edits := make([]spliceState, len(p.Funcs))
 	changed := false
-	// Keep the original visitation order, including when a function
-	// is absorbed before its own callees. Consecutive siblings can be
-	// substituted together because none can introduce another's site.
-	for len(eligible) > 0 {
-		idx := eligible[0]
-		site := plan.caller[idx]
-		count := 1
-		for count < len(eligible) && plan.caller[eligible[count]] == site {
-			count++
-		}
-		group := eligible[:count]
-		eligible = eligible[count:]
-		j := site - 1
+	// Group calls by their current owner. Once a caller is inlined,
+	// its remaining calls can share a single copy with their new siblings.
+	// Resolve the group before merging it so nested calls wait until
+	// their enclosing body is present. Preserve callee visitation order.
+	callerOf := func(idx int) int {
+		j := plan.caller[idx] - 1
 		for owner[j] != j {
 			owner[j] = owner[owner[j]]
 			j = owner[j]
 		}
+		return j
+	}
+	for len(eligible) > 0 {
+		j := callerOf(eligible[0])
+		count := 1
+		for count < len(eligible) && callerOf(eligible[count]) == j {
+			count++
+		}
+		group := eligible[:count]
+		eligible = eligible[count:]
 		if slices.Contains(group, j) {
 			group = slices.DeleteFunc(group, func(k int) bool { return k == j })
 		}
@@ -164,7 +167,7 @@ func (plan splicePlan) apply(cache spliceCache, record bool, keep ...string) (*i
 			changed = true
 			continue
 		}
-		idx = group[0]
+		idx := group[0]
 		caller, callee := q.Funcs[j], q.Funcs[idx]
 		pc := -1
 		for k := range caller.Code {

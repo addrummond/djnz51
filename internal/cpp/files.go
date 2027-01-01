@@ -25,7 +25,7 @@ const inputBudget = 8 << 20
 
 // ProcessFiles preprocesses independent translation units at one timestamp.
 // Commit diagnostics and listing metadata in command-line order. A bounded
-// batch limits the number of simultaneous copies of large shared headers.
+// window limits the number of simultaneous copies of large shared headers.
 func ProcessFiles(paths, includes, defines []string, sources *Sources, skipped map[string][]int) ([][]byte, error) {
 	return processFiles(paths, includes, defines, sources, skipped, os.Stderr, min(runtime.GOMAXPROCS(0), 8))
 }
@@ -48,53 +48,56 @@ func processFiles(paths, includes, defines []string, sources *Sources, skipped m
 		return data, nil
 	}
 	type result struct {
+		done     chan struct{}
 		files    *Sources
 		skipped  map[string][]int
 		warnings bytes.Buffer
 		err      error
 	}
-	for start := 0; start < len(paths); start += workers {
-		batch := make([]result, min(workers, len(paths)-start))
-		var wg sync.WaitGroup
-		for i := range batch {
-			r := &batch[i]
+	// Keep at most one pending unit per slot. Once the oldest result is
+	// ready, its slot can start another file while later units finish.
+	window := make([]result, min(workers, len(paths)))
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	start := func(j int) {
+		r := &window[j%len(window)]
+		*r = result{done: make(chan struct{})}
+		wg.Go(func() {
+			defer close(r.done)
 			if sources != nil {
 				r.files = new(Sources)
 			}
 			if skipped != nil {
 				r.skipped = make(map[string][]int)
 			}
-			run := func() {
-				j := start + i
-				data[j], r.err = processUnit(paths[j], includes, defines, nil, r.files, r.skipped, stamp, &r.warnings, shared)
+			data[j], r.err = processUnit(paths[j], includes, defines, nil, r.files, r.skipped, stamp, &r.warnings, shared)
+		})
+	}
+	for j := range window {
+		start(j)
+	}
+	for j, path := range paths {
+		r := &window[j%len(window)]
+		<-r.done
+		r.warnings.WriteTo(warnings)
+		if r.err != nil {
+			return nil, r.err
+		}
+		if sources != nil {
+			sources.merge(r.files)
+		}
+		if skipped != nil {
+			abs, _ := filepath.Abs(path)
+			for name, lines := range r.skipped {
+				skipped[name] = append(skipped[name], lines...)
 			}
-			if i == len(batch)-1 {
-				run()
-			} else {
-				wg.Go(run)
+			// The initial file spelling aliases all its physical skipped lines.
+			if path != abs && len(skipped[abs]) > 0 {
+				skipped[path] = skipped[abs]
 			}
 		}
-		wg.Wait()
-		for i := range batch {
-			r := &batch[i]
-			r.warnings.WriteTo(warnings)
-			if r.err != nil {
-				return nil, r.err
-			}
-			if sources != nil {
-				sources.merge(r.files)
-			}
-			if skipped != nil {
-				path := paths[start+i]
-				abs, _ := filepath.Abs(path)
-				for name, lines := range r.skipped {
-					skipped[name] = append(skipped[name], lines...)
-				}
-				// The initial file spelling aliases all its physical skipped lines.
-				if path != abs && len(skipped[abs]) > 0 {
-					skipped[path] = skipped[abs]
-				}
-			}
+		if next := j + len(window); next < len(paths) {
+			start(next)
 		}
 	}
 	return data, nil
