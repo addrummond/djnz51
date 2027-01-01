@@ -308,7 +308,10 @@ For a variable word divisor the backend consumes the high dividend
 byte first. If the divisor fits a byte, `DIV AB` gives the high quotient
 byte and the initial remainder. Otherwise the high quotient byte is
 zero and the high dividend byte is the remainder. Both paths need only
-eight more shift-and-subtract steps.
+eight more shift-and-subtract steps. The backend tests the high divisor
+byte only when the proven magnitude range spans both cases. For
+example, division by 981 skips the hardware divide entirely, while
+division by a signed value in −255…255 uses it without a runtime test.
 
 The [backend selector](../../internal/mcs51/quotient.go) can keep both
 results of a division for adjacent quotient and remainder assignments

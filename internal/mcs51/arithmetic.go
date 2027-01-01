@@ -113,7 +113,7 @@ func multiplyOctet(a *Asm, here string, d, x, y, n int, upper bound, literals []
 
 // signedDivide divides unsigned magnitudes, including the signed minima.
 // The original operands stay live for the final sign test.
-func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, divisor int, pair, positiveY bool) {
+func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, divisor int, pair, positiveY bool, size divisorWidth) {
 	// Negate a word if the sign bit in A is set.
 	negate := func(dst int, done string) {
 		a.emit(opRLC)
@@ -153,7 +153,7 @@ func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, div
 		if pair {
 			// Keep both magnitudes. The remainder follows the dividend's
 			// sign and the quotient follows the XOR of the operand signs.
-			wideArithmetic(a, ir.OpMod, here, d, scratch, div, scratch, n)
+			wideArithmetic(a, ir.OpMod, here, d, scratch, div, scratch, n, size)
 			a.emit(opMOVAD, x+n-1)
 			if !positiveY {
 				a.emit(opXRL, y+n-1)
@@ -161,7 +161,7 @@ func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, div
 			negate(scratch, here+".quotient")
 			op = ir.OpMod
 		} else {
-			wideArithmetic(a, op, here, d, scratch, div, scratch, n)
+			wideArithmetic(a, op, here, d, scratch, div, scratch, n, size)
 		}
 	}
 	a.emit(opMOVAD, x+n-1)
@@ -175,7 +175,7 @@ func signedDivide(a *Asm, op ir.Operation, here string, d, x, y, scratch, n, div
 // partial product before adding y for a set bit. Division shifts the next
 // bit into the remainder, then fills the freed quotient bit in scratch.
 // The prefix consumed so far fits in n bytes, as does its remainder.
-func wideArithmetic(a *Asm, op ir.Operation, here string, d, x, y, scratch, n int) {
+func wideArithmetic(a *Asm, op ir.Operation, here string, d, x, y, scratch, n int, size divisorWidth) {
 	if n == 2 && op != ir.OpMul {
 		// The high byte is already a remainder for a word divisor.
 		// For a byte divisor DIV AB computes the first quotient digit.
@@ -184,15 +184,23 @@ func wideArithmetic(a *Asm, op ir.Operation, here string, d, x, y, scratch, n in
 		if x != scratch {
 			a.emit(opMOVDD, scratch, x)
 		}
-		a.emit(opMOVDI, scratch+1, 0)
-		a.emit(opMOVAD, y+1)
-		a.jump(opJNZ, here+".low")
-		a.emit(opMOVAD, d)
-		a.emit(opMOVDD, 0xf0, y)
-		a.emit(opDIVAB)
-		a.emit(opMOVDA, scratch+1)
-		a.emit(opMOVDD, d, 0xf0)
-		a.Label(here + ".low")
+		if size != byteDivisor {
+			a.emit(opMOVDI, scratch+1, 0)
+		}
+		if size == unknownDivisor {
+			a.emit(opMOVAD, y+1)
+			a.jump(opJNZ, here+".low")
+		}
+		if size != wordDivisor {
+			a.emit(opMOVAD, d)
+			a.emit(opMOVDD, 0xf0, y)
+			a.emit(opDIVAB)
+			a.emit(opMOVDA, scratch+1)
+			a.emit(opMOVDD, d, 0xf0)
+		}
+		if size == unknownDivisor {
+			a.Label(here + ".low")
+		}
 		arithmeticLoop(a, op, here, []int{scratch}, []int{d, d + 1}, y)
 	} else {
 		for k := range n {

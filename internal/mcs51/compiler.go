@@ -1259,9 +1259,9 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				multiplyWord(a, here, d, x, y, w)
 			} else if end := p.divPairs[pc]; end != 0 && divisor == 0 && !fr.bank[i.Dst] && demand.narrow[f.Code[pc+1].Name] == 0 && demand.narrow[f.Code[end].Name] == 0 {
 				if f.Temps[i.X].Signed() {
-					signedDivide(a, i.Op, here, d, x, y, fr.scratch, n, 0, true, demand.max[i.Y]>>(8*n-1) == 0)
+					signedDivide(a, i.Op, here, d, x, y, fr.scratch, n, 0, true, demand.max[i.Y]>>(8*n-1) == 0, demand.divisors[i.Dst])
 				} else {
-					wideArithmetic(a, ir.OpMod, here, d, x, y, fr.scratch, n)
+					wideArithmetic(a, ir.OpMod, here, d, x, y, fr.scratch, n, demand.divisors[i.Dst])
 				}
 				q, r := fr.scratch, d
 				if i.Op == ir.OpMod {
@@ -1277,7 +1277,7 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 					}
 				}
 			} else if i.Op != ir.OpMul && f.Temps[i.X].Signed() && divisor != 1 {
-				signedDivide(a, i.Op, here, d, x, y, fr.scratch, n, divisor, false, demand.max[i.Y]>>(8*n-1) == 0)
+				signedDivide(a, i.Op, here, d, x, y, fr.scratch, n, divisor, false, demand.max[i.Y]>>(8*n-1) == 0, demand.divisors[i.Dst])
 			} else if divisor != 0 {
 				divideImmediate(a, i.Op, here, d, x, n, divisor)
 			} else {
@@ -1290,7 +1290,7 @@ func lower(a *Asm, f ir.Func, m Map, data map[string]int, frames map[string]fram
 				} else if fr.bank[i.Dst] {
 					bankLong(a, i.Op, here, d, x, y, fr.scratch)
 				} else {
-					wideArithmetic(a, i.Op, here, d, x, y, fr.scratch, n)
+					wideArithmetic(a, i.Op, here, d, x, y, fr.scratch, n, demand.divisors[i.Dst])
 				}
 			}
 		case ir.OpAdd, ir.OpSub:

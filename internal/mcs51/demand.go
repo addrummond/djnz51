@@ -14,6 +14,7 @@ type demand struct {
 	deferWordArithmetic bool
 	deferred            bool
 	reductions          map[int]reduction
+	divisors            map[int]divisorWidth // Magnitude of the divisor at a word division.
 	narrow              map[string]int
 	signedByte          []bool
 	need                []int

@@ -201,3 +201,56 @@ func TestDivisionAcrossDigitCall(t *testing.T) {
 	}
 	runStorage(t, src, out, in, want)
 }
+
+func TestWordDivisionPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		name, typ, expr string
+		width           divisorWidth
+		divisor         func(int) int
+	}{
+		{"literal", "unsigned", "981u", wordDivisor, func(int) int { return 981 }},
+		{"byte", "unsigned", "b | 1u", byteDivisor, func(b int) int { return b | 1 }},
+		{"word", "unsigned", "256u + b", wordDivisor, func(b int) int { return 256 + b }},
+		{"boundary", "unsigned", "b + 1u", unknownDivisor, func(b int) int { return b + 1 }},
+		{"negative byte", "int", "b - 255", byteDivisor, func(b int) int { return b - 255 }},
+		{"negative word", "int", "-256 - b", wordDivisor, func(b int) int { return -256 - b }},
+		{"negative boundary", "int", "-1 - b", unknownDivisor, func(b int) int { return -1 - b }},
+		{"minimum", "int", "-32767 - 1", wordDivisor, func(int) int { return -32768 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`
+volatile unsigned char command, sample, response;
+unsigned char lane;
+void main(void) {
+    while (1) {
+        if (command == 3) while (1) {}
+        unsigned char b = sample;
+        %s x = 30000 - b;
+        %s q = x / (%s);
+        %s r = x %% (%s);
+        unsigned v = lane < 2 ? q : r;
+        response = lane & 1 ? v >> 8 : v;
+        lane = (lane + 1) & 3;
+    }
+}`, tc.typ, tc.typ, tc.expr, tc.typ, tc.expr)
+			out, err := Compile([]byte(src), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out.Listing, ".low") != (tc.width == unknownDivisor) || strings.Contains(out.Listing, "DIVAB") != (tc.width != wordDivisor) {
+				t.Fatal(out.Listing)
+			}
+			var in, want []byte
+			for _, b := range []int{0, 1, 127, 128, 254, 255} {
+				x, y := 30000-b, tc.divisor(b)
+				if y == 0 {
+					continue
+				}
+				q, r := x/y, x%y
+				in = append(in, byte(b), byte(b), byte(b), byte(b))
+				want = append(want, byte(q), byte(q>>8), byte(r), byte(r>>8))
+			}
+			runStorage(t, src, out, in, want)
+		})
+	}
+}
