@@ -290,3 +290,26 @@ func BenchmarkFunctionFingerprints(b *testing.B) {
 		})
 	}
 }
+
+func TestInlinePlacementSummary(t *testing.T) {
+	f := ir.Func{Name: "leaf", Code: []ir.Inst{{Op: ir.OpRet, X: -1}}}
+	m := new(searchMemo)
+	m.prepareRoots(&ir.Program{Funcs: []ir.Func{f}})
+	if m.placementSummary(f) != m.roots[&f.Code[0]] {
+		t.Fatal("missed original body")
+	}
+	f.Code = slices.Clone(f.Code)
+	hit := m.placementSummary(f)
+	if m.placementSummary(f) != hit {
+		t.Fatal("missed shared expansion")
+	}
+	f.AccessWeight++
+	if m.placementSummary(f) == hit {
+		t.Fatal("reused incompatible expansion")
+	}
+	m.roots = nil
+	f.Code[0].Line = 33
+	if m.placementSummary(f).sources != summarize(f).sources {
+		t.Fatal("reused mutable body outside search")
+	}
+}

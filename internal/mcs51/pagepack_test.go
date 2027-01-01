@@ -158,6 +158,21 @@ func TestSurveyPageCost(t *testing.T) {
 				t.Fatalf("padding %d: lost tie: %+v, %v", n, got, err)
 			}
 		}
+		if n > 2048 {
+			// A size mismatch can reuse the ordinary plan, while a matching
+			// size must still explore the biased page orders.
+			hits := m.stats.layoutHits.Load()
+			m.refineSize = want.size + 1
+			got, _, _, e := makeAsm().placeWith(m, 0)
+			if e != nil || !maps.Equal(got, image) || m.stats.layoutHits.Load() == hits {
+				t.Fatalf("missed ordinary layout outside the gate: %v", e)
+			}
+			m.refineSize = want.size
+			calls := m.stats.orderSearch.calls.Load()
+			if _, _, _, e := makeAsm().placeWith(m, 0); e != nil || m.stats.orderSearch.calls.Load() == calls {
+				t.Fatalf("skipped refinement at the gate: %v", e)
+			}
+		}
 		if n > 2048 && m.stats.layoutHits.Load() == 0 {
 			t.Fatal("expected layout replay")
 		}

@@ -2,7 +2,6 @@ package mcs51
 
 import (
 	"slices"
-	"strings"
 	"sync"
 )
 
@@ -10,7 +9,7 @@ import (
 // source markers. The estimated offsets use the latest assembly's widths.
 type routine struct {
 	position   int // Mutable order during insertion sweeps.
-	body       []pageStep
+	start, end int
 	addr, size int
 	calls      []pageCall
 	indexed    bool
@@ -221,8 +220,8 @@ type pendingCall struct {
 }
 
 // A placement search repeatedly rebuilds the graph in different orders.
-// Keep adjacency lists and sweep order with their slots. Clear the
-// routine bodies before returning the graph to the pool.
+// Keep adjacency lists and sweep order with their slots. Body indices
+// let pooled graphs release their inputs without visiting each routine.
 type clusterScratch struct {
 	edges []pendingCall
 	byID  []*routine
@@ -242,9 +241,6 @@ func borrowCluster() *clusterScratch {
 
 func (b *clusterScratch) release() {
 	b.byID = b.byID[:0]
-	for _, r := range b.slots {
-		r.body = nil
-	}
 	clusterBuffers.Put(b)
 }
 
@@ -263,7 +259,7 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, order pageOrder, halt, t
 
 	for i := 0; i < len(steps); {
 		n := &steps[i]
-		helper := n.kind == labelNode && helperLabel(label(n))
+		helper := n.class == helperEntry
 		if n.kind != labelNode || !helper && !n.entry {
 			if len(routines) == 0 {
 				prefixEnd = i + 1
@@ -290,22 +286,22 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, order pageOrder, halt, t
 			}
 			if helper && m.kind == labelNode {
 				table := i+1 < len(steps) && steps[i+1].op == opDB
-				if m.entry || helperLabel(label(m)) || strings.HasPrefix(label(m), "@irq.") || table {
+				if m.entry || m.class == helperEntry || m.class == interruptEntry || table {
 					break
 				}
 			}
 			if m.kind == instructionNode && (m.op == opCALL || m.op == opJMP) {
 				b.edges = append(b.edges, pendingCall{r, i})
 			}
-			if tails && m.kind == labelNode && strings.HasPrefix(label(m), "@tail.") {
+			if tails && m.class == sharedTail {
 				byID[m.symbol] = r
 			}
 			i++
-			if !helper && m.kind == labelNode && strings.HasPrefix(label(m), "@end.") && label(m)[len("@end."):] == label(n) {
+			if !helper && m.class == routineEnd && label(m)[len("@end."):] == label(n) {
 				break
 			}
 		}
-		r.body = steps[start:i]
+		r.start, r.end = start, i
 		r.size = labels.pcs[i-1] - begin
 		if v := &steps[i-1]; v.kind == instructionNode {
 			r.size += v.width(v.op, int(v.base))
@@ -333,8 +329,8 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, order pageOrder, halt, t
 		}
 	}
 	pinned := 0
-	if !halt && len(routines) > 0 && label(&routines[0].body[0]) == "main" {
-		prefixEnd += len(routines[0].body)
+	if !halt && len(routines) > 0 && label(&steps[routines[0].start]) == "main" {
+		prefixEnd = routines[0].end
 		pinned = 1
 	}
 	if len(routines)-pinned < 2 {
@@ -353,7 +349,7 @@ func (b *clusterScratch) clusterCalls(memo *searchMemo, order pageOrder, halt, t
 	}
 	out = append(out[:0], steps[:prefixEnd]...)
 	for _, r := range routines[pinned:] {
-		out = append(out, r.body...)
+		out = append(out, steps[r.start:r.end]...)
 	}
 	for _, i := range b.tail {
 		out = append(out, steps[i])

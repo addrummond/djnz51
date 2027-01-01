@@ -282,12 +282,6 @@ func (memo *searchMemo) measureStorage(p *ir.Program, trial bool, fixed map[stri
 	q, pcs := p.FoldConstants()
 	constants, foldedPCs := q, pcs
 	q = q.BindArguments()
-	base, err, folded := memo.chooseProgram(p, q, func(candidate *ir.Program) (Output, error) {
-		return memo.inlineVariant(candidate, trial, fixed, hot)
-	})
-	if !folded {
-		q, pcs = p, nil
-	}
 	finish := func(q *ir.Program, pcs []int, base Output, err error) (Output, error) {
 		if memo != nil && memo.survey {
 			base.finalist = &finalist{p: q}
@@ -303,7 +297,15 @@ func (memo *searchMemo) measureStorage(p *ir.Program, trial bool, fixed map[stri
 		}
 		return base, err
 	}
-	base, err = finish(q, pcs, base, err)
+	// Survey links read immutable inputs. Full searches update their
+	// inlining summaries and must run in the original sequence.
+	type variant struct {
+		p   *ir.Program
+		pcs []int
+		out Output
+		err error
+	}
+	variants := []variant{{p: q, pcs: pcs}}
 	if copies, copyPCs := constants.ExpandMemcpy(); copies != constants {
 		if foldedPCs != nil {
 			mapping := slices.Clone(foldedPCs)
@@ -314,21 +316,33 @@ func (memo *searchMemo) measureStorage(p *ir.Program, trial bool, fixed map[stri
 			}
 			copyPCs = mapping
 		}
-		copies = copies.BindArguments()
-		out, fail := memo.inlineVariant(copies, trial, fixed, hot)
-		out, fail = finish(copies, copyPCs, out, fail)
-		if fail == nil && (err != nil || compareImages(out, base) < 0) {
-			base, err = out, nil
-		}
+		variants = append(variants, variant{p: copies.BindArguments(), pcs: copyPCs})
 	}
-	// Simplifying a runtime expression can lose shared instruction
-	// sequences. Compare the linked images after placement and inlining.
 	if simplified, mapping := p.SimplifyArithmetic(); simplified != p {
-		simplified = simplified.BindArguments()
-		out, fail := memo.inlineVariant(simplified, trial, fixed, hot)
-		out, fail = finish(simplified, mapping, out, fail)
-		if fail == nil && (err != nil || compareImages(out, base) < 0) {
-			return out, nil
+		variants = append(variants, variant{p: simplified.BindArguments(), pcs: mapping})
+	}
+	limit := 1
+	if memo != nil && memo.survey {
+		limit = len(variants)
+	}
+	build := func(candidate *ir.Program) (Output, error) { return memo.inlineVariant(candidate, trial, fixed, hot) }
+	memo.parallel(len(variants), limit, func(i int) {
+		v := &variants[i]
+		if i == 0 {
+			var folded bool
+			v.out, v.err, folded = memo.chooseProgram(p, v.p, build)
+			if !folded {
+				v.p, v.pcs = p, nil
+			}
+		} else {
+			v.out, v.err = build(v.p)
+		}
+		v.out, v.err = finish(v.p, v.pcs, v.out, v.err)
+	})
+	base, err := variants[0].out, variants[0].err
+	for _, v := range variants[1:] {
+		if v.err == nil && (err != nil || compareImages(v.out, base) < 0) {
+			base, err = v.out, nil
 		}
 	}
 	return base, err
@@ -955,13 +969,16 @@ func (memo *searchMemo) emitTrial(p *ir.Program, trial bool, fixed map[string]st
 
 	if memo != nil && memo.windowLink != nil && (memo.collectBanks == nil || memo.collectBanks.windows) {
 		normal, other, initial := copySchedule(&a, alt, m)
-		*memo.windowLink = func(window *searchMemo) (Output, error) {
+		memo.windowLink.link = func(window *searchMemo) (Output, error) {
 			defer normal.releaseNodes()
 			if other != nil {
 				defer other.releaseNodes()
 			}
 			return finish(window, normal, other, initial)
 		}
+	}
+	if memo != nil && memo.windowLink != nil && memo.windowLink.ready != nil {
+		memo.windowLink.ready()
 	}
 	if !changed && !memo.repriceArithmetic && !memo.rankRegisters {
 		return Output{}, errNoGain

@@ -1,6 +1,19 @@
 package mcs51
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
+
+type pageLabel uint8
+
+const (
+	ordinaryLabel pageLabel = iota
+	helperEntry
+	routineEnd
+	interruptEntry
+	sharedTail
+)
 
 // A permutation moves these pointer-free records. The seed owns the
 // instruction operands, source information and labels for every search.
@@ -11,6 +24,7 @@ type pageStep struct {
 	kind          nodeKind
 	branchForm
 	entry bool
+	class pageLabel
 }
 
 // Seeds can have different instructions at the same position. Keep a
@@ -38,6 +52,19 @@ func (o *pageOrder) prepare(dst *[]pageStep, numbered bool) {
 		switch n.kind {
 		case instructionNode:
 			v.base = int32(n.shortWidth())
+		case labelNode:
+			// Classify once per seed. Biased sweeps permute the records without
+			// chasing source nodes or decoding the same label prefixes again.
+			switch {
+			case helperLabel(n.label):
+				v.class = helperEntry
+			case strings.HasPrefix(n.label, "@end."):
+				v.class = routineEnd
+			case strings.HasPrefix(n.label, "@irq."):
+				v.class = interruptEntry
+			case strings.HasPrefix(n.label, "@tail."):
+				v.class = sharedTail
+			}
 		case orgNode:
 			v.base = int32(n.org)
 		}
@@ -49,6 +76,11 @@ func (o *pageOrder) prepare(dst *[]pageStep, numbered bool) {
 func (o pageOrder) target(v *pageStep) int {
 	if len(o.symbols.positions) > 0 {
 		return o.symbols.pcs[o.symbols.positions[v.symbol]]
+	}
+	// Before the first permutation each symbol is the one-based
+	// position of its label, including in the packed seed.
+	if v.symbol != 0 {
+		return o.symbols.pcs[v.symbol-1]
 	}
 	return o.symbols.names[o.asm.nodes[v.index].label]
 }

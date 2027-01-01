@@ -228,15 +228,15 @@ func TestScheduledBankWindowReuse(t *testing.T) {
 	}
 	plan := base.schedule
 	var uses bankOptions
-	var link windowLink
-	memo.scheduleWithWindow(base, false, plan, plan.wordArithmetic, &uses, nil, &link)
-	if !uses.windows || link == nil {
+	var window windowTrial
+	memo.scheduleWithWindow(base, false, plan, plan.wordArithmetic, &uses, nil, &window)
+	if !uses.windows || window.link == nil {
 		t.Fatal("missing scheduled store window")
 	}
 	before := memo.stats.candidates.Load()
 	use := &bankOptions{windows: true}
-	got := memo.scheduleWithWindow(base, false, plan, plan.wordArithmetic, nil, use, &link)
-	if link != nil || memo.stats.candidates.Load() != before {
+	got := memo.scheduleWithWindow(base, false, plan, plan.wordArithmetic, nil, use, &window)
+	if window.link != nil || memo.stats.candidates.Load() != before {
 		t.Fatal("window did not consume the scheduled instructions")
 	}
 	want := memo.scheduleVariant(base, false, plan, plan.wordArithmetic, nil, use)
@@ -244,4 +244,24 @@ func TestScheduledBankWindowReuse(t *testing.T) {
 		t.Fatal("window should shorten the store sequence")
 	}
 	compareArtifacts(t, got, want)
+}
+
+func TestParallelScheduledBanks(t *testing.T) {
+	p := irqProgram(t, bankStores, nil)
+	run := func(workers int) Output {
+		m := &searchMemo{slots: make(chan struct{}, workers-1)}
+		base, err := m.emitBanked(p, false, nil, nil, false, nil, 0, true, 0, bankPlan{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := m.scheduleImage(base, false)
+		if len(m.slots) != 0 {
+			t.Fatal("unfinished scheduling trial")
+		}
+		return out
+	}
+	serial := run(1)
+	for _, workers := range []int{2, 4, 8} {
+		compareArtifacts(t, run(workers), serial)
+	}
 }

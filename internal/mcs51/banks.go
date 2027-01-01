@@ -50,15 +50,29 @@ func (memo *searchMemo) refineLayout(p *ir.Program, best Output, trial bool, hot
 	source, pcs := inlineExcept(p, keep...)
 	q, borrowed := borrowInputs(source)
 	upper, extra := best.Map.StackBase != 0, best.Map.HelperStack
-	var selected bankPlan
+	// Each assignment starts from the same unbanked placement. The
+	// enumerator mutates its map, so snapshot it before launching a trial.
+	type bankTrial struct {
+		banks bankPlan
+		out   Output
+		err   error
+	}
+	var choices []bankTrial
 	visitBankPlans(slices.Sorted(maps.Keys(useful)), func(b bankPlan) {
-		opt, err := memo.emitBanked(q, trial, nil, hot, upper, borrowed, extra, true, candidateLimit(best, 0, -1), b)
-		if err == nil && compareImages(opt, best) < 0 {
-			recordInline(opt, source, pcs)
-			selected = maps.Clone(b)
-			best = opt
-		}
+		choices = append(choices, bankTrial{banks: maps.Clone(b)})
 	})
+	var selected bankPlan
+	limit := candidateLimit(best, 0, -1)
+	memo.parallel(len(choices), len(choices), func(i int) {
+		c := &choices[i]
+		c.out, c.err = memo.emitBanked(q, trial, nil, hot, upper, borrowed, extra, true, limit, c.banks)
+	})
+	for _, c := range choices {
+		if c.err == nil && compareImages(c.out, best) < 0 {
+			recordInline(c.out, source, pcs)
+			selected, best = c.banks, c.out
+		}
+	}
 	// Only pay for additional page searches on the selected graph and
 	// bank plan. Keep their results separate from ordinary trial layouts
 	// so cache hits cannot change which inlining choices get explored.

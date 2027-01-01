@@ -51,7 +51,7 @@ type searchMemo struct {
 	plans          sync.Map
 	outlines       chan *outlineScratch
 
-	windowLink        *windowLink
+	windowLink        *windowTrial
 	collectBanks      *bankOptions
 	bankUse           *bankOptions
 	parent            *searchMemo // Project cache for isolated final placement searches.

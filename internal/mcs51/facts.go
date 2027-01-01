@@ -57,18 +57,18 @@ func (m *searchMemo) prepareRoots(programs ...*ir.Program) {
 // Share only within passes that operate on immutable program variants.
 // Standalone selection callers can edit their instruction slices in place.
 func (m *searchMemo) placementSummary(f ir.Func) *functionFacts {
-	if !m.survey && !m.schedule {
-		return m.factsFor(f)
-	}
-	// Survey variants often share most of their instruction slices. Use
-	// identity only to locate a candidate, then check every other input.
-	if len(f.Code) == 0 {
+	if len(f.Code) == 0 || !m.survey && !m.schedule && m.roots == nil {
 		return summarize(f)
+	}
+	// Most exclusion trials retain the original body. Cached sibling
+	// expansions can also share code, so check the bounded cache on a miss.
+	key := &f.Code[0]
+	if x := m.roots[key]; x != nil && x.matches(f) {
+		return x
 	}
 	if m.parent != nil {
 		m = m.parent
 	}
-	key := &f.Code[0]
 	if v, ok := m.summaries.Load(key); ok && v.(*functionFacts).matches(f) {
 		return v.(*functionFacts)
 	}

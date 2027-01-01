@@ -57,6 +57,10 @@ type moveEdges struct {
 func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, positions []int, labels, base map[string]int, across bool, scratch *moveScratch) {
 	graph := resizeScratch(&scratch.graph, len(nodes)+1)
 	busy := resizeScratch(&scratch.busy, len(nodes))
+	// A cross-call promotion must be live on return from at least one call.
+	// Exclude other frame bytes before tracing their reaching definitions.
+	eligible := info.safe
+	var survivors byteSet
 	for i := range nodes {
 		n := &nodes[i]
 		g := &graph[i]
@@ -83,7 +87,9 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, posi
 				entry.entry = true
 				entry.first = 0
 			}
-			if !across {
+			if across {
+				survivors = survivors.union(live[i+1])
+			} else {
 				g.next = entry.first
 				entry.first = uint32(i + 1)
 			}
@@ -113,6 +119,13 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, posi
 			}
 		}
 	}
+	if across {
+		eligible[0] &= survivors[0] &^ 255
+		eligible[1] &= survivors[1]
+		if eligible[0]|eligible[1] == 0 {
+			return
+		}
+	}
 	seen := resizeScratch(&scratch.seen, len(nodes))
 	clear(seen)
 	region := scratch.region[:0]
@@ -126,7 +139,7 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, posi
 			return
 		}
 		x := frameDestination(*n)
-		if x < 8 || x >= 128 || !info.safe.has(x) || live[i].has(x) || !live[i+1].has(x) || seen[i][x/64]&(1<<(x%64)) != 0 {
+		if x < 8 || x >= 128 || !eligible.has(x) || live[i].has(x) || !live[i+1].has(x) || seen[i][x/64]&(1<<(x%64)) != 0 {
 			return
 		}
 		region = append(region[:0], i)
@@ -186,6 +199,10 @@ func (info moveAnalysis) promote(nodes []node, live []byteSet, drop []bool, posi
 					free = 0
 				}
 				free &= 0xfc // R0 and R1 are scratch registers.
+			}
+			// Keep walking the component to mark every definition seen.
+			if free == 0 {
+				continue
 			}
 			mask := busy[j]
 			if !drop[j] {

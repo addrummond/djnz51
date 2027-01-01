@@ -139,6 +139,7 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 		}
 		// A refined order is valid only for the same search budget
 		// and size gate. Never use it to score a normal inlining trial.
+		ordinary := key
 		if memo.refineSize != 0 {
 			key = sha256.Sum256(binary.AppendUvarint(append(key[:], boolValue(memo.schedule)), uint64(memo.refineSize)))
 		}
@@ -146,6 +147,14 @@ func (a *Asm) linkOrder(memo *searchMemo, limit int, cost *pageCost) (ihex.Image
 		current, local := cache.layouts.Load(key)
 		if local {
 			plan, ok = current.(savedLayout), true
+		}
+		// When a just-measured ordinary layout misses the size gate,
+		// refinement would return that same permutation. Keep the refined
+		// key for any fresh search if replay fails validation.
+		if cacheable && !ok && memo.refineSize != 0 {
+			if v, found := cache.layouts.Load(ordinary); found && v.(savedLayout).Size != memo.refineSize {
+				plan, ok, local = v.(savedLayout), true, true
+			}
 		}
 		if cacheable && ok {
 			// The checksummed layout records the exact occupied size.
@@ -359,23 +368,30 @@ func (seed *pageSeed) searchOrder(memo *searchMemo, limit, bias int, save *saved
 	}
 	// Clustering can make a more expensive starting order win after
 	// relaxation. Explore both seeds independently.
+	// If both final probes failed, repeating them on the very same
+	// incumbent after the next seed fails cannot change the result.
+	settled := false
 	for _, order := range [...]pageOrder{seed.original, seed.near} {
 		if order.asm == nil {
 			continue
 		}
 		if order.size < best.size {
-			best, retries = order, 0
+			best, retries, settled = order, 0, false
 		}
 		for pass := 0; pass < 2; pass++ {
 			if !try(order.asm, graph.clusterCalls(memo, order, halt, false, bias, scratch.steps)) {
 				break
 			}
+			settled = false
 			order = best
 		}
-		try(best.asm, graph.clusterCalls(memo, best, halt, true, bias, scratch.steps))
+		if settled {
+			continue
+		}
+		settled = !try(best.asm, graph.clusterCalls(memo, best, halt, true, bias, scratch.steps))
 		next := retries + 1
 		if try(best.asm, best.retry(scratch.steps)) {
-			retries = next
+			retries, settled = next, false
 		}
 	}
 	if save != nil && (bias == 0 || best.size < limit) {

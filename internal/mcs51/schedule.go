@@ -106,7 +106,7 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 		return best
 	}
 	var uses bankOptions
-	var ordinary windowLink
+	var ordinary windowTrial
 
 	// Reorder promotions only on the winning graph. Different register
 	// choices can break sharing even when individual instructions shrink.
@@ -114,14 +114,31 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 	ranked.rankRegisters = true
 	// Ranking is independent of the bank opportunities collected by the
 	// ordinary pass. Start it while that pass prepares the window trial.
-	var out, promoted Output
-	memo.pair(
-		func() { out = memo.scheduleWithWindow(best, trial, plan, plan.wordArithmetic, &uses, nil, &ordinary) },
-		func() { promoted = memo.scheduleVariant(best, trial, &ranked, plan.wordArithmetic, nil, nil) },
-	)
+	var promoted Output
+	var wg sync.WaitGroup
+	rank := func() { promoted = memo.scheduleVariant(best, trial, &ranked, plan.wordArithmetic, nil, nil) }
+	concurrent := memo.fork(&wg, rank)
+	var results []Output
+	alternatives := func() { results = memo.scheduleAlternatives(best, trial, plan, uses, &ordinary) }
+	ordinary.startWhenReady(memo, &wg, alternatives)
+	out := memo.scheduleWithWindow(best, trial, plan, plan.wordArithmetic, &uses, nil, &ordinary)
+	if !concurrent {
+		rank()
+	}
+	ordinary.complete(alternatives)
+	wg.Wait()
 	if compareImages(promoted, out) < 0 {
 		out = promoted
 	}
+	for _, alt := range results {
+		if compareImages(alt, out) < 0 {
+			out = alt
+		}
+	}
+	return out
+}
+
+func (memo *searchMemo) scheduleAlternatives(best Output, trial bool, plan *schedulePlan, uses bankOptions, ordinary *windowTrial) []Output {
 	// All trials start from the same graph. Compare results in the
 	// original preference order, independent of worker completion.
 	type variant struct {
@@ -167,23 +184,43 @@ func (memo *searchMemo) scheduleImage(best Output, trial bool) Output {
 		v := variants[i]
 		switch {
 		case i == windowIndex:
-			results[i] = memo.scheduleWithWindow(best, trial, v.plan, v.deferArithmetic, nil, v.use, &ordinary)
+			results[i] = memo.scheduleWithWindow(best, trial, v.plan, v.deferArithmetic, nil, v.use, ordinary)
 		case i == bothIndex:
 			// The slots trial below fills both results in preference order.
 		case i == slotsIndex && bothIndex >= 0:
-			var slots windowLink
+			var slots windowTrial
+			var pair sync.WaitGroup
+			both := func() {
+				results[bothIndex] = memo.scheduleWithWindow(best, trial, v.plan, v.deferArithmetic, nil, variants[bothIndex].use, &slots)
+			}
+			slots.startWhenReady(memo, &pair, both)
 			results[i] = memo.scheduleWithWindow(best, trial, v.plan, v.deferArithmetic, nil, v.use, &slots)
-			results[bothIndex] = memo.scheduleWithWindow(best, trial, v.plan, v.deferArithmetic, nil, variants[bothIndex].use, &slots)
+			slots.complete(both)
+			pair.Wait()
 		default:
 			results[i] = memo.scheduleVariant(best, trial, v.plan, v.deferArithmetic, nil, v.use)
 		}
 	})
-	for _, alt := range results {
-		if compareImages(alt, out) < 0 {
-			out = alt
-		}
+	return results
+}
+
+// A paired search can start once bank choices and the private instruction
+// copy are available. A failed placement or a full worker budget leaves
+// the work to the caller after the original trial.
+type windowTrial struct {
+	link    windowLink
+	ready   func()
+	started bool
+}
+
+func (w *windowTrial) startWhenReady(m *searchMemo, wg *sync.WaitGroup, work func()) {
+	w.ready = func() { w.started = m.fork(wg, work) }
+}
+
+func (w *windowTrial) complete(work func()) {
+	if !w.started {
+		work()
 	}
-	return out
 }
 
 // A one-shot continuation belongs to one graph and one placement only.
@@ -194,7 +231,7 @@ func (memo *searchMemo) scheduleVariant(best Output, trial bool, plan *scheduleP
 	return memo.scheduleWithWindow(best, trial, plan, deferWordArithmetic, collect, use, nil)
 }
 
-func (memo *searchMemo) scheduleWithWindow(best Output, trial bool, plan *schedulePlan, deferWordArithmetic bool, collect, use *bankOptions, window *windowLink) Output {
+func (memo *searchMemo) scheduleWithWindow(best Output, trial bool, plan *schedulePlan, deferWordArithmetic bool, collect, use *bankOptions, window *windowTrial) Output {
 	final := &searchMemo{
 		parent: memo, collectBanks: collect, bankUse: use, schedule: true,
 		rankRegisters: plan.rankRegisters, deferWordArithmetic: deferWordArithmetic,
@@ -209,9 +246,9 @@ func (memo *searchMemo) scheduleWithWindow(best Output, trial bool, plan *schedu
 	final.refineScheduled = !(use != nil && plan.wordArithmetic && !deferWordArithmetic)
 	var opt Output
 	var err error
-	if window != nil && *window != nil {
-		link := *window
-		*window = nil
+	if window != nil && window.link != nil {
+		link := window.link
+		window.link = nil
 		opt, err = link(final)
 	} else {
 		if window != nil && (use == nil || !use.windows) {

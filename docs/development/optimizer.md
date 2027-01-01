@@ -905,6 +905,8 @@ including frame sharing and stack reservation, with fresh placement data.
   consecutive nodes. Ordinary placement and the final searches for
   bank selection and instruction scheduling have distinct keys. This
   prevents a late improvement from changing the earlier inlining search.
+  If an ordinary layout measured during this build misses the size gate
+  for refinement, the final search can replay that layout directly.
   Each key preserves origins, labels, targets, data boundaries and transfer
   forms. Within an uninterrupted run of fixed instructions, individual
   widths can change if the instruction count and total size stay the same.
@@ -1251,6 +1253,10 @@ own specialization. Nested trials borrow idle workers and run locally
 when the budget is full. Each inlining round finishes before the next
 one starts because its winner determines the remaining choices.
 The winner's verification link and ordinary stack trial can overlap.
+Register bank assignments compete in increasing RAM cost order, even
+when their links finish out of order. A bank window trial can start as
+soon as scheduling supplies its private instruction stream. It shares
+the placement and register allocation of the original trial.
 When a second inlining path qualifies for refinement, each path owns
 its linked image and the primary path wins ties.
 
@@ -1621,7 +1627,9 @@ requires monotone transfers and branches that preserve target bits.
 Each changed assembly stream gets a fresh solve, including the current
 call inputs, result masks and inline assembly constraints. Promotion
 scratch belongs to one reduction at a time and carries no decisions
-between candidates.
+between candidates. For promotion across calls, the allocator first
+collects the frame bytes live immediately after any call. Only those
+bytes need a search for reaching definitions in this pass.
 
 On the winning size candidate, the [register allocator](../../internal/mcs51/promote.go)
 also tries promoting frame bytes in descending order of estimated flash
