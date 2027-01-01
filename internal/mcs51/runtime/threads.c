@@ -182,8 +182,7 @@ int mtx_init(mtx_t *m, int kind) {
     return thrd_success;
 }
 void mtx_destroy(mtx_t *m) {}
-int mtx_trylock(mtx_t *m) {
-    const byte enabled = lock_scheduler();
+static int trylock_locked(mtx_t *m) {
     int r = thrd_busy;
     if (!m->depth) {
         m->owner = __current;
@@ -197,17 +196,22 @@ int mtx_trylock(mtx_t *m) {
             r = thrd_success;
         }
     }
+    return r;
+}
+int mtx_trylock(mtx_t *m) {
+    const byte enabled = lock_scheduler();
+    const int r = trylock_locked(m);
     unlock_scheduler(enabled);
     return r;
 }
 // Each slot waits on at most one condition or mutex. Register the
 // waiter and release the CPU in one masked transition.
 static void *waiting[N];
-static int notify(void *object, byte all);
+static void notify_locked(void *object, byte all);
 int mtx_lock(mtx_t *m) {
     for (;;) {
         block_scheduler();
-        const int r = mtx_trylock(m);
+        const int r = trylock_locked(m);
         if (r != thrd_busy) {
             unlock_scheduler(1);
             return r;
@@ -221,7 +225,7 @@ int mtx_lock(mtx_t *m) {
 static void release_mutex(mtx_t *m) {
     if (--m->depth == 0 && m->waiters) {
         --m->waiters;
-        notify(m, 0);
+        notify_locked(m, 0);
     }
 }
 int mtx_unlock(mtx_t *m) {
@@ -265,8 +269,7 @@ int cnd_init(cnd_t *c) {
     return thrd_success;
 }
 void cnd_destroy(cnd_t *c) {}
-static int notify(void *c, byte all) {
-    const byte enabled = lock_scheduler();
+static void notify_locked(void *c, byte all) {
     for (byte i = 0; i < N; ++i) {
         if (waiting[i] == c) {
             waiting[i] = 0;
@@ -275,6 +278,10 @@ static int notify(void *c, byte all) {
                 break;
         }
     }
+}
+static int notify(void *c, byte all) {
+    const byte enabled = lock_scheduler();
+    notify_locked(c, all);
     unlock_scheduler(enabled);
     return thrd_success;
 }
