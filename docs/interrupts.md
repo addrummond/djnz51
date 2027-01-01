@@ -32,9 +32,10 @@ Use the interrupt number or a named vector from `<device.h>`.
 For example, `TIMER1_VECTOR` expands to 3 and selects the entry at 0x001B.
 
 ```c
+#include <stdint.h>
 #include <device.h>
 
-volatile unsigned char ticks;
+volatile uint8_t ticks;
 
 [[djnz51::interrupt(TIMER1_VECTOR)]] void timer_tick(void) {
     ++ticks;
@@ -83,8 +84,10 @@ Timer 0. Priority 0 is the default. On SB1, priority 1 is high.
 Save this program as `timer.c`.
 
 ```c
-volatile unsigned char ticks;
-volatile unsigned char observed;
+#include <stdint.h>
+
+volatile uint8_t ticks;
+volatile uint8_t observed;
 
 void tick(void) {
     ++ticks;
@@ -138,13 +141,14 @@ that must run without interruption. For example, take a snapshot of a
 counter updated by an interrupt handler.
 
 ```c
+#include <stdint.h>
 #include <djnz51.h>
 
-volatile unsigned count;
+volatile uint16_t count;
 
-unsigned take_count(void) {
+uint16_t take_count(void) {
     const bool enabled = djnz51_irq_save();
-    const unsigned snapshot = count;
+    const uint16_t snapshot = count;
     count = 0;
     djnz51_irq_restore(enabled);
     return snapshot;
@@ -164,15 +168,16 @@ foreground and handlers. For example, a timer can count events while the
 foreground drains the counter in one operation.
 
 ```c
+#include <stdint.h>
 #include <stdatomic.h>
 
-static atomic_uint pending;
+static _Atomic uint16_t pending;
 
 [[djnz51::interrupt(1)]] void tick(void) {
     ++pending;
 }
 
-unsigned int take_ticks(void) {
+uint16_t take_ticks(void) {
     return atomic_exchange(&pending, 0);
 }
 ```

@@ -2,7 +2,6 @@ package mcs51
 
 import (
 	"fmt"
-	"os"
 	"testing"
 )
 
@@ -86,11 +85,7 @@ void main(void) {
 }
 
 func TestSectorOffset(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/sector_offset.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := buildTestImage(t, string(src))
+	m := buildTestImage(t, benchmarkSource(t, "sector_offset.c"))
 	for _, sector := range []uint64{0, 1, 255, 256, 65535, 65536, 0x7fffff, 0x800000, 0xffffffff} {
 		for offset := range uint64(1024) {
 			m.start()
@@ -105,11 +100,7 @@ func TestSectorOffset(t *testing.T) {
 }
 
 func TestJPEGBlockOffset(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/jpeg_block.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := buildTestImage(t, string(src))
+	m := buildTestImage(t, benchmarkSource(t, "jpeg_block.c"))
 	if size := len(m.out.Image); size > 80 {
 		t.Errorf("JPEG block offset uses %d bytes, want at most 80", size)
 	}

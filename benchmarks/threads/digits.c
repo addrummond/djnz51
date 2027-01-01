@@ -19,19 +19,20 @@
 #else
 #error digits.c requires an EFM8SB1 or EFM8BB3 target
 #endif
+#include <stdint.h>
 #include <float24.h>
 #include <threads.h>
 #include <djnz51/threads.h>
 #include <stdio.h>
 
-const unsigned djnz51_tick_hz = 5000;
-const unsigned djnz51_quantum = 1;
-const unsigned max_places = 12; // 1 to 12 decimal places.
+const uint16_t djnz51_tick_hz = 5000;
+const uint16_t djnz51_quantum = 1;
+const uint16_t max_places = 12; // 1 to 12 decimal places.
 
 mtx_t console;
 cnd_t progress;
-unsigned char printed[2];
-_Thread_local unsigned char term[17];
+uint8_t printed[2];
+_Thread_local uint8_t term[17];
 _Thread_local char sum[17];
 
 inline void start_peripherals(void) {
@@ -51,14 +52,14 @@ inline void start_peripherals(void) {
     TMOD = TMOD_T1M__MODE2;
     CKCON0 = CKCON0_T1M__SYSCLK | CKCON0_T2ML__SYSCLK;
     // UART0 divides Timer 1 overflows by two. Round to the nearest count.
-    const unsigned divisor = (SYSCLK_HZ + 115200UL) / (2 * 115200UL);
+    const uint16_t divisor = (SYSCLK_HZ + 115200UL) / (2 * 115200UL);
     TH1 = TL1 = 256 - divisor;
     TCON_TR1 = 1;
 #endif
 }
 
 inline void start_tick_timer(void) {
-    const unsigned reload = 65536UL - SYSCLK_HZ / djnz51_tick_hz;
+    const uint16_t reload = 65536UL - SYSCLK_HZ / djnz51_tick_hz;
     TMR2H = TMR2RLH = reload >> 8;
     TMR2L = TMR2RLL = reload & 255;
     TMR2CN0_TR2 = 1;
@@ -78,24 +79,24 @@ inline void start_tick_timer(void) {
     SBUF0 = ch;
     while (!SCON0_TI) {}
     SCON0_TI = 0;
-    return (unsigned char)ch;
+    return (uint8_t)ch;
 }
 #endif
 
 // Both threads use all four float24_t operations under preemption.
 // The largest divisor is 99. All integer intermediates are exact and
 // nonintegral quotients are at least 1/99 away from an integer.
-void divide(unsigned char divisor, float24_t carry) {
-    for (unsigned char j = 0; j < sizeof term; ++j) {
+void divide(uint8_t divisor, float24_t carry) {
+    for (uint8_t j = 0; j < sizeof term; ++j) {
         float24_t n = carry * 10 + term[j];
-        unsigned char q = n / divisor;
+        uint8_t q = n / divisor;
         term[j] = q;
         carry = n - (float24_t)q * divisor;
     }
 }
 
-void start_series(unsigned char first) {
-    for (unsigned char j = 0; j < sizeof term; ++j) {
+void start_series(uint8_t first) {
+    for (uint8_t j = 0; j < sizeof term; ++j) {
         term[j] = 0;
         sum[j] = '0';
     }
@@ -104,23 +105,23 @@ void start_series(unsigned char first) {
 }
 
 void add_term(void) {
-    unsigned char carry = 0;
-    for (unsigned char j = sizeof term; j; ) {
+    uint8_t carry = 0;
+    for (uint8_t j = sizeof term; j; ) {
         --j;
-        unsigned char n = sum[j] + term[j] + carry;
+        uint8_t n = sum[j] + term[j] + carry;
         carry = n > '9';
         if (carry) n -= 10;
         sum[j] = n;
     }
 }
 
-void print_result(const char *name, unsigned char places) {
+void print_result(const char *name, uint8_t places) {
     char saved = sum[places + 1];
     sum[places + 1] = 0;
     mtx_lock(&console);
     // Slots 0 and 1 share the console mutex and both progress counters.
-    unsigned char current_thread = thrd_current();
-    unsigned char other_thread = 1 - current_thread;
+    uint8_t current_thread = thrd_current();
+    uint8_t other_thread = 1 - current_thread;
     while (places > printed[other_thread] + 2)
         cnd_wait(&progress, &console);
     printf("%s %c.%s\r\n", name, sum[0], &sum[1]);
@@ -135,7 +136,7 @@ void print_result(const char *name, unsigned char places) {
 // e = 1 + 1/1! + 1/2! + ... . At p places include through 1/(p+6)!.
 void calculate_e(void) {
     start_series(1);
-    for (unsigned char i = 1; i <= max_places + 6; ++i) {
+    for (uint8_t i = 1; i <= max_places + 6; ++i) {
         divide(i, 0);
         add_term();
         if (i > 6) print_result("e ", i - 6);
@@ -146,11 +147,11 @@ void calculate_e(void) {
 // than half its predecessor. Include 1 + 4p steps for p places.
 void calculate_pi(void) {
     start_series(2);
-    for (unsigned char i = 1; i <= 4 * max_places + 1; ++i) {
+    for (uint8_t i = 1; i <= 4 * max_places + 1; ++i) {
         float24_t carry = 0;
-        for (unsigned char j = sizeof term; j; ) {
+        for (uint8_t j = sizeof term; j; ) {
             float24_t n = (float24_t)term[--j] * i + carry;
-            carry = (unsigned char)(n / 10);
+            carry = (uint8_t)(n / 10);
             term[j] = n - carry * 10;
         }
         divide(2 * i + 1, carry);

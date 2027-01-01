@@ -478,8 +478,10 @@ export DJNZ51_KEIL_BIN="/path/to/Keil/C51/BIN"
 # If wine is outside PATH, also set DJNZ51_WINE=/path/to/wine
 ```
 
-Run these commands from the repository root. Regenerate the reference
-when inputs change. Otherwise `compare` reuses the selected local build.
+Run these commands from the repository root. The runner copies the shared
+`internal/cpp/include/stdint.h` into each reference build and includes it
+in the source hash. Regenerate the reference when inputs change.
+Otherwise `compare` reuses the selected local build.
 
 ```sh
 go run ./cmd/djnz51 bench reference debounce

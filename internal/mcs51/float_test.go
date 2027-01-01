@@ -22,6 +22,15 @@ type imageMachine struct {
 	cpu emu.CPU
 }
 
+func benchmarkSource(t *testing.T, file string) string {
+	t.Helper()
+	data, err := cpp.Process("../../benchmarks/"+file, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func buildTestImage(t *testing.T, src string) *imageMachine {
 	t.Helper()
 	out, err := Compile([]byte(src), false)
@@ -116,14 +125,11 @@ func decodeFloat(v uint64, shift int) float64 {
 
 func TestFloatTemperature(t *testing.T) {
 	for _, file := range []string{"temperature", "filter"} {
-		data, err := os.ReadFile("../../benchmarks/" + file + ".c")
-		if err != nil {
-			t.Fatal(err)
-		}
+		data := benchmarkSource(t, file+".c")
 		for _, format := range floatFormats {
 			typ, shift := format.typ, format.shift
 			t.Run(fmt.Sprintf("%s%d", file, 32-shift), func(t *testing.T) {
-				src := strings.ReplaceAll(string(data), "__float24", typ)
+				src := strings.ReplaceAll(data, "__float24", typ)
 				m := buildTestImage(t, src)
 				for addr := range m.out.Image {
 					if addr >= 2048 {

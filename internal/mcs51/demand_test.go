@@ -2,7 +2,6 @@ package mcs51
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -10,11 +9,7 @@ import (
 )
 
 func TestSamplePacket(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/sample_packet.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := buildTestImage(t, string(src))
+	m := buildTestImage(t, benchmarkSource(t, "sample_packet.c"))
 	for x := range uint64(65536) {
 		m.start()
 		m.write("sample", x&255)

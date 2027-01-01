@@ -1,9 +1,11 @@
 // Generated probe. Encode a seven-bit sample in the top of a word
 // and extract the corresponding field from the received packet.
-volatile unsigned outgoing, incoming;
-volatile unsigned char sample, decoded;
+#include <stdint.h>
+
+volatile uint16_t outgoing, incoming;
+volatile uint8_t sample, decoded;
 
 void main(void) {
-    outgoing = (unsigned)sample << 9;
+    outgoing = (uint16_t)sample << 9;
     decoded = incoming >> 9;
 }

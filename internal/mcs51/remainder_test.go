@@ -1,17 +1,12 @@
 package mcs51
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestFractionalStep(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/fractional_step.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := buildTestImage(t, string(src))
+	m := buildTestImage(t, benchmarkSource(t, "fractional_step.c"))
 	if size := len(m.out.Image); size > 48 {
 		t.Errorf("splitting a fixed-point step uses %d bytes", size)
 	}

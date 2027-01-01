@@ -25,9 +25,10 @@ exponent.
 ## Choosing a precision
 
 ```c
+#include <stdint.h>
 #include <float24.h>
 
-float24_t update(float24_t previous, unsigned sample) {
+float24_t update(float24_t previous, uint16_t sample) {
     return previous + (float24_t)0.1 * (sample - previous);
 }
 ```
@@ -113,7 +114,7 @@ go test -count=1 -v -run '^TestFloatTemperature$' ./internal/mcs51
 Whole-program specialization and code sharing mean the cost of adding
 an operation can differ from its standalone size.
 The [binary32 arithmetic benchmark](../benchmarks/float/arithmetic.c)
-links all four arithmetic operations and an unsigned long conversion.
+links all four arithmetic operations and a `uint32_t` conversion.
 With `-target efm8bb31f64g -speed=0` it uses 1,025 bytes of flash,
 77 bytes of direct RAM and an estimated 10 bytes of stack.
 
@@ -166,7 +167,7 @@ Conversion time depends on the value. Keep formatting out of time-critical
 handlers.
 
 The following complete images target `efm8lb11f16e` (16 KiB flash).
-The output hook stores each byte in a volatile `unsigned char` and returns
+The output hook stores each byte in a volatile `uint8_t` and returns
 the input character. UART initialization and transmission are application costs.
 
 | Program | Flash bytes | Direct RAM | Stack | Upper IDATA | XDATA |

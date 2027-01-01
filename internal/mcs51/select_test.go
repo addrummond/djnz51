@@ -2,7 +2,6 @@ package mcs51
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,11 +11,7 @@ import (
 )
 
 func TestDebounceBudget(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/debounce.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := Compile(src, true)
+	out, err := CompileFiles([]string{"../../benchmarks/debounce.c"}, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

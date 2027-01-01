@@ -1,25 +1,25 @@
 // EFM8SB1 reset clock, internal Timer 2. Inspect completion through C2.
+#include <stdint.h>
 #include <efm8sb1.h>
-#include <stdatomic.h>
 #include <threads.h>
 #include <djnz51/threads.h>
 #ifndef PERIOD
 #define PERIOD 2500
 #endif
-const unsigned djnz51_tick_hz = 2500000UL / PERIOD;
+const uint16_t djnz51_tick_hz = 2500000UL / PERIOD;
 #ifndef COUNT
 #define COUNT 4096
 #endif
-[[djnz51::data]] volatile unsigned char done;
-[[djnz51::data]] volatile unsigned ticks, progress;
+[[djnz51::data]] volatile uint8_t done;
+[[djnz51::data]] volatile uint16_t ticks, progress;
 [[djnz51::interrupt(TIMER2_VECTOR)]] void tick(void) {
     TMR2CN0_TF2H = 0;
     ++ticks;
     djnz51_scheduler_tick();
 }
 #ifdef LIFECYCLE
-static atomic_uint exits;
-static thread_local unsigned seed = 41;
+static _Atomic uint16_t exits;
+static thread_local uint16_t seed = 41;
 static int worker(void *p) {
     ++seed;
     thrd_yield();
@@ -28,7 +28,7 @@ static int worker(void *p) {
     return seed;
 }
 static int run(void) {
-    for (unsigned i = 0; i < COUNT; ++i) {
+    for (uint16_t i = 0; i < COUNT; ++i) {
         thrd_t t;
         int r;
         while ((r = thrd_create(&t, worker, 0)) == thrd_nomem)
@@ -47,9 +47,9 @@ static int run(void) {
 #else
 static mtx_t m;
 static cnd_t changed;
-static unsigned item;
+static uint16_t item;
 static int worker(void *p) {
-    for (unsigned i = 1; i <= COUNT; ++i) {
+    for (uint16_t i = 1; i <= COUNT; ++i) {
         mtx_lock(&m);
         while (item)
             cnd_wait(&changed, &m);
@@ -64,7 +64,7 @@ static int run(void) {
     int r;
     if (mtx_init(&m, mtx_plain) || cnd_init(&changed) || thrd_create(&t, worker, 0))
         return 1;
-    for (unsigned i = 1; i <= COUNT; ++i) {
+    for (uint16_t i = 1; i <= COUNT; ++i) {
         mtx_lock(&m);
         while (!item)
             cnd_wait(&changed, &m);

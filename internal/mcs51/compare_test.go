@@ -1,17 +1,12 @@
 package mcs51
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
 func TestWindowFlags(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/window_flags.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := buildTestImage(t, string(src))
+	m := buildTestImage(t, benchmarkSource(t, "window_flags.c"))
 	for _, limits := range [][2]int16{{-32768, 32767}, {-257, 256}, {0, 0}, {1, -1}} {
 		lo, hi := limits[0], limits[1]
 		for bits := range 1 << 16 {
@@ -61,11 +56,7 @@ func TestStoredUnsignedOrder(t *testing.T) {
 }
 
 func TestFrameTag(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/frame_tag.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := buildTestImage(t, string(src))
+	m := buildTestImage(t, benchmarkSource(t, "frame_tag.c"))
 	for _, base := range []uint64{0x46524d31, 0xffffffff, 0} {
 		for bit := range 33 {
 			x := base ^ (uint64(1) << bit & 0xffffffff)

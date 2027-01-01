@@ -2,7 +2,6 @@ package mcs51
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 )
@@ -109,11 +108,7 @@ func TestPowerOfTwoQuotients(t *testing.T) {
 }
 
 func TestPNGRowBytes(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/png_row.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := buildTestImage(t, string(src))
+	m := buildTestImage(t, benchmarkSource(t, "png_row.c"))
 	if size := len(m.out.Image); size > 52 {
 		t.Errorf("PNG row size uses %d bytes", size)
 	}
@@ -176,11 +171,7 @@ func checkSignedPower(t *testing.T, op string, expected func(int64, int64) int64
 }
 
 func TestCubicMidpoint(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/cubic_midpoint.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := buildTestImage(t, string(src))
+	m := buildTestImage(t, benchmarkSource(t, "cubic_midpoint.c"))
 	if size := len(m.out.Image); size > 127 {
 		t.Errorf("cubic midpoint uses %d bytes", size)
 	}

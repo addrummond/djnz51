@@ -1,24 +1,24 @@
 // EFM8SB1, reset clock, internal timers only. No cooperative switches
 // in the ring. A complete round requires three different live contexts.
+#include <stdint.h>
 #include <efm8sb1.h>
-#include <stdatomic.h>
 #include <threads.h>
 #include <djnz51/threads.h>
 
 #ifdef PERIOD
-const unsigned djnz51_tick_hz = 2500000UL / PERIOD;
+const uint16_t djnz51_tick_hz = 2500000UL / PERIOD;
 #else
-const unsigned djnz51_tick_hz = 2170; // Nominal rate with jitter.
+const uint16_t djnz51_tick_hz = 2170; // Nominal rate with jitter.
 #endif
 
 #ifndef ROUNDS
 #define ROUNDS 333334UL
 #endif
 
-atomic_uchar turn;
-[[djnz51::data]] volatile unsigned char done, guard, nested, inside, jitter;
-[[djnz51::data]] volatile unsigned long rounds, ticks;
-[[djnz51::data]] volatile unsigned sums[3];
+_Atomic uint8_t turn;
+[[djnz51::data]] volatile uint8_t done, guard, nested, inside, jitter;
+[[djnz51::data]] volatile uint32_t rounds, ticks;
+[[djnz51::data]] volatile uint16_t sums[3];
 
 [[djnz51::interrupt(TIMER0_VECTOR, 1)]] void urgent(void) {
     if (inside)
@@ -29,20 +29,20 @@ atomic_uchar turn;
     inside = 1;
     ++ticks;
 #ifndef PERIOD
-    jitter = (unsigned char)(5 * jitter + 1);
+    jitter = (uint8_t)(5 * jitter + 1);
     TMR2RLL = jitter;
 #endif
     djnz51_scheduler_tick();
     inside = 0;
 }
 
-static int ring(unsigned char id) {
-    unsigned sum = 0;
-    unsigned char next = id == 2 ? 0 : id + 1;
-    for (unsigned long i = 0; i < ROUNDS; ++i) {
+static int ring(uint8_t id) {
+    uint16_t sum = 0;
+    uint8_t next = id == 2 ? 0 : id + 1;
+    for (uint32_t i = 0; i < ROUNDS; ++i) {
         while (turn != id) {
         }
-        sum += (unsigned)i + id;
+        sum += (uint16_t)i + id;
         if (!id)
             ++rounds;
         turn = next;
@@ -50,8 +50,8 @@ static int ring(unsigned char id) {
     sums[id] = sum;
     return id;
 }
-static int deep(unsigned char id) {
-    volatile unsigned sentinel = 0xa55a;
+static int deep(uint8_t id) {
+    volatile uint16_t sentinel = 0xa55a;
     int r = ring(id);
     return sentinel == 0xa55a ? r : 99;
 }

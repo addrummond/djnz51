@@ -42,10 +42,11 @@ Include `<djnz51/threads.h>` and define the settings at file scope in
 one C file. The header declares them for use in other files.
 
 ```c
+#include <stdint.h>
 #include <djnz51/threads.h>
 
-const unsigned djnz51_tick_hz = 1000;
-const unsigned djnz51_quantum = 5;
+const uint16_t djnz51_tick_hz = 1000;
+const uint16_t djnz51_quantum = 5;
 ```
 
 * Define `djnz51_tick_hz` to match the timer interrupt rate in Hz

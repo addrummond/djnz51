@@ -1,6 +1,8 @@
 #ifndef HEADER_HELPER_H
 #define HEADER_HELPER_H
 
+#include <stdint.h>
+
 #ifdef INLINE_LINKAGE
 #define HEADER_SCOPE inline
 #define TABLE_SCOPE inline
@@ -9,15 +11,15 @@
 #define TABLE_SCOPE static
 #endif
 
-extern volatile unsigned char input, output;
+extern volatile uint8_t input, output;
 
 #ifdef LOOKUP
-TABLE_SCOPE const unsigned char levels[] = {
+TABLE_SCOPE const uint8_t levels[] = {
     0, 1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91, 105, 120
 };
 #endif
 
-HEADER_SCOPE unsigned char helper(unsigned char x) {
+HEADER_SCOPE uint8_t helper(uint8_t x) {
 #if defined(LOOKUP)
     return levels[x & 15];
 #elif defined(POLL)
@@ -26,7 +28,7 @@ HEADER_SCOPE unsigned char helper(unsigned char x) {
     while (input & 128) {}
     return input;
 #elif defined(LOOP)
-    for (unsigned char i = 0; i < 8; ++i) {
+    for (uint8_t i = 0; i < 8; ++i) {
         if (x & 128)
             x = (x << 1) ^ 7;
         else

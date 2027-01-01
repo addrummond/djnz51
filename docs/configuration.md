@@ -117,10 +117,11 @@ Include `<djnz51.h>`. The statement
 the JSON map and the **Configuration** panel of the offline listing.
 
 ```c
+#include <stdint.h>
 #include <djnz51.h>
 
-static void publish_levels(unsigned char mode) {
-    for (unsigned char i = 0; i < 4; ++i)
+static void publish_levels(uint8_t mode) {
+    for (uint8_t i = 0; i < 4; ++i)
         djnz51_metadata("levels.v1", mode, i, "offset", i - 1);
 }
 

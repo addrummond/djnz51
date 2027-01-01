@@ -77,22 +77,28 @@ func TestPixelBatches(t *testing.T) {
 	}
 }
 
-func TestPixelSourceHashIncludesAllFiles(t *testing.T) {
-	src := inputs{
-		workload: pixels,
-		files: []sourceFile{
-			{"test.c", []byte("first unit")},
-			{"pixels.c", []byte("second unit")},
-			{"pixels.h", []byte("shared header")},
-		},
-	}
-	initial := src.sourceHash()
-	for i, original := range src.files {
-		src.files[i].Data = append(append([]byte(nil), original.Data...), ' ')
-		if src.sourceHash() == initial {
-			t.Errorf("changing %s leaves hash unchanged", original.Name)
+func TestReferenceInputs(t *testing.T) {
+	t.Chdir("../..")
+	for _, w := range []workload{debounce, sampling, pixels, format, combined} {
+		src, err := readInputs(w)
+		if err != nil {
+			t.Fatal(err)
 		}
-		src.files[i] = original
+		initial := src.sourceHash()
+		found := false
+		for i, original := range src.files {
+			if original.Name == "stdint.h" {
+				found = true
+			}
+			src.files[i].Data = append(append([]byte(nil), original.Data...), ' ')
+			if src.sourceHash() == initial {
+				t.Errorf("%s: changing %s leaves hash unchanged", w.name, original.Name)
+			}
+			src.files[i] = original
+		}
+		if !found {
+			t.Errorf("%s: missing stdint.h", w.name)
+		}
 	}
 }
 

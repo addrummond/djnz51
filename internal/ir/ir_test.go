@@ -2,10 +2,11 @@ package ir
 
 import (
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/addrummond/djnz51/internal/cpp"
 )
 
 func mustParseIR(t *testing.T, src string) *Program {
@@ -18,7 +19,7 @@ func mustParseIR(t *testing.T, src string) *Program {
 }
 
 func TestDebounce(t *testing.T) {
-	src, err := os.ReadFile("../../benchmarks/debounce.c")
+	src, err := cpp.Process("../../benchmarks/debounce.c", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

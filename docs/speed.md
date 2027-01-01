@@ -57,11 +57,11 @@ the condition of an empty polling loop.
 
 ```c
 [[djnz51::hot(2, 16)]]
-while ((unsigned int)(counter - start) < 600U)
+while ((uint16_t)(counter - start) < 600U)
     ;
 
 [[djnz51::hot(1, 8)]] {
-    unsigned char scaled = sample >> 3;
+    uint8_t scaled = sample >> 3;
     total += scaled;
 }
 ```

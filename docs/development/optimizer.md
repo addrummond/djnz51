@@ -331,18 +331,19 @@ array base, but the store through `q` leaves the value read through `p`
 unchanged.
 
 ```c
-typedef unsigned char B;
-volatile B input, output;
-B a[2];
+#include <stdint.h>
 
-B update(B *restrict p, B *restrict q) {
-    B old = *p;
+volatile uint8_t input, output;
+uint8_t a[2];
+
+uint8_t update(uint8_t *restrict p, uint8_t *restrict q) {
+    uint8_t old = *p;
     *q = 7;
     return old + *p;
 }
 
 void main(void) {
-    B x = input, i = x & 1;
+    uint8_t x = input, i = x & 1;
     a[0] = x;
     a[1] = x + 13;
     output = update(a + i, a + (1 - i));

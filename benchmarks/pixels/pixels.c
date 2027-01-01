@@ -7,19 +7,19 @@
 #define PIXEL_CODE
 #endif
 
-static const unsigned char PIXEL_CODE splat_table[16] = {
+static const uint8_t PIXEL_CODE splat_table[16] = {
     0, 3, 12, 15, 48, 51, 60, 63,
     192, 195, 204, 207, 240, 243, 252, 255
 };
 
-unsigned char shift_left(unsigned char v, unsigned char n) {
+uint8_t shift_left(uint8_t v, uint8_t n) {
     return v << n;
 }
 
-unsigned char shift_right(unsigned char v, unsigned char n) {
+uint8_t shift_right(uint8_t v, uint8_t n) {
     return v >> n;
 }
 
-unsigned char splat(unsigned char x) {
+uint8_t splat(uint8_t x) {
     return splat_table[x & 15];
 }

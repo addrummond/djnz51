@@ -2,14 +2,14 @@
    Slots 0 and 14 guard ten digits, a dot, an appended glyph and a NUL. */
 #include "format.h"
 
-static unsigned long v;
-static unsigned char str[15];
-static unsigned char i;
-static unsigned char j;
-static unsigned char tmp;
-static unsigned char more;
+static uint32_t v;
+static uint8_t str[15];
+static uint8_t i;
+static uint8_t j;
+static uint8_t tmp;
+static uint8_t more;
 
-static void format_uint32_with_dps(unsigned char dps) {
+static void format_uint32_with_dps(uint8_t dps) {
     str[0] = 0xa5;
     str[14] = 0x5a;
     i = 1;
@@ -42,7 +42,7 @@ static void format_uint32_with_dps(unsigned char dps) {
     }
 }
 
-static void append_char(unsigned char c) {
+static void append_char(uint8_t c) {
     i = 1;
     while (str[i])
         ++i;
@@ -53,7 +53,7 @@ static void append_char(unsigned char c) {
 
 /* Shift in four bytes, format with 0..9 decimal places, append once.
    Reads use the sample as a slot number, including both guards. */
-unsigned char format_request(unsigned char op, unsigned char arg) {
+uint8_t format_request(uint8_t op, uint8_t arg) {
     if (op == 1)
         v = (v << 8) + arg;
     else if (op == 2)

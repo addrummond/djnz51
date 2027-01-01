@@ -1,11 +1,13 @@
 /* Counter-based button debouncing. */
-volatile unsigned char command;
-volatile unsigned char sample;
-volatile unsigned char response;
-static unsigned char remaining;
-static unsigned char request;
+#include <stdint.h>
 
-static unsigned char is_down(void) {
+volatile uint8_t command;
+volatile uint8_t sample;
+volatile uint8_t response;
+static uint8_t remaining;
+static uint8_t request;
+
+static uint8_t is_down(void) {
     if (sample)
         remaining = 10;
     else if (remaining)

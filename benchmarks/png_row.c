@@ -3,10 +3,12 @@
 // https://github.com/nothings/stb/blob/master/stb_image.h
 // One channel, one bit per pixel. Express the original >> 3 as division
 // by the number of bits per byte. Limit the width so rounding fits a word.
-volatile unsigned width, row_bytes;
+#include <stdint.h>
+
+volatile uint16_t width, row_bytes;
 
 void main(void) {
-    unsigned pixels = width;
+    uint16_t pixels = width;
     if (pixels <= 65528u)
         row_bytes = (pixels + 7u) / 8u;
 }

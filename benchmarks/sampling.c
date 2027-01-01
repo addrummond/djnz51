@@ -1,4 +1,6 @@
 /* Accumulate samples in a three-byte total. */
+#include <stdint.h>
+
 #ifdef __C51__
 #define SAMPLE_DATA data
 #else
@@ -14,27 +16,27 @@
 #define READING_ABOVE_CEILING 3
 
 struct SampleBuffer {
-    unsigned char max_scaled;
-    unsigned char high;
-    unsigned char mid;
-    unsigned char low;
-    unsigned int count;
-    unsigned char status;
+    uint8_t max_scaled;
+    uint8_t high;
+    uint8_t mid;
+    uint8_t low;
+    uint16_t count;
+    uint8_t status;
 };
 
 struct SampleBuffer SAMPLE_DATA adcbuf;
-static unsigned char state;
-static unsigned char exit_state;
-static unsigned int reading;
-static unsigned char scaled;
-static unsigned char old_low;
+static uint8_t state;
+static uint8_t exit_state;
+static uint16_t reading;
+static uint8_t scaled;
+static uint8_t old_low;
 
-volatile unsigned char command;
-volatile unsigned char sample;
-volatile unsigned char response;
-static unsigned char request;
+volatile uint8_t command;
+volatile uint8_t sample;
+volatile uint8_t response;
+static uint8_t request;
 
-static unsigned char process_reading(void) {
+static uint8_t process_reading(void) {
     if (reading > READING_CEILING)
         return READING_ABOVE_CEILING;
     if (state == 0) {
@@ -80,7 +82,7 @@ static void reset_buffer(void) {
     exit_state = 0;
 }
 
-static unsigned char inspect_buffer(void) {
+static uint8_t inspect_buffer(void) {
     if (request == 4)
         return adcbuf.max_scaled;
     if (request == 5)

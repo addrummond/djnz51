@@ -80,13 +80,15 @@ Give the compiler a bound it can prove. Here the mask limits `n` to
 1 through 8, so the two rows need at most 16 bytes.
 
 ```c
-unsigned char last(unsigned char n, unsigned char a[2][n]) {
+#include <stdint.h>
+
+uint8_t last(uint8_t n, uint8_t a[2][n]) {
     return a[1][n - 1];
 }
 
-unsigned char example(unsigned char input) {
-    unsigned char n = (input & 7) + 1;
-    unsigned char a[2][n];
+uint8_t example(uint8_t input) {
+    uint8_t n = (input & 7) + 1;
+    uint8_t a[2][n];
     a[1][n - 1] = input;
     return last(n, a);
 }
@@ -224,8 +226,10 @@ the byte offset fits. Otherwise it adds the high offset byte to DPH.
 `MOVC A,@A+DPTR` adds the low byte with carry across page boundaries.
 
 ```c
-static const unsigned calibration[] = {1000, 1200, 1450, 1700};
-static const unsigned *const channels[] = {&calibration[3], &calibration[0]};
+#include <stdint.h>
+
+static const uint16_t calibration[] = {1000, 1200, 1450, 1700};
+static const uint16_t *const channels[] = {&calibration[3], &calibration[0]};
 ```
 
 Both arrays can live in CODE. Removing the second `const` from
@@ -305,7 +309,7 @@ the programmer to preserve or restore them if it erases the page or chip.
 
 ## Character array initialization
 
-Use `unsigned char` for CODE tables containing arbitrary bytes. For
+Use `uint8_t` for CODE tables containing arbitrary bytes. For
 signed byte tables, numeric initializers and bytes in string rows of
 multidimensional arrays must fit −128 to 127. A one-dimensional signed
 byte table can still use raw bytes such as `\xff` in a string initializer.
@@ -320,9 +324,11 @@ djnz51 tries each `-I` directory in order. Angle paths use only those
 directories. Resource names and parameters can come from macros.
 
 ```c
+#include <stdint.h>
+
 #define ASSET "splash.bin"
 #if __has_embed(ASSET) == __STDC_EMBED_FOUND__
-static const unsigned char splash[] = {
+static const uint8_t splash[] = {
 #embed ASSET limit(32 * 16)
 };
 #endif
@@ -370,14 +376,16 @@ including its definition.
 
 ```c
 // scale.h
-[[djnz51::private]] int twice(int x) { return x + x; }
-inline int scale(int x) { return twice(x) + 1; }
+#include <stdint.h>
+
+[[djnz51::private]] int16_t twice(int16_t x) { return x + x; }
+inline int16_t scale(int16_t x) { return twice(x) + 1; }
 ```
 
 ```c
 // main.c
 #include "scale.h"
-int twice(int x) { return x * 2; }  // An independent function
+int16_t twice(int16_t x) { return x * 2; }  // An independent function
 ```
 
 The call in `scale` binds to the helper in `scale.h`. An includer and
@@ -397,10 +405,12 @@ In this header, all callers advance one counter and use one lookup table.
 #ifndef SEQUENCE_H
 #define SEQUENCE_H
 
-inline const unsigned char steps[] = {1, 3, 7};
+#include <stdint.h>
 
-inline unsigned char next_sequence(void) {
-    static unsigned char counter;
+inline const uint8_t steps[] = {1, 3, 7};
+
+inline uint8_t next_sequence(void) {
+    static uint8_t counter;
     return ++counter;
 }
 
@@ -409,8 +419,8 @@ inline unsigned char next_sequence(void) {
 
 In your own code, include the header wherever you need it. Avoid
 adding a separate prototype. A file-scope declaration such as
-`extern unsigned char next_sequence(void);` or
-`unsigned char next_sequence(void);` before or after the include makes
+`extern uint8_t next_sequence(void);` or
+`uint8_t next_sequence(void);` before or after the include makes
 that file's body the C external definition. Only one file may do this.
 
 File-scope `inline` variables can be mutable, `volatile`, `const` or
@@ -513,7 +523,9 @@ so swapping parameters works. The loop has no depth counter or iteration
 limit. A void self-call followed by a return also qualifies.
 
 ```c
-unsigned int gcd(unsigned int a, unsigned int b) {
+#include <stdint.h>
+
+uint16_t gcd(uint16_t a, uint16_t b) {
     if (!b) return a;
     return gcd(b, a % b);
 }
@@ -536,8 +548,10 @@ simultaneously active invocations, including the first. Tail calls that
 reuse a frame do not count again.
 
 ```c
+#include <stdint.h>
+
 [[djnz51::max_depth(8)]]
-unsigned int factorial(unsigned int n) {
+uint16_t factorial(uint16_t n) {
     if (n <= 1) return 1;
     return n * factorial(n - 1);
 }
@@ -563,13 +577,14 @@ For example, both functions here share a depth of nine. Calling
 `a(8)` returns 29. Calling `a(9)` exceeds the bound.
 
 ```c
-typedef unsigned char U;
-unsigned b(U n, U k);
-[[djnz51::max_depth(9)]] U a(U n) {
+#include <stdint.h>
+
+uint16_t b(uint8_t n, uint8_t k);
+[[djnz51::max_depth(9)]] uint8_t a(uint8_t n) {
     if (!n) return 1;
     return b(n - 1, 2) + n;
 }
-unsigned b(U n, U k) {
+uint16_t b(uint8_t n, uint8_t k) {
     if (!n) return k;
     return a(n - 1) + k;
 }

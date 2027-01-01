@@ -1,9 +1,11 @@
 // Generated probe. Record both threshold alarms from a single sample.
-volatile int reading, low, high;
-volatile unsigned char below, above;
+#include <stdint.h>
+
+volatile int16_t reading, low, high;
+volatile uint8_t below, above;
 
 void main(void) {
-    int sample = reading;
+    int16_t sample = reading;
     below = sample < low;
     above = sample >= high;
 }

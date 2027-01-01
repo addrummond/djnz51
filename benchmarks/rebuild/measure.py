@@ -15,9 +15,10 @@ def firmware(root, count):
     # Independent sensor channels with shared configuration and single-use
     # helpers exercise inlining, code sharing and page placement together.
     (root / "config.h").write_text("""
+#include <stdint.h>
 #define LIMIT 123
-extern volatile unsigned char sample, result;
-extern const unsigned char table[8];
+extern volatile uint8_t sample, result;
+extern const uint8_t table[8];
 """)
     units = []
     for start in range(0, count, 16):
@@ -27,7 +28,7 @@ extern const unsigned char table[8];
         for i in range(start, min(start + 16, count)):
             code.append(f"""
 void channel{i}(void) {{
-    unsigned char x = sample + {17 + i % 223};
+    uint8_t x = sample + {17 + i % 223};
     if (x < LIMIT) x ^= table[x & 7];
     result = x + {i % 251};
 }}""")
@@ -36,8 +37,9 @@ void channel{i}(void) {{
     declarations = "".join(f"void channel{i}(void);\n" for i in range(count))
     calls = "".join(f"channel{i}();\n" for i in range(count))
     main.write_text("""
-volatile unsigned char sample, result;
-const unsigned char table[8] = {1,2,3,4,5,6,7,8};
+#include <stdint.h>
+volatile uint8_t sample, result;
+const uint8_t table[8] = {1,2,3,4,5,6,7,8};
 """ + declarations + "void main(void) { for (;;) {\n" + calls + "} }\n")
     return [main, *units]
 

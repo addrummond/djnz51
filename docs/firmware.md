@@ -104,6 +104,10 @@ declarations, SDK headers and assembly replacements.
 
 ### Data layout
 
+Use `<stdint.h>` when the width matters. For example, `uint8_t` holds a
+register byte and `uint16_t` holds a timer reload value. Keep `char` for
+text and `int` for interfaces such as `getchar()` that also return `EOF`.
+
 Objects have byte alignment. Multi-byte integers are little-endian.
 Signed integers use two's complement. Executable signed addition,
 subtraction, multiplication and negation wrap at the promoted result
@@ -140,8 +144,10 @@ stable when adding members. Each constant then has the enum type and
 must fit its range. A fixed declaration can precede the member list.
 
 ```c
-enum Device : unsigned long;
-enum Device : unsigned long { UART_A = 0x10001, UART_B };
+#include <stdint.h>
+
+enum Device : uint32_t;
+enum Device : uint32_t { UART_A = 0x10001, UART_B };
 static_assert(sizeof(enum Device) == 4 && UART_B == 0x10002);
 ```
 
@@ -247,13 +253,14 @@ whole program. This example assumes a UART driver with a blocking send
 and a read that returns an unsigned byte or `EOF`.
 
 ```c
+#include <stdint.h>
 #include <stdio.h>
 
-void uart_send(unsigned char byte);
+void uart_send(uint8_t byte);
 int uart_read(void);
 
 [[djnz51::putchar]] static int console_write(int ch) {
-    unsigned char byte = (unsigned char)ch;
+    uint8_t byte = (uint8_t)ch;
     uart_send(byte);
     return byte;
 }
@@ -354,9 +361,10 @@ with `[[djnz51::assert_handler]]`. The function can be `static` and can live
 in any source file in the build. Files using `assert` need only include `<assert.h>`.
 
 ```c
+#include <stdint.h>
 #include <assert.h>
 
-void set_level(unsigned char level) {
+void set_level(uint8_t level) {
     assert(level <= 100);
     /* Apply the level here. */
 }

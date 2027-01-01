@@ -167,18 +167,19 @@ parameter and consume the arguments before the wrapper returns.
 Here each unnamed argument has type `int`.
 
 ```c
+#include <stdint.h>
 #include <stdarg.h>
 
-typedef int (*Reducer)(unsigned count, va_list args);
+typedef int (*Reducer)(uint16_t count, va_list args);
 
-int sum(unsigned count, va_list args) {
+int sum(uint16_t count, va_list args) {
     int total = 0;
     while (count--)
         total += va_arg(args, int);
     return total;
 }
 
-int reduce(Reducer fn, unsigned count, ...) {
+int reduce(Reducer fn, uint16_t count, ...) {
     va_list args;
     va_start(args, count);
     int result = fn(count, args);

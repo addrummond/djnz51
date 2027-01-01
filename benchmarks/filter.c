@@ -1,6 +1,8 @@
 // First-order low-pass filter, one update per sample.
+#include <stdint.h>
+
 typedef __float24 real;
-volatile unsigned sample;
+volatile uint16_t sample;
 volatile real filtered;
 void main(void) {
     for (;;) {

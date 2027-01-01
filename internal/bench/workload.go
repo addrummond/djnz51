@@ -16,25 +16,29 @@ type workload struct {
 	includes  []string
 }
 
-var debounce = workload{name: "debounce", units: []string{"benchmarks/debounce.c"}}
-var sampling = workload{name: "sampling", units: []string{"benchmarks/sampling.c"}}
+// Stage the same fixed-width typedefs for C51 and include them in the
+// reference hash. The header guards djnz51 extensions with __DJNZ51__.
+const stdint = "internal/cpp/include/stdint.h"
+
+var debounce = workload{name: "debounce", units: []string{"benchmarks/debounce.c"}, headers: []string{stdint}}
+var sampling = workload{name: "sampling", units: []string{"benchmarks/sampling.c"}, headers: []string{stdint}}
 var pixels = workload{
 	name:     "pixels",
 	units:    []string{"benchmarks/pixels/main.c", "benchmarks/pixels/pixels.c"},
-	headers:  []string{"benchmarks/pixels/pixels.h"},
+	headers:  []string{stdint, "benchmarks/pixels/pixels.h"},
 	includes: []string{"benchmarks/pixels"},
 }
 
 var format = workload{
 	name:     "format",
 	units:    []string{"benchmarks/format/main.c", "benchmarks/format/format.c"},
-	headers:  []string{"benchmarks/format/format.h"},
+	headers:  []string{stdint, "benchmarks/format/format.h"},
 	includes: []string{"benchmarks/format"},
 }
 var combined = workload{
 	name:     "combined",
 	units:    []string{"benchmarks/combined/main.c", "benchmarks/format/format.c", "benchmarks/pixels/pixels.c"},
-	headers:  []string{"benchmarks/format/format.h", "benchmarks/pixels/pixels.h"},
+	headers:  []string{stdint, "benchmarks/format/format.h", "benchmarks/pixels/pixels.h"},
 	includes: []string{"benchmarks/format", "benchmarks/pixels"},
 }
 

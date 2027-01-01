@@ -1,6 +1,6 @@
 #include "helper.h"
 
-volatile unsigned char input, output;
+volatile uint8_t input, output;
 void other(void);
 
 void main(void) {

@@ -61,7 +61,7 @@ constexpr uint8_t columns = 128;
 static_assert(pages * columns == 1024);
 
 // Return the first active page, or pages if the mask is empty.
-unsigned first_page(uint8_t mask) {
+uint16_t first_page(uint8_t mask) {
     return stdc_trailing_zeros(mask);
 }
 

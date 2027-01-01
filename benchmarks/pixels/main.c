@@ -1,9 +1,9 @@
 #include "pixels.h"
 
-volatile unsigned char command;
-volatile unsigned char sample;
-volatile unsigned char response;
-static unsigned char request;
+volatile uint8_t command;
+volatile uint8_t sample;
+volatile uint8_t response;
+static uint8_t request;
 
 void main(void) {
     while (1) {

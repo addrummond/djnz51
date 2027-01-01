@@ -1,8 +1,8 @@
 // SLSTK2022A, 49 MHz. Each token transfer requires timer preemption.
+#include <stdint.h>
 #include <efm8bb3.h>
 #include <threads.h>
 #include <djnz51/threads.h>
-#include <stdatomic.h>
 
 #define N __DJNZ51_THREADS
 #ifndef ROUNDS
@@ -15,15 +15,15 @@
 _Static_assert(ROUNDS > 0 && ROUNDS <= 65535, "16-bit loop counter");
 _Static_assert(RELOAD < 65536UL && (RELOAD & 255) >= 16 && (RELOAD & 255) <= 240,
                "jitter must stay within the reload low byte");
-const unsigned djnz51_tick_hz = HZ;
+const uint16_t djnz51_tick_hz = HZ;
 
 // Allow a pending higher priority interrupt to enter before clearing depth.
 #define WINDOW() __asm__("NOP\nNOP\nNOP\nNOP")
 
-atomic_uchar turn;
-[[djnz51::data]] volatile unsigned char done, depth, nested, jitter;
-[[djnz51::data]] volatile unsigned long ticks;
-volatile unsigned sums[N];
+_Atomic uint8_t turn;
+[[djnz51::data]] volatile uint8_t done, depth, nested, jitter;
+[[djnz51::data]] volatile uint32_t ticks;
+volatile uint16_t sums[N];
 
 [[djnz51::interrupt(UART0_VECTOR, 3)]] void top(void) {
     SCON0_TI = 0;
@@ -50,7 +50,7 @@ volatile unsigned sums[N];
     TMR2CN0 &= 0x7f;
     ++ticks;
     jitter = 5 * jitter + 1;
-    TMR2RLL = (unsigned char)RELOAD + (jitter & 31) - 16;
+    TMR2RLL = (uint8_t)RELOAD + (jitter & 31) - 16;
     // Force a chain of four interrupt levels. Timer 0 also runs freely
     // so it can interrupt context copies outside this window.
     depth = 1;
@@ -60,12 +60,12 @@ volatile unsigned sums[N];
     djnz51_scheduler_tick();
 }
 
-static void ring(unsigned char id) {
-    unsigned sum = 0;
-    unsigned char next = id + 1 == N ? 0 : id + 1;
-    unsigned char page = (id & 3) << 4;
+static void ring(uint8_t id) {
+    uint16_t sum = 0;
+    uint8_t next = id + 1 == N ? 0 : id + 1;
+    uint8_t page = (id & 3) << 4;
     SFRPAGE = page;
-    for (unsigned i = 0; i < ROUNDS; ++i) {
+    for (uint16_t i = 0; i < ROUNDS; ++i) {
         while (turn != id) {}
         if (SFRPAGE != page)
             done = 99;
@@ -96,7 +96,7 @@ void main(void) {
     while (!(CLKSEL & 0x80)) {}
 
     thrd_t t;
-    for (unsigned char i = 1; i < N; ++i) {
+    for (uint8_t i = 1; i < N; ++i) {
         if (thrd_create(&t, worker, 0) || t != i) {
             done = 98;
             __halt();
@@ -107,12 +107,12 @@ void main(void) {
     TH0 = TL0 = 13;
     CKCON0 = 0x10;
     TMR2H = TMR2RLH = RELOAD >> 8;
-    TMR2L = TMR2RLL = (unsigned char)RELOAD;
+    TMR2L = TMR2RLL = (uint8_t)RELOAD;
     TMR2CN0 = 4;
     TCON_TR0 = 1;
     IE = 0xba;
     ring(0);
-    for (unsigned char i = 1; i < N; ++i) {
+    for (uint8_t i = 1; i < N; ++i) {
         int result;
         if (thrd_join(i, &result) || result != 42)
             done = 97;

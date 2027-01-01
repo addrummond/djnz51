@@ -3,10 +3,12 @@
 // https://github.com/nothings/stb/blob/master/stb_image.h
 // Use 16-bit unsigned pixel offsets on the 8051. The caller supplies the
 // padded stride and block coordinates. No pixel buffer or IDCT is needed.
-volatile unsigned stride, row, column, offset;
+#include <stdint.h>
+
+volatile uint16_t stride, row, column, offset;
 
 void main(void) {
-    unsigned y = row;
-    unsigned x = column;
+    uint16_t y = row;
+    uint16_t x = column;
     offset = stride * y * 8 + x * 8;
 }

@@ -36,7 +36,7 @@ type manifest struct {
 
 func hash(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 func flags(mode string) []string {
-	return []string{"SMALL", "ROM(COMPACT)", "INTPROMOTE", "OPTIMIZE(9," + mode + ")", "DEFINE(NDEBUG)", "DEBUG"}
+	return []string{"SMALL", "ROM(COMPACT)", "INTPROMOTE", "INCDIR(.)", "OPTIMIZE(9," + mode + ")", "DEFINE(NDEBUG)", "DEBUG"}
 }
 func environment(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {

@@ -124,8 +124,9 @@ void main(void) {
 
 Drop `data`, `idata` and `xdata` from ordinary variables and pointer
 declarations. For example, change `unsigned char xdata buffer[64];` to
-`unsigned char buffer[64];`. djnz51 considers accesses across the whole
-program when deciding which objects benefit most from scarce direct RAM.
+`uint8_t buffer[64];` with `<stdint.h>` included. djnz51 considers accesses
+across the whole program when deciding which objects benefit most from
+scarce direct RAM.
 It can also [narrow pointers](compiler.md#pointer-model) automatically.
 
 ### Require a RAM region only when necessary
