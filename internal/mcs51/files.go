@@ -41,7 +41,6 @@ type Options struct {
 	InlineSeed     *uint64
 	C2D            C2DMode     `json:",omitempty"`
 	Semihosting    int         `json:",omitempty"` // Output capacity in bytes, or zero to disable.
-	FastSwitch     bool        `json:",omitempty"`
 	Threads        int         `json:",omitempty"`
 	RecursionStack int         `json:",omitempty"`
 	Stats          *BuildStats `json:"-"`

@@ -61,7 +61,6 @@ func compile(args []string) error {
 		inlineSeed = &seed
 		return nil
 	})
-	fastSwitch := fs.Bool("fast-switch", false, "unroll thread stack and frame transfers at the cost of flash")
 	threads := fs.Int("max-threads", 0, "maximum thread slots including main (2..16, 0 disables threads)")
 	recursionStack := fs.Int("recursion-stack", 0, "XDATA bytes per recursive execution context (0 uses bounded frames)")
 	speed := fs.Int("speed", 3, "maximum hot function level (0 disables speed hints, 1–3 cap them)")
@@ -263,7 +262,7 @@ func compile(args []string) error {
 			fmt.Fprintf(os.Stderr, "djnz51: using cached -inline-seed %d\n", seed)
 		}
 	}
-	out, err := build(fs.Args(), includes, defines, mcs51.Options{InlineSeed: inlineSeed, C2D: c2d, Semihosting: *capacity, Threads: *threads, FastSwitch: *fastSwitch, RecursionStack: *recursionStack, Stats: stats, Target: dev, SpeedLimit: speed, Profile: profile, Listing: source, Trial: *trial, Interrupts: interrupts, IRQPriorities: priorities})
+	out, err := build(fs.Args(), includes, defines, mcs51.Options{InlineSeed: inlineSeed, C2D: c2d, Semihosting: *capacity, Threads: *threads, RecursionStack: *recursionStack, Stats: stats, Target: dev, SpeedLimit: speed, Profile: profile, Listing: source, Trial: *trial, Interrupts: interrupts, IRQPriorities: priorities})
 	if err != nil {
 		return err
 	}

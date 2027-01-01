@@ -1,6 +1,7 @@
 package mcs51
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,10 +22,17 @@ func testSwitchModes(t *testing.T, check func(*testing.T, bool)) {
 	t.Run("fast", func(t *testing.T) { check(t, true) })
 }
 
+func threadSources(fast bool, files ...string) []string {
+	if fast {
+		return append(files, "testdata/threads/hot.c")
+	}
+	return files
+}
+
 func threadBuildMode(t *testing.T, file string, n int, fast bool) Output {
 	t.Helper()
 	dev, _ := target.Parse("efm8lb12f64e")
-	out, err := CompileFilesWithOptions([]string{file}, nil, nil, Options{Target: dev, Threads: n, FastSwitch: fast})
+	out, err := CompileFilesWithOptions(threadSources(fast, file), nil, nil, Options{Target: dev, Threads: n})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +76,7 @@ func TestThreadLatency(t *testing.T) {
 func buildSwappingThreads(t *testing.T, file string, fast bool) Output {
 	t.Helper()
 	dev, _ := target.Parse("efm8lb12f64e")
-	out, err := CompileFilesWithOptions([]string{file, "testdata/threads/reserve.c"}, nil, nil, Options{Target: dev, Threads: 2, FastSwitch: fast})
+	out, err := CompileFilesWithOptions(threadSources(fast, file, "testdata/threads/reserve.c"), nil, nil, Options{Target: dev, Threads: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +89,37 @@ func buildSwappingThreads(t *testing.T, file string, fast bool) Output {
 func checkThreadLatency(t *testing.T, fast bool) {
 	out := buildSwappingThreads(t, "../../benchmarks/threads/token.c", fast)
 	measureThreadLatency(t, out, []int{16, 17, 32, 63, 64})
+}
+
+func TestThreadTransferSelection(t *testing.T) {
+	dev, _ := target.Parse("efm8lb12f64e")
+	files := threadSources(true, "../../benchmarks/threads/token.c", "testdata/threads/reserve.c")
+	build := func(level int) Output {
+		t.Helper()
+		out, err := MeasureFilesWithOptions(files, nil, nil, Options{Target: dev, Threads: 2, SpeedLimit: &level})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	compact := build(0)
+	fast := build(2)
+	if _, ok := fast.Map.Code["@exchange.byte.last"]; !ok || len(fast.Image) <= len(compact.Image) {
+		t.Fatal("hot tick did not select paired stack transfers")
+	}
+	if !maps.Equal(build(1).Image, compact.Image) {
+		t.Fatal("level 1 expanded stack transfers")
+	}
+	// Force the linker to exhaust size alternatives before setting the
+	// exact flash limit, including gaps between interrupt vectors.
+	dev.FlashBytes = 1
+	compact = build(0)
+	for addr := range compact.Image {
+		dev.FlashBytes = max(dev.FlashBytes, int(addr)+1)
+	}
+	if got := build(2); got.CheckFlash() != nil || !maps.Equal(got.Image, compact.Image) {
+		t.Fatal("expected compact transfers at flash limit")
+	}
 }
 
 func TestThreadResidentLatency(t *testing.T) {
@@ -674,7 +713,7 @@ func checkThreadSharedFrames(t *testing.T, fast bool) {
 	// Leave room for private stacks but not the exchanged frame area.
 	dev := out.Map.Target
 	dev.XDATABytes = out.Map.Placement.ExternalEnd - len(s.Slots)*s.SharedBytes
-	fallback, err := CompileFilesWithOptions([]string{path}, nil, nil, Options{Target: dev, Threads: 3, FastSwitch: fast})
+	fallback, err := CompileFilesWithOptions(threadSources(fast, path), nil, nil, Options{Target: dev, Threads: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,7 +845,7 @@ func TestThreadBusyBee(t *testing.T) {
 func TestThreadFrameLatency(t *testing.T) {
 	testSwitchModes(t, func(t *testing.T, fast bool) {
 		dev, _ := target.Parse("efm8bb31f64g")
-		out, err := CompileFilesWithOptions([]string{"../../benchmarks/threads/digits.c"}, nil, nil, Options{Target: dev, Threads: 2, FastSwitch: fast})
+		out, err := CompileFilesWithOptions(threadSources(fast, "../../benchmarks/threads/digits.c"), nil, nil, Options{Target: dev, Threads: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -878,13 +917,13 @@ func TestSchedulerVolatileBytes(t *testing.T) {
 func TestThreadImageCache(t *testing.T) {
 	dev, _ := target.Parse("efm8sb10f8g")
 	opts := Options{Target: dev, Threads: 2}
-	units, err := preprocess([]string{"../../benchmarks/threads/sb1.c"}, nil, append(dev.Defines(), opts.threadDefines()...), nil)
+	units, err := preprocess(threadSources(true, "../../benchmarks/threads/sb1.c"), nil, append(dev.Defines(), opts.threadDefines()...), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cache := buildCache{dir: t.TempDir()}
-	for _, fast := range []bool{false, true} {
-		opts.FastSwitch = fast
+	for _, level := range []int{0, 2} {
+		opts.SpeedLimit = &level
 		var cold Output
 		for _, warm := range []bool{false, true} {
 			opts.Stats = new(BuildStats)
@@ -893,7 +932,7 @@ func TestThreadImageCache(t *testing.T) {
 				t.Fatal(err)
 			}
 			if (opts.Stats.candidates.Load() == 0) != warm || got.Map.Scheduler == nil {
-				t.Fatalf("fast=%t warm=%t candidates=%d scheduler=%v", fast, warm, opts.Stats.candidates.Load(), got.Map.Scheduler)
+				t.Fatalf("speed=%d warm=%t candidates=%d scheduler=%v", level, warm, opts.Stats.candidates.Load(), got.Map.Scheduler)
 			}
 			if warm {
 				compareArtifacts(t, got, cold)

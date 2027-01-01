@@ -82,11 +82,23 @@ func (s *Scheduler) add(root string, path []string, depth, base, end int) {
 	s.Slots = append(s.Slots, ThreadSlot{Root: root, Path: path, Bytes: 1 + depth + switchBytes, FrameBase: base, FrameEnd: end, CallBytes: depth})
 }
 
+// The dispatcher is shared by the tick interrupt and voluntary yields.
+// Only a function-level hint can spend flash on this shared code.
+func hotTickIndex(p *ir.Program) int {
+	for j := range p.Funcs {
+		if f := &p.Funcs[j]; f.Name == p.TickHandler && f.Hot >= 2 {
+			return j
+		}
+	}
+	return -1
+}
+
 // A tick enters with the hardware PC and the firmware wrapper's full
 // save. A voluntary LCALL supplies the same PC pair. RETI consumes only
 // the trampoline address, restoring hardware paging before we read it.
 func emitScheduler(a *Asm, m Map, p *ir.Program) {
 	s := m.Scheduler
+	unroll := hotTickIndex(p) >= 0
 	const ea = 0xaf
 	const sp = 0x81
 	base := max(m.RAM, m.StackBase)
@@ -201,7 +213,9 @@ func emitScheduler(a *Asm, m Map, p *ir.Program) {
 		}
 		a.emit(opMOVRI, 0, s.Remaining-s.SharedBytes)
 		group := 1
-		if p.FastSwitch {
+		// A loop costs four bytes for the count and DJNZ. A second
+		// straight-line transfer costs four bytes, or five for exchange.
+		if unroll || s.SharedBytes == 2 && !s.Exchange {
 			group = min(4, s.SharedBytes)
 		}
 		count := (s.SharedBytes + group - 1) / group
@@ -228,7 +242,7 @@ func emitScheduler(a *Asm, m Map, p *ir.Program) {
 	// clears carry, so RRC gives ceil(n/2) and C=0 for odd lengths.
 	copyStack := func(label string, save bool) {
 		a.emit(opMOVRI, 0, base)
-		if p.FastSwitch {
+		if unroll {
 			if !save {
 				a.emit(opMOVAR, 1)
 			}
@@ -238,7 +252,7 @@ func emitScheduler(a *Asm, m Map, p *ir.Program) {
 			a.jump(opJNC, label+".last")
 		}
 		a.Label(label)
-		if p.FastSwitch {
+		if unroll {
 			a.emit(opINCDPTR)
 			transfer(save)
 			a.Label(label + ".last")
@@ -314,7 +328,7 @@ func emitScheduler(a *Asm, m Map, p *ir.Program) {
 		copyFrame("@save.frame", true)
 		a.emit(opMOVAD, sp)
 		a.emit(opADDI, (257-base)&255)
-		if !p.FastSwitch {
+		if !unroll {
 			a.emit(opMOVRA, 1)
 		}
 		a.emit(opMOVXAtDPTRA)

@@ -93,7 +93,7 @@ its timing and flash budget.
 | Attribute | Additional choices the compiler tries |
 | --- | --- |
 | `[[djnz51::hot(1)]]` | Expand constant shifts, including the short rotate sequence for a 16-bit right shift narrowed to a byte. |
-| `[[djnz51::hot(2)]]` or `[[djnz51::hot]]` | Also inline straight-line leaf calls, keep shared arithmetic and repeated code local, and prioritize the marked accesses for direct RAM and registers. |
+| `[[djnz51::hot(2)]]` or `[[djnz51::hot]]` | Also inline straight-line leaf calls, keep shared arithmetic and repeated code local, prioritize the marked accesses for direct RAM and registers, and unroll context transfers for a [hot scheduler tick handler](threads.md#supplying-the-tick). |
 | `[[djnz51::hot(3)]]` | Also unroll eligible counted loops with a private integer counter and a proven count of 2 through 256 iterations on the path that completes the loop. |
 
 The highest level on any declaration of a function wins across translation

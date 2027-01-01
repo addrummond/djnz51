@@ -27,11 +27,8 @@ before using the handle. A larger pool reserves more RAM even when slots
 are idle. The compiler keeps stacks in internal RAM when all slots fit.
 Otherwise it swaps suspended stacks to XDATA. Check the [memory map](#reading-the-map) after resizing it.
 
-| Option | Meaning |
-| --- | --- |
-| `-max-threads N` | 2 to 16 slots, subject to available DATA, stack, XDATA and flash. Zero disables threading by default. |
-| `-fast-switch` | Unroll stack transfers in pairs and fixed frame transfers in groups of up to four. Uses extra flash. See [simulated timings](development/threads.md#timing-probes). |
-
+Use `-max-threads N` for 2 to 16 slots, subject to available DATA,
+stack, XDATA and flash. Zero disables threading by default.
 Threaded builds define `__DJNZ51_THREADS` with the slot count.
 Ordinary builds define `__STDC_NO_THREADS__` and have no scheduler,
 worker frames, timer setup or stack images.
@@ -214,6 +211,14 @@ The switch takes place after the handler body returns.
     djnz51_scheduler_tick();
 }
 ```
+
+If switching time matters, add `[[djnz51::hot]] void tick(void);` before
+the interrupt definition above. Put the hint on a separate declaration
+because the definition already carries the interrupt attribute. At hot
+level 2 or higher the compiler can spend flash on larger copy loops for
+both preemption and voluntary yields. It retries with compact loops if
+the image exceeds flash. Use `-speed=0` to compare
+[simulated timings](development/threads.md#timing-probes) without hints.
 
 Startup initializes main and the slot pool before entering main. Create
 workers before enabling interrupts if they must wait for initialization.

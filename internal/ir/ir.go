@@ -136,7 +136,6 @@ type Program struct {
 	ThreadRoots      []string
 	SwapThreadFrames bool `json:",omitempty"` // Backend-only overlay of private thread call graphs.
 	TickHandler      string
-	FastSwitch       bool `json:",omitempty"`
 	Quantum, TickHz  int
 	Interrupts       map[int]string // Vector number to handler name.
 	IRQPriorities    map[int]int    `json:",omitempty"` // Missing vectors have priority zero.

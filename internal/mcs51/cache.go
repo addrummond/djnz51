@@ -130,7 +130,7 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 		}
 		units = append(slices.Clip(units), runtime)
 	}
-	if opts.Threads != 0 || opts.FastSwitch {
+	if opts.Threads != 0 {
 		runtime, err := opts.threadRuntime()
 		if err != nil {
 			return Output{}, err
@@ -189,7 +189,6 @@ func (c buildCache) measureWith(units []ir.Unit, opts Options, memo *searchMemo)
 	if opts.Semihosting != 0 {
 		pruneSemihost(p)
 	}
-	p.FastSwitch = opts.FastSwitch
 	if opts.Threads != 0 && p.TickHandler == "" {
 		return Output{}, fmt.Errorf("missing firmware scheduler tick interrupt")
 	}
