@@ -36,6 +36,7 @@ input{font:var(--mono);width:86px}
 .lines{min-width:100%;width:max-content;font:var(--mono);padding-bottom:40px}
 .line,.labels{display:grid;gap:0}
 .left .line,.left .labels{grid-template-columns:58px 55px 1fr}
+.left .line>span:not(.code){-webkit-user-select:none;user-select:none}
 .right{--addr:72px;container-type:inline-size}
 .debugging .right{--addr:80px}
 .right .labels{grid-template-columns:var(--addr) 96px 1fr auto}
@@ -978,6 +979,8 @@ function openFile(f){
   tag(row,'',n);tag(row,'cost',cost||'').title=cost?title:'';
   row.style.setProperty('--cost',Math.min(100,cost*4)+'%');
   const text=tag(row,'code');
+  // Keep blank source lines in multiline selections.
+  if(!s)text.append(document.createElement('br'));
   const notes=remarks.get(key(f,n));
   if(notes){
    const eliminated=!hits.length&&!entry&&notes.every(note=>note.Kind==='Branch removed');

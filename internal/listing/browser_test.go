@@ -29,7 +29,7 @@ func TestOfflineDebugger(t *testing.T) {
 	}
 	dir := t.TempDir()
 	input := filepath.Join(dir, "tick.c")
-	const src = "volatile unsigned char tick;\nvoid main(void) {\n for (;;) {\n  tick++;\n }\n}\n"
+	const src = "volatile unsigned char tick;\n\nvoid main(void) {\n for (;;) {\n  tick++;\n }\n}\n"
 	if err := os.WriteFile(input, []byte(src), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +48,13 @@ func TestOfflineDebugger(t *testing.T) {
  const assert=(ok,why)=>{if(!ok)throw Error(why)};
  const click=id=>el(id).click();
  try{
+  const range=document.createRange(),selection=getSelection();
+  range.setStart(el('s1').querySelector('.code'),0);
+  range.setEndAfter(el('s5').querySelector('.code'));
+  selection.removeAllRanges();
+  selection.addRange(range);
+  assert(selection.toString()==='volatile unsigned char tick;\n\nvoid main(void) {\n for (;;) {\n  tick++;','source selection '+JSON.stringify(selection.toString()));
+  selection.removeAllRanges();
   await el('simulate').onclick();
   assert(!el('debug').hidden,el('status').textContent);
   const loop=document.querySelector('#asm .branch.loop.bottom');
@@ -68,7 +75,7 @@ func TestOfflineDebugger(t *testing.T) {
   inspectAt('A7');el('value').value='0F';click('write');
   assert(inspectAt('99').includes('P0DRV'),'page F');
   inspectAt('A7');el('value').value='00';click('write');
-  el('s2').firstChild.click();
+  el('s3').firstChild.click();
   click('run');
   assert(el('state').textContent==='Breakpoint' && djnz51Debug('state').pc===byName.get('main').PC,'source breakpoint');
   const address=document.querySelector('.executing.stopped').firstChild;
