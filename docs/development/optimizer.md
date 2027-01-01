@@ -93,6 +93,17 @@ before rounding, apart from gradual underflow. If the program uses only
 products and quotients, specialization drops the left-shift loop used
 by addition and integer conversions.
 
+## Reset and RAM initialization
+
+Reset falls through to startup when the image has no interrupt vectors
+or trial placement gap. [RAM initialization](../../internal/mcs51/storage.go)
+uses a single loop on EFM8 when the two clear counts fit in eight bits
+and the larger is at most 125% of the smaller. R0 counts down through
+internal RAM while DPTR advances through on-chip XDATA. The shorter
+range can therefore include unused RAM up to the longer count. The loop
+stays within allocatable RAM. Classic targets keep separate loops to
+avoid extra writes on an external bus.
+
 ## Register banks and DATA placement
 
 The [bank pass](../../internal/mcs51/bankuse.go) examines the selected
@@ -222,6 +233,15 @@ depth depends on final RAM placement have no fixed size at this stage.
 
 ## Right shifts
 
+For a logical word shift by four, the low byte of the result combines
+two nibbles. The selector uses XOR and a mask to replace the low nibble
+of the low input byte with the low nibble of the high byte, then swaps
+nibbles. A two-bit logical shift can use two straight-line rotate chains.
+For a word `x` and byte `h`, the expression
+`(x >> 1) | ((unsigned)h << 15)` can rotate bit zero of `h` into carry
+and then through the two bytes of `x`. This changes the order of reads,
+so the selector requires nonvolatile direct storage.
+
 When only the low result byte is live and a constant right shift leaves
 fewer than eight bits, the [shift selector](../../internal/mcs51/demand.go)
 reads just the highest source byte. For example, converting a 16-bit
@@ -237,6 +257,10 @@ nonnegative operands to choose a smaller sequence. A constant power of
 two turns remainder into a mask. If the dividend is below twice the
 minimum divisor, a single subtraction and a borrow test suffice.
 Ordinary byte operands can use the one-byte `DIV AB` instruction.
+This also works on the magnitude of a signed word in −255…255 with a
+positive byte divisor. For example, the difference of two unsigned bytes
+fits this range after integer promotion. Negating the result for negative
+inputs implements truncation toward zero and preserves zero remainders.
 
 For a wider nonnegative dividend divided by a literal power of two,
 the selector skips whole low bytes and shifts the remaining bytes right.

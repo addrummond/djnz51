@@ -248,6 +248,9 @@ func match(f ir.Func, code []ir.Inst, pc int, leaf bool, volatile map[string]boo
 			return nil
 		}
 	}
+	if emit := shiftInBit(f, expr, last, volatile); emit != nil {
+		return emit
+	}
 	if emit := wordImmediate(f, expr, last, volatile, pc); emit != nil {
 		return emit
 	}

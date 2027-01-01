@@ -529,7 +529,10 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 		}
 		a.Org(0)
 	}
-	a.jump(opLJMP, "@start")
+	// Reset can fall through unless vectors or trial placement separate it from startup.
+	if trial || len(m.Interrupts) != 0 {
+		a.jump(opLJMP, "@start")
+	}
 	for _, irq := range m.Interrupts {
 		if !trial {
 			tables = a.fillVectorGap(tables, irq.Address-pc)
@@ -547,7 +550,7 @@ func (memo *searchMemo) emitBanked(p *ir.Program, trial bool, fixed map[string]s
 	}
 	a.Label("@start")
 	a.emit(opMOVDI, 0x81, max(m.RAM, m.StackBase)-1)
-	initialize(&a, m.Placement)
+	initialize(&a, m.Placement, m.Device())
 	initializeValues(&a, m.Placement, p.Initial, false)
 	initializeAddresses(&a, m, p.Addresses)
 	if s := m.Scheduler; s != nil {

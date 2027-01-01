@@ -374,6 +374,24 @@ func emitShift(a *Asm, here string, op ir.Operation, d, x, y, n, w, count int, s
 		}
 		return
 	}
+	// Combine the adjoining nibbles before swapping. The exclusive OR
+	// selects the low nibble of the high byte and the high nibble of
+	// the low byte without a scratch register or a counted loop.
+	if right && !signed && n == 2 && count == 4 && d != x+1 {
+		a.emit(opMOVAD, x)
+		a.emit(opXRL, x+1)
+		a.emit(opANLI, 15)
+		a.emit(opXRL, x)
+		a.emit(opSWAP_A)
+		a.emit(opMOVDA, d)
+		if w == 2 {
+			a.emit(opMOVAD, x+1)
+			a.emit(opSWAP_A)
+			a.emit(opANLI, 15)
+			a.emit(opMOVDA, d+1)
+		}
+		return
+	}
 	// For unsigned shifts one bit short of a byte boundary, walk
 	// backwards through the surviving lanes. Carry transfers the high
 	// (low for left shifts) bit from the neighboring byte.
@@ -441,6 +459,12 @@ func emitShift(a *Asm, here string, op ir.Operation, d, x, y, n, w, count int, s
 		shiftMasked(a, shift, mask)
 		a.emit(opMOVDA, d)
 		return
+	}
+	// Two logical word steps avoid setting up R0 and copying the
+	// source into a loop counter's working area. Keep overlapping
+	// partial moves on the ordinary low-to-high copy path.
+	if right && !signed && n == 2 && count == 2 && d != x-1 {
+		unroll = true
 	}
 	if unroll && count > 1 {
 		// Propagate carry through every lane until the last iteration.

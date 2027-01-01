@@ -54,7 +54,7 @@ func TestEvaluateMixedMachine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(out.Image) != 14 {
+		if len(out.Image) != 11 {
 			t.Fatalf("unexpected update: %s", out.Listing)
 		}
 		for _, image := range []Output{base, out} {
