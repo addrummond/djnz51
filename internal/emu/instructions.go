@@ -112,9 +112,11 @@ func (c *CPU) execute(op byte) {
 		c.SetDirect(acc, a<<1|cy)
 	case 0x10, 0x20, 0x30: // JBC, JB, JNB
 		bit := c.fetch()
-		set := c.bit(bit)
+		addr, mask := bitAddress(bit), byte(1<<(bit&7))
+		v := c.Direct(addr)
+		set := v&mask != 0
 		if op == 0x10 && set {
-			c.setBit(bit, false)
+			c.SetDirect(addr, v&^mask)
 		}
 		c.branch(set != (op == 0x30))
 	case 0x40, 0x50, 0x60, 0x70, 0x80: // JC, JNC, JZ, JNZ, SJMP
@@ -169,9 +171,12 @@ func (c *CPU) execute(op byte) {
 		c.SetDirect(breg, byte(product>>8))
 		c.flag(carry, false)
 		c.flag(overflow, product > 255)
-	case 0xb2, 0xc2, 0xd2: // CPL, CLR, SETB bit
+	case 0xb2: // CPL bit
 		bit := c.fetch()
-		c.setBit(bit, op == 0xd2 || op == 0xb2 && !c.bit(bit))
+		addr := bitAddress(bit)
+		c.SetDirect(addr, c.Direct(addr)^(1<<(bit&7)))
+	case 0xc2, 0xd2: // CLR, SETB bit
+		c.setBit(c.fetch(), op == 0xd2)
 	case 0xb3, 0xc3, 0xd3: // CPL, CLR, SETB C
 		c.flag(carry, op == 0xd3 || op == 0xb3 && cy == 0)
 	case 0xc0: // PUSH direct increments SP before reading the operand.

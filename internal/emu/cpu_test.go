@@ -364,3 +364,45 @@ func TestIndexedWrap(t *testing.T) {
 		}
 	}
 }
+
+type bitAccessBus struct {
+	sample byte
+	reads  int
+	writes []byte
+}
+
+func (b *bitAccessBus) ReadSFR(addr, value byte) byte {
+	if addr == 0x88 {
+		b.reads++
+		return b.sample
+	}
+	return value
+}
+
+func (b *bitAccessBus) WriteSFR(addr, old, value byte) {
+	if addr == 0x88 {
+		b.writes = append(b.writes, value)
+	}
+}
+
+func TestBitReadModifyWrite(t *testing.T) {
+	for _, tc := range []struct {
+		op, sample byte
+		writes     []byte
+		pc         uint16
+	}{
+		{0xb2, 0xaa, []byte{0xab}, 2},
+		{0xb2, 0xab, []byte{0xaa}, 2},
+		{0x10, 0xab, []byte{0xaa}, 5},
+		{0x10, 0xaa, nil, 3},
+	} {
+		bus := &bitAccessBus{sample: tc.sample}
+		c := CPU{Bus: bus}
+		c.Reset()
+		c.Code[0], c.Code[1], c.Code[2] = tc.op, 0x88, 2
+		steps(t, &c, 1)
+		if bus.reads != 1 || !slices.Equal(bus.writes, tc.writes) || c.PC != tc.pc {
+			t.Errorf("opcode %02x sample %02x: reads=%d writes=%x PC=%d, want 1, %x, %d", tc.op, tc.sample, bus.reads, bus.writes, c.PC, tc.writes, tc.pc)
+		}
+	}
+}

@@ -304,6 +304,10 @@ test name with `-count=1 -run` in the owning package.
   processes. [Diagnostic tests](../../cmd/djnz51/robust_diagnostics_test.go)
   pair invalid inputs with successful recompilation. Add small malformed
   examples to `FuzzParserRecovery` for continuous mutation.
+* [Volatile trace tests](../../internal/mcs51/volatile_trace_test.go) supply
+  a fresh sample on each register read. Compare the ordered reads, writes
+  and expression result for both byte-only and bit-addressable registers.
+  Keep additional reads sequenced so the expected trace is unambiguous.
 * In [the peephole harness](../../internal/mcs51/robust_machine_test.go),
   add the original sequence, a barrier that blocks the rewrite, and a
   hand-calculated result. Identify the common exit by label and compare
