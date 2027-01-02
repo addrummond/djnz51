@@ -1,3 +1,5 @@
 test/**
 .vscode-test/**
 *.vsix
+**/*.d.ts
+**/*.js.map

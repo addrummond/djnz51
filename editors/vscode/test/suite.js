@@ -1,10 +1,24 @@
 const v = require('vscode')
+const path = require('node:path')
 const assert = require('node:assert/strict')
 
 function diagnostics(uri, expected) {
-  return new Promise((resolve,reject)=>{
+  return new Promise((resolve, reject) => {
     const sub = v.languages.onDidChangeDiagnostics(check)
-    const timer = setTimeout(()=>finish(Error(JSON.stringify(v.languages.getDiagnostics(uri)))),15000)
+    const timer = setTimeout(
+      () =>
+        finish(
+          Error(
+            'Expected ' +
+              (expected || 'no djnz51 diagnostics') +
+              ' in ' +
+              uri.toString() +
+              ' but got ' +
+              JSON.stringify(v.languages.getDiagnostics(uri)),
+          ),
+        ),
+      15000,
+    )
     function finish(error) {
       clearTimeout(timer)
       sub.dispose()
@@ -12,98 +26,141 @@ function diagnostics(uri, expected) {
       else resolve()
     }
     function check() {
-      const ds = v.languages.getDiagnostics(uri).filter(d=>d.source==='djnz51')
-      if (expected ? ds.some(d=>d.message.includes(expected)) : !ds.length) finish()
+      const ds = v.languages.getDiagnostics(uri).filter((d) => d.source === 'djnz51')
+      if (expected ? ds.some((d) => d.message.includes(expected)) : !ds.length) finish()
     }
     check()
   })
 }
-async function replace(doc,text) {
+async function replace(doc, text) {
   const edit = new v.WorkspaceEdit()
-  edit.replace(doc.uri,new v.Range(doc.positionAt(0),doc.positionAt(doc.getText().length)),text)
+  edit.replace(doc.uri, new v.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), text)
   assert(await v.workspace.applyEdit(edit))
   assert(doc.isDirty)
 }
 exports.run = async () => {
-  const open = name=>v.workspace.openTextDocument(v.Uri.joinPath(v.workspace.workspaceFolders[0].uri,name))
+  const open = (name) =>
+    v.workspace.openTextDocument(v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, name))
   const doc = await open('main.c')
   await v.window.showTextDocument(doc)
   const extension = v.extensions.getExtension('djnz51-local.djnz51')
   assert(extension)
+  if (process.env.VSIX) {
+    const installRoot = v.workspace.workspaceFolders[0].uri.fsPath + '-extensions'
+    assert.equal(path.dirname(extension.extensionPath), installRoot)
+  }
   assert.deepEqual(extension.packageJSON.activationEvents, ['workspaceContains:djnz51.toml'])
-  if (process.env.MODE==='plain') {
+  if (process.env.MODE === 'plain') {
     assert(!extension.isActive)
     console.log('djnz51 inactive in unrelated C workspace')
     return
   }
   const good = doc.getText()
-  await replace(doc,good.replace('VALUE','missing_value'))
-  await diagnostics(doc.uri,'invalid expression')
+  await replace(doc, good.replace('VALUE', 'missing_value'))
+  await diagnostics(doc.uri, 'invalid expression')
   assert(extension.isActive)
-  await replace(doc,good+'\n')
-  await diagnostics(doc.uri,null)
+  await replace(doc, good + '\n')
+  await diagnostics(doc.uri, null)
   const header = await open('value.h')
   const original = header.getText()
-  await replace(header,original.replace('VALUE','OTHER'))
-  await diagnostics(doc.uri,'invalid expression')
-  await replace(header,original+'\n')
-  await diagnostics(doc.uri,null)
-  const defs = await v.commands.executeCommand('vscode.executeDefinitionProvider',doc.uri,doc.positionAt(good.indexOf('consume')))
-  const implementation = defs.find(d=>(d.uri||d.targetUri).path.endsWith('/device.c'))
+  await replace(header, original.replace('VALUE', 'OTHER'))
+  await diagnostics(doc.uri, 'invalid expression')
+  await replace(header, original + '\n')
+  await diagnostics(doc.uri, null)
+  const defs = await v.commands.executeCommand(
+    'vscode.executeDefinitionProvider',
+    doc.uri,
+    doc.positionAt(good.indexOf('consume')),
+  )
+  const implementation = defs.find((d) => (d.uri || d.targetUri).path.endsWith('/device.c'))
   assert(implementation)
-  const sourceDoc = await v.workspace.openTextDocument(implementation.uri || implementation.targetUri)
-  assert.match(sourceDoc.lineAt((implementation.range || implementation.targetSelectionRange).start.line).text,/void consume.*\{/)
-  const macro = await v.commands.executeCommand('vscode.executeDefinitionProvider',doc.uri,doc.positionAt(good.indexOf('VALUE')))
-  assert(macro.some(d=>(d.uri||d.targetUri).toString()===header.uri.toString()))
-  const symbols = await v.commands.executeCommand('vscode.executeDocumentSymbolProvider',doc.uri)
-  assert(symbols.some(s=>s.name==='main'))
+  const sourceDoc = await v.workspace.openTextDocument(
+    implementation.uri || implementation.targetUri,
+  )
+  assert.match(
+    sourceDoc.lineAt((implementation.range || implementation.targetSelectionRange).start.line).text,
+    /void consume.*\{/,
+  )
+  const macro = await v.commands.executeCommand(
+    'vscode.executeDefinitionProvider',
+    doc.uri,
+    doc.positionAt(good.indexOf('VALUE')),
+  )
+  assert(macro.some((d) => (d.uri || d.targetUri).toString() === header.uri.toString()))
+  const symbols = await v.commands.executeCommand('vscode.executeDocumentSymbolProvider', doc.uri)
+  assert(symbols.some((s) => s.name === 'main'))
   async function provider(command, source, needle, advance = 0) {
-    await replace(doc,source)
+    await replace(doc, source)
     const index = source.lastIndexOf(needle)
     assert(index >= 0)
-    return v.commands.executeCommand('vscode.execute'+command+'Provider',doc.uri,doc.positionAt(index+advance))
+    return v.commands.executeCommand(
+      'vscode.execute' + command + 'Provider',
+      doc.uri,
+      doc.positionAt(index + advance),
+    )
   }
-  const program = '#include <stdio.h>\n#include <stdint.h>\nuint16_t ticks;\nvoid main(void) { printf("ok"); }\n'
-  const printf = await provider('Definition',program,'printf')
-  const target = printf.find(d=>(d.uri||d.targetUri).scheme==='file')
+  const program =
+    '#include <stdio.h>\n#include <stdint.h>\nuint16_t ticks;\nvoid main(void) { printf("ok"); }\n'
+  const printf = await provider('Definition', program, 'printf')
+  const target = printf.find((d) => (d.uri || d.targetUri).scheme === 'file')
   assert(target)
-  assert.match((target.uri||target.targetUri).path,/\/djnz51-lsp\/headers\/[0-9a-f]{64}\//)
-  const embedded = await v.workspace.openTextDocument(target.uri||target.targetUri)
-  assert.notEqual(embedded.uri.toString(),doc.uri.toString())
-  assert.match(embedded.lineAt((target.range||target.targetSelectionRange).start.line).text,/\bprintf\b/)
-  const hover = await provider('Hover',program+'\n','ticks')
+  assert.match((target.uri || target.targetUri).path, /\/djnz51-lsp\/headers\/[0-9a-f]{64}\//)
+  const embedded = await v.workspace.openTextDocument(target.uri || target.targetUri)
+  assert.notEqual(embedded.uri.toString(), doc.uri.toString())
+  assert.match(
+    embedded.lineAt((target.range || target.targetSelectionRange).start.line).text,
+    /\bprintf\b/,
+  )
+  const hover = await provider('Hover', program + '\n', 'ticks')
   function plain(hovers) {
-    return hovers.flatMap(h=>h.contents.map(c=>c.value||c)).join(' ').replaceAll('\\','').replaceAll('&nbsp;',' ')
+    return hovers
+      .flatMap((h) => h.contents.map((c) => c.value || c))
+      .join(' ')
+      .replaceAll('\\', '')
+      .replaceAll('&nbsp;', ' ')
   }
-  assert.match(plain(hover),/unsigned int ticks[\s\S]*16-bit/)
+  assert.match(plain(hover), /unsigned int ticks[\s\S]*16-bit/)
   const device = '#include <device.h>\nvoid main(void) { TMR2CN0 = 0; }\n'
-  assert.match(plain(await provider('Hover',device,'TMR2CN0')),/SFR 0xC8/)
-  const bit = device.replace('TMR2CN0','TMR2CN0_TR2')
-  assert.match(plain(await provider('Hover',bit,'TMR2CN0_TR2')),/TMR2CN0 .*bit 2.*0x04/)
-  const call = 'int inner(int x,int y);\nint outer(int first,int second);\nvoid main(void){outer(inner(1,2),'
-  const help = await provider('SignatureHelp',call,',',1)
-  assert.match(help.signatures[help.activeSignature||0].label,/outer/)
-  assert.equal(help.signatures[help.activeSignature||0].activeParameter ?? help.activeParameter,1)
+  assert.match(plain(await provider('Hover', device, 'TMR2CN0')), /SFR 0xC8/)
+  const bit = device.replace('TMR2CN0', 'TMR2CN0_TR2')
+  assert.match(plain(await provider('Hover', bit, 'TMR2CN0_TR2')), /TMR2CN0 .*bit 2.*0x04/)
+  const call =
+    'int inner(int x,int y);\nint outer(int first,int second);\nvoid main(void){outer(inner(1,2),'
+  const help = await provider('SignatureHelp', call, ',', 1)
+  assert.match(help.signatures[help.activeSignature || 0].label, /outer/)
+  assert.equal(
+    help.signatures[help.activeSignature || 0].activeParameter ?? help.activeParameter,
+    1,
+  )
   const prefix = 'TMR2CN0_'
-  const list = await provider('CompletionItem','#include <device.h>\nvoid main(void){'+prefix,prefix,prefix.length)
-  const labels = result => result.items.map(i=>i.label.label||i.label)
-  for (const name of ['TMR2CN0_TR2','TMR2CN0_TF2H']) assert(labels(list).includes(name))
-  const testPart = '#include <device.h>\n#ifdef __EFM8BB3__\n#error confirmed_BB3\n#else\n#error confirmed_SB1\n#endif\n'
-  const config = v.Uri.joinPath(v.workspace.workspaceFolders[0].uri,'djnz51.toml')
-  for (const [part, wanted, wrong] of [['BB3','TMR4CN0','PMU0CF'],['SB1','PMU0CF','TMR4CN0']]) {
+  const list = await provider(
+    'CompletionItem',
+    '#include <device.h>\nvoid main(void){' + prefix,
+    prefix,
+    prefix.length,
+  )
+  const labels = (result) => result.items.map((i) => i.label.label || i.label)
+  for (const name of ['TMR2CN0_TR2', 'TMR2CN0_TF2H']) assert(labels(list).includes(name))
+  const testPart =
+    '#include <device.h>\n#ifdef __EFM8BB3__\n#error confirmed_BB3\n#else\n#error confirmed_SB1\n#endif\n'
+  const config = v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, 'djnz51.toml')
+  for (const [part, wanted, wrong] of [
+    ['BB3', 'TMR4CN0', 'PMU0CF'],
+    ['SB1', 'PMU0CF', 'TMR4CN0'],
+  ]) {
     if (part === 'BB3') {
-      await replace(doc,testPart)
+      await replace(doc, testPart)
     } else {
-      await replace(doc,testPart+'\n')
-      await diagnostics(doc.uri,'confirmed_BB3')
+      await replace(doc, testPart + '\n')
+      await diagnostics(doc.uri, 'confirmed_BB3')
       // A watched configuration change alone must update this dirty document.
       await v.workspace.fs.writeFile(config, Buffer.from('target="efm8sb1"\nsources=["main.c"]\n'))
     }
-    await diagnostics(doc.uri,'confirmed_'+part)
-    const source = '#include <device.h>\nvoid main(void){ }\n// '+part
-    const all = labels(await provider('CompletionItem',source,'{',1))
-    assert(all.includes(wanted),wanted)
-    assert(!all.includes(wrong),wrong)
+    await diagnostics(doc.uri, 'confirmed_' + part)
+    const source = '#include <device.h>\nvoid main(void){ }\n// ' + part
+    const all = labels(await provider('CompletionItem', source, '{', 1))
+    assert(all.includes(wanted), wanted)
+    assert(!all.includes(wrong), wrong)
   }
   console.log('djnz51 diagnostics, dirty header, providers and watched target switch passed')
   await v.window.showTextDocument(header)

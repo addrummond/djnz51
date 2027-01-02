@@ -3,14 +3,47 @@
   "publisher": "djnz51-local",
   "version": "0.1.0",
   "description": "C language support for djnz51 projects",
-  "engines": {"vscode":"^1.96.0"},
+  "engines": {
+    "vscode": "^1.96.0"
+  },
   "main": "./extension.js",
-  "activationEvents": ["workspaceContains:djnz51.toml"],
-  "capabilities": {"untrustedWorkspaces":{"supported":false}},
-  "contributes": {"configuration":{"title":"djnz51","properties":{
-    "djnz51.serverPath":{"type":"string","default":"djnz51-lsp","scope":"machine","description":"Installed server on PATH or absolute executable path. Reload after changing."}
-  }}},
-  "dependencies":{"vscode-languageclient":"9.0.1"},
-  "devDependencies":{"@vscode/test-electron":"2.5.2","@vscode/vsce":"3.6.0"},
-  "scripts":{"package":"vsce package --allow-missing-repository","test":"node test/run.js"}
+  "activationEvents": [
+    "workspaceContains:djnz51.toml"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "djnz51",
+      "properties": {
+        "djnz51.serverPath": {
+          "type": "string",
+          "default": "djnz51-lsp",
+          "scope": "machine",
+          "description": "Installed server on PATH or absolute executable path. Reload after changing."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "4.1.1"
+  },
+  "scripts": {
+    "package": "vsce package",
+    "test": "node test/run.js"
+  },
+  "displayName": "djnz51 for C",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/addrummond/djnz51.git",
+    "directory": "editors/vscode"
+  }
 }
