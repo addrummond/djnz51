@@ -230,7 +230,7 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 				return err
 			}
 			row = len(p.trace.Lines)
-			p.trace.lines(clean, file, physical, lineNo, end+1, active)
+			p.trace.lines(clean, file, physical, lineNo, end+1, active, inBlockComment)
 		}
 		blanks := strings.Repeat("\n", end+2-physical)
 		p.line = lineNo
@@ -431,7 +431,7 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 				}
 				if p.trace != nil {
 					start := len(p.trace.Lines)
-					p.trace.lines(clean, file, index+2, index+2+delta, end+1, true)
+					p.trace.lines(clean, file, index+2, index+2+delta, end+1, true, inBlockComment)
 					if len(next) != len(cleaned) {
 						p.trace.escapedColumns(start, cleaned, len(offsets))
 					}

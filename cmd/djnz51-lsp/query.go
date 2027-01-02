@@ -6,7 +6,10 @@ import (
 	"errors"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/addrummond/djnz51/internal/parse"
 )
 
 func (*compiler) capabilities() object {
@@ -23,6 +26,8 @@ type cursor struct {
 	row, col int    // preprocessing row and one-based byte column
 	before   string // current physical line, up to the cursor
 	next     int    // first spelling starting at or after the cursor
+	quoted   bool
+	depth    int
 }
 
 func (v *view) containing(path string) *unit {
@@ -66,7 +71,8 @@ func (u *unit) cursor(path string, pos position) (cursor, bool) {
 	next := sort.Search(len(tokens), func(i int) bool {
 		return tokens[i].Row > row || tokens[i].Row == row && tokens[i].Col >= col+1
 	})
-	return cursor{u, path, row, col + 1, line[:col], next}, true
+	comment, quoted := u.trace.Context(row, col+1)
+	return cursor{unit: u, path: path, row: row, col: col + 1, before: line[:col], next: next, quoted: quoted}, !comment
 }
 func (q cursor) token(i int) string {
 	if i < 0 || i >= len(q.trace.Tokens) {
@@ -87,6 +93,12 @@ func (q cursor) macro(name string) *symbol {
 		}
 		if d.Undef {
 			return nil
+		}
+		switch d.Name {
+		case "__LINE__":
+			d.Body = strconv.Itoa(q.trace.Lines[q.row].Presumed)
+		case "__FILE__":
+			d.Body = strconv.Quote(q.trace.Lines[q.row].File)
 		}
 		return macroSymbol(d)
 	}
@@ -155,7 +167,12 @@ func (q cursor) reference(i int) *symbol {
 // For incomplete expressions, use the last complete checked binding. Skip
 // balanced subscripts and call arguments, never names from inside an index.
 func (q cursor) base(i int) *symbol {
+	if q.depth >= 128 {
+		return nil
+	}
+	q.depth++
 	for i >= 0 && (q.token(i) == "]" || q.token(i) == ")") {
+		right := i
 		close, open := q.token(i), "["
 		if close == ")" {
 			open = "("
@@ -171,6 +188,10 @@ func (q cursor) base(i int) *symbol {
 		}
 		if depth != 0 {
 			return nil
+		}
+		if close == ")" && !(parse.Token{Text: q.token(i)}).Identifier() {
+			// Parenthesized designator such as (*ptr).field, rather than a call.
+			return q.base(right - 1)
 		}
 	}
 	if i < 0 {
@@ -342,10 +363,16 @@ func (c *compiler) query(ctx context.Context, docs snapshot, method string, para
 	if method == "textDocument/definition" {
 		return q.definition(v, s), nil
 	}
-	if s == nil {
+	var detail string
+	if i >= 3 && q.token(i-3) == "djnz51" && q.token(i-2) == ":" && q.token(i-1) == ":" {
+		detail = attributes[name]
+	} else if s != nil {
+		detail = u.describe(s)
+	}
+	if detail == "" {
 		return nil, nil
 	}
-	hover := object{"contents": object{"kind": "plaintext", "value": u.describe(s)}}
+	hover := object{"contents": object{"kind": "plaintext", "value": detail}}
 	if i >= 0 {
 		_, hover["range"] = u.rangeOf(u.trace.Tokens[i])
 	}

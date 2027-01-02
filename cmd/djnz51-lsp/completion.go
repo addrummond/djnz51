@@ -16,8 +16,25 @@ func nameByte(b byte) bool {
 func isName(s string) bool { return s != "" && nameByte(s[0]) && (s[0] < '0' || s[0] > '9') }
 
 var embeddedHeaders = sync.OnceValue(cpp.Headers)
-var attributes = []string{"assert_handler", "code_at", "data", "extended_inline", "getchar", "hot", "idata", "interrupt", "max_depth", "private", "putchar", "sbit", "sfr", "xdata", "xdata_at"}
-var keywords = strings.Fields("auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Generic _Noreturn _Static_assert _Thread_local constexpr typeof __int24")
+var attributes = map[string]string{
+	"assert_handler":  "Define the assertion failure handler",
+	"code_at":         "Place a const object at a fixed CODE address",
+	"data":            "Place an object in directly addressed internal RAM",
+	"extended_inline": "Declare an extended inline function definition",
+	"getchar":         "Define the character input provider",
+	"hot":             "Prioritize a function, loop or block for speed",
+	"idata":           "Place an object in indirectly addressed internal RAM",
+	"interrupt":       "Define an interrupt handler for a vector and optional priority",
+	"max_depth":       "Set the maximum recursion depth from 1 to 256",
+	"private":         "Restrict a function to its physical source file",
+	"putchar":         "Define the character output provider",
+	"sbit":            "Declare a bit at an SFR address and bit index",
+	"sfr":             "Declare a special function register (SFR) at a byte address",
+	"xdata":           "Place an object in XDATA",
+	"xdata_at":        "Place an object at a fixed XDATA address",
+}
+
+var keywords = strings.Fields("auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Generic _Noreturn _Static_assert _Thread_local alignas alignof bool constexpr false nullptr static_assert thread_local true typeof typeof_unqual __float24 __int24")
 
 type completions map[string]object
 
@@ -81,8 +98,9 @@ func (q cursor) includeItems(docs snapshot, rest string) []object {
 	for _, base := range dirs {
 		folder := filepath.Join(base, dir)
 		for path := range docs {
-			if filepath.Dir(path) == folder {
-				add(filepath.Base(path), false)
+			if rel, err := filepath.Rel(folder, path); err == nil && filepath.IsLocal(rel) {
+				name, _, subdir := strings.Cut(filepath.ToSlash(rel), "/")
+				add(name, subdir)
 			}
 		}
 		entries, _ := os.ReadDir(folder)
@@ -105,6 +123,9 @@ func (q cursor) complete(docs snapshot) []object {
 			return q.includeItems(docs, strings.TrimSpace(rest))
 		}
 	}
+	if q.quoted {
+		return items.list()
+	}
 	start := len(q.before)
 	for start > 0 && nameByte(q.before[start-1]) {
 		start--
@@ -113,9 +134,23 @@ func (q cursor) complete(docs snapshot) []object {
 	matches := func(name string) bool { return strings.HasPrefix(name, prefix) }
 	left := strings.TrimSpace(q.before[:start])
 	if strings.HasSuffix(left, "djnz51::") {
-		for _, name := range attributes {
+		// An unfinished attribute can make the parser discard the enclosing
+		// function. Use the active delimiter tokens to filter file-only names.
+		depth := 0
+		for _, tok := range q.trace.Tokens[:q.next] {
+			switch tok.Text {
+			case "{":
+				depth++
+			case "}":
+				depth--
+			}
+		}
+		for name, detail := range attributes {
+			if depth > 0 && name != "hot" && name != "data" && name != "idata" && name != "xdata" && name != "xdata_at" {
+				continue
+			}
 			if matches(name) {
-				items.add(name, 14, "djnz51 attribute")
+				items.add(name, 14, detail)
 			}
 		}
 		return items.list()
@@ -161,16 +196,15 @@ func (q cursor) complete(docs snapshot) []object {
 		}
 	}
 	if !tag {
-		for _, d := range q.trace.Directives {
-			if d.Row >= q.row {
-				break
-			}
-			if d.Include != "" || !matches(d.Name) {
+		// The last directive for a name wins. An #undef exposes any
+		// underlying C declaration with that spelling.
+		seen := map[string]bool{}
+		for _, d := range slices.Backward(q.trace.Directives) {
+			if d.Row >= q.row || d.Include != "" || !matches(d.Name) || seen[d.Name] {
 				continue
 			}
-			if d.Undef {
-				delete(items, d.Name)
-			} else {
+			seen[d.Name] = true
+			if !d.Undef {
 				items.symbol(macroSymbol(d))
 			}
 		}

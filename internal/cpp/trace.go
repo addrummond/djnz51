@@ -30,9 +30,10 @@ type Trace struct {
 
 // Line records both names. Presumed names must never be used for disk access.
 type Line struct {
-	Path, File         string
-	Physical, Presumed int
-	Active             bool
+	Path, File              string
+	Physical, Presumed      int
+	Active                  bool
+	blockComment, continued bool
 }
 
 // Spelling identifies an original preprocessing token before macro expansion.
@@ -89,10 +90,46 @@ func Headers() []string {
 	return out
 }
 
-func (t *Trace) lines(path, file string, start, presumed, end int, active bool) {
+func (t *Trace) lines(path, file string, start, presumed, end int, active, blockComment bool) {
 	for n := start; n <= end; n++ {
-		t.Lines = append(t.Lines, Line{path, file, n, presumed + n - start, active})
+		t.Lines = append(t.Lines, Line{path, file, n, presumed + n - start, active, blockComment, n > start})
 	}
+}
+
+// Context classifies the cursor using the comment state from preprocessing.
+// Replay just the prefix of its logical line. The final sentinel is blanked
+// by stripComments if typing at this point would extend a comment.
+func (t *Trace) Context(row, col int) (comment, quoted bool) {
+	loc := t.Lines[row]
+	lines := t.Sources.Files[loc.Path]
+	first := row
+	for t.Lines[first].continued {
+		first--
+	}
+	prefix := lines[loc.Physical-1][:col-1]
+	if first != row {
+		var joined strings.Builder
+		for i := first; i < row; i++ {
+			line := lines[t.Lines[i].Physical-1]
+			joined.WriteString(strings.TrimSuffix(line, "\\"))
+		}
+		prefix = joined.String() + prefix
+	}
+	block := loc.blockComment
+	if !block && !strings.ContainsAny(prefix, "/\"'") {
+		return false, false
+	}
+	stripped := stripComments(prefix+"@", &block)
+	if stripped[len(stripped)-1] == ' ' {
+		return true, false
+	}
+	stripped = stripped[:len(stripped)-1]
+	for i := 0; i < len(stripped); i = tokenEnd(stripped, i) {
+		if _, literal, closed := literalTokenEnd(stripped, i); literal && !closed {
+			return false, true
+		}
+	}
+	return false, false
 }
 
 // Ask the same universal-character-name normalizer to map physical byte

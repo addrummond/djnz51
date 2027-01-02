@@ -220,3 +220,36 @@ func TestRepeatedPresumedLocation(t *testing.T) {
 		t.Fatal(ds)
 	}
 }
+
+func TestCompletionContexts(t *testing.T) {
+	f := newFixture(t)
+	prefix := "int visible;\n"
+	for _, tail := range []string{
+		"// vis§", "/* hello\n  vis§ */", "// hello\\\n vis§", "char *s=\"vis§\";", "char *s=\"§",
+	} {
+		f.items(prefix+tail, nil, []string{"visible", "int", "__DJNZ51__"})
+	}
+	f.items(prefix+"/* hello */ vis§", []string{"visible"}, nil)
+	f.items(prefix+"#define visible 1\n#undef visible\nvoid f(void){vis§", []string{"visible"}, nil)
+	f.set("nested/header.h", "")
+	f.items("#include \"nes§", []string{"nested/"}, nil)
+	f.items("void f(void){ [[djnz51::§", []string{"xdata", "data", "idata", "xdata_at"}, []string{"interrupt", "private"})
+	f.hover("[[djnz51::§sfr(0x80)]] volatile unsigned char r;", "SFR")
+	f.hover("__float24 thing;void f(void){§thing=0;}", "__float24 thing\n24-bit")
+	f.hover("#line 72 \"virtual.c\"\nint x=§__LINE__;", "72")
+	if result := f.ask("signatureHelp", "#define F(a,b) ((a)+(b))\nint n=F(1,§"); result == nil || result.(object)["activeParameter"] != 1 {
+		t.Fatal(result)
+	}
+}
+func TestNestedMemberRecovery(t *testing.T) {
+	f := newFixture(t)
+	pre := "struct Inner{long value;}; struct Outer{struct Inner field;};\nvoid f(struct Outer *p){"
+	for _, expr := range []string{"(*p).§", "(p)->§", "(p->field).§", "p->field.§"} {
+		if strings.Contains(expr, "field") {
+			f.items(pre+expr, []string{"value"}, []string{"field"})
+		} else {
+			f.items(pre+expr, []string{"field"}, []string{"value"})
+		}
+	}
+	f.hover(pre+"return p->field.§value;}", "long value")
+}

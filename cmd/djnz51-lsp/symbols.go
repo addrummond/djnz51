@@ -244,7 +244,9 @@ func macroSymbol(d cpp.Directive) *symbol {
 
 func (u *unit) describe(s *symbol) string {
 	var notes []string
-	if s.binding.Width > 0 {
+	if reg := s.binding.Register; reg != nil && reg.Bit {
+		notes = append(notes, "1-bit")
+	} else if s.binding.Width > 0 {
 		notes = append(notes, fmt.Sprintf("%d-bit", s.binding.Width*8))
 	}
 	if reg := s.binding.Register; reg != nil {
