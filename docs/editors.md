@@ -42,7 +42,7 @@ For a project with separate source and include directories you could use
 
 ```toml
 target = "efm8bb3"
-sources = ["src/main.c", "src/display.c"]
+source_globs = ["src/**/*.c"]
 includes = ["include", "board"]
 defines = ["DEBUG", "CLOCK_HZ=24500000UL"]
 stdout = "semihosting"
@@ -61,12 +61,18 @@ commands. The compiler continues to take its options on the command line.
 | Key | Meaning |
 | --- | --- |
 | `target` | Required in a configuration file. Use a part or alias from `djnz51 -list-targets`. |
-| `sources` | C translation units to check together for navigation. List files explicitly, without globs. Open C files are always analyzed. |
+| `sources` | Explicit C files in source order. Open C files are always analyzed. |
+| `source_globs` | Project-relative patterns for C files. Use `src/*.c` for one directory or `src/**/*.c` for that directory and all its subdirectories. |
 | `includes` | Ordered `-I` directories. Quoted includes search the source directory first. Compiler headers are the fallback. |
 | `defines` | Ordered `-D` strings, either `NAME` (value 1) or `NAME=value`. |
 | `max-threads` | Set to 2 through 16 for [threads](threads.md). Zero or absent disables threads. |
 | `recursion-stack` | XDATA bytes per recursive context. Defaults to zero. |
 | `stdout` | Omit for normal firmware output or select `"semihosting"` on EFM8 or `"c2d"` on SB1. |
+
+You can combine both lists. Explicit files come first, followed by each
+pattern's matches in alphabetical order. The first occurrence of a file
+wins. Use forward slashes in patterns. Unmatched patterns add no files.
+The server checks for new and deleted files on each analysis pass.
 
 Paths are relative to the TOML file. Unknown options and invalid values
 produce configuration diagnostics. The server searches up to the workspace

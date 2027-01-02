@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,19 +12,21 @@ import (
 	"github.com/addrummond/djnz51/internal/cpp"
 	"github.com/addrummond/djnz51/internal/ir"
 	"github.com/addrummond/djnz51/internal/target"
+	"github.com/bmatcuk/doublestar/v4"
 	"github.com/pelletier/go-toml/v2"
 )
 
 const configName = "djnz51.toml"
 
 type config struct {
-	Target    string   `toml:"target"`
-	Sources   []string `toml:"sources"`
-	Includes  []string `toml:"includes"`
-	Defines   []string `toml:"defines"`
-	Threads   int      `toml:"max-threads"`
-	Recursion int      `toml:"recursion-stack"`
-	Stdout    string   `toml:"stdout"`
+	Target      string   `toml:"target"`
+	Sources     []string `toml:"sources"`
+	SourceGlobs []string `toml:"source_globs"`
+	Includes    []string `toml:"includes"`
+	Defines     []string `toml:"defines"`
+	Threads     int      `toml:"max-threads"`
+	Recursion   int      `toml:"recursion-stack"`
+	Stdout      string   `toml:"stdout"`
 }
 type project struct {
 	config
@@ -74,6 +77,25 @@ func loadConfig(root, raw string, loose bool) (*project, error) {
 				path = filepath.Join(root, path)
 			}
 			paths[i] = filepath.Clean(path)
+		}
+	}
+	// planProjects keeps the first occurrence of each source, so explicit
+	// files take priority over globs when choosing a header's caller.
+	for _, pattern := range p.SourceGlobs {
+		glob := strings.TrimPrefix(pattern, "./")
+		if !fs.ValidPath(glob) || strings.ContainsAny(glob, "\x00\\") || filepath.VolumeName(glob) != "" {
+			return nil, fmt.Errorf("source_globs: expected a project-relative pattern, got %q", pattern)
+		}
+		matches, err := doublestar.Glob(os.DirFS(root), glob, doublestar.WithFilesOnly(),
+			doublestar.WithNoFollow(), doublestar.WithFailOnIOErrors())
+		if err != nil {
+			return nil, fmt.Errorf("source_globs: %q: %w", pattern, err)
+		}
+		slices.Sort(matches)
+		for _, match := range matches {
+			if strings.EqualFold(filepath.Ext(match), ".c") {
+				p.Sources = append(p.Sources, filepath.Join(root, match))
+			}
 		}
 	}
 	for _, def := range p.Defines {
