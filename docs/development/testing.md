@@ -7,6 +7,7 @@ Run a focused test with `-count=1 -v` to bypass the Go test cache and see
 any skipped cases. See [CI settings](release.md#continuous-integration)
 for the additional tools and sample sizes used on pushes.
 
+* [Build the MAX7219 display firmware](../../benchmarks/max7219/) for the EFM8BB31F64G as part of the default suite.
 * [Check C11 diagnostics](#c11-compatibility) or [generate more cases](#generated-c11-checks).
 * [Fuzz pointer expressions against sanitized Clang](#pointer-expression-fuzzing).
 * [Compare pointer-heavy algorithms with Clang](#algorithm-and-qualifier-checks).

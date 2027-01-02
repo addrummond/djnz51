@@ -365,3 +365,6 @@ human-friendly.*
 ## License
 
 [MIT](LICENSE) © 2026 Alex Drummond.
+
+The [MAX7219 firmware fixture](benchmarks/max7219/) includes
+[MIT-licensed upstream code](benchmarks/max7219/upstream/LICENSE) © 2024 Vishal Shrivastava.
