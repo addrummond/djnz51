@@ -209,26 +209,27 @@ On Windows, use `-o djnz51.exe`.
 ## Quick start
 
 Find the 25 primes below 100 without any hardware. This
-[Sieve of Eratosthenes](benchmarks/primes.c) prints each prime it finds
-and crosses out its multiples.
+[trial division example](benchmarks/trial_division.c) checks each number
+without storing an array in RAM. It stops testing divisors once their
+square exceeds the number because any larger factor has a smaller partner.
 
 ```c
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 
-bool composite[100];
+static bool is_prime(uint8_t n) {
+    for (uint8_t d = 2; d * d <= n; ++d) {
+        if (n % d == 0)
+            return false;
+    }
+    return n >= 2;
+}
 
 void main(void) {
-    for (uint8_t i = 2; i < 100; ++i) {
-        if (composite[i])
-            continue;
-
-        printf("%d\n", i);
-
-        // Cross out every multiple of i starting at 2*i.
-        for (uint8_t j = i + i; j < 100; j += i)
-            composite[j] = true;
+    for (uint8_t n = 2; n < 100; ++n) {
+        if (is_prime(n))
+            printf("%d\n", n);
     }
 
     __halt();
@@ -241,7 +242,7 @@ Save this as `primes.c` and run
 djnz51 -target efm8sb10f8g -semihosting -html -o primes.hex primes.c
 ```
 
-From the repository root, use `benchmarks/primes.c` in place of `primes.c`.
+From the repository root, use `benchmarks/trial_division.c` in place of `primes.c`.
 
 Open `primes.hex.html` in a browser, select **Simulator** and click **Run**.
 The console opens automatically and prints one prime per line, from 2 to
