@@ -153,6 +153,9 @@ The extension checks for a readable `djnz51.toml` in the worktree.
   In a function try completion after `TMR2CN0_`. On BB3 and SB1 hover on
   `TMR2CN0` for SFR address `0xC8`, or on `TMR2CN0_TR2` for bit 2 and
   mask `0x04`. Save the TOML file after switching targets.
+- Start typing an include filename to see project and embedded headers.
+  Suggestions respect the selected device family and thread settings.
+  Project headers can override the bundled versions.
 - Go to Definition on `printf` with `<stdio.h>` included opens a read-only
   snapshot under `djnz51-lsp/headers` in the user cache. The version is a
   digest of the header contents. You can delete this cache with the editors

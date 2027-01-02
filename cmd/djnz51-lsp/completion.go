@@ -69,24 +69,49 @@ func (items completions) symbol(s *symbol) {
 	}
 	items.add(s.name, kind, s.label)
 }
+
+// Apply the availability guards of the bundled headers. An earlier -I
+// directory or an open project header may supply its own version.
+func (q cursor) headerAvailable(name string) bool {
+	switch {
+	case strings.HasPrefix(name, "efm8"):
+		guard := "__" + strings.ToUpper(strings.TrimSuffix(name, ".h")) + "__"
+		return q.macro(guard) != nil
+	case name == "device.h":
+		return q.profile.CIP51()
+	case strings.HasPrefix(name, "board/"):
+		return q.profile.EFM8SB1()
+	case name == "threads.h" || name == "djnz51/threads.h":
+		return q.macro("__DJNZ51_THREADS") != nil
+	}
+	return true
+}
+
 func (q cursor) includeItems(docs snapshot, rest string) []object {
 	items := completions{}
 	if rest == "" || rest[0] != '"' && rest[0] != '<' || strings.ContainsAny(rest[1:], "\"<>") {
 		return items.list()
 	}
 	dir, prefix := filepath.Split(filepath.FromSlash(rest[1:]))
+	// File names can contain spaces, punctuation and non-BMP characters.
+	// Editor word boundaries do not reliably delimit the typed component.
+	lines := q.trace.Sources.Files[q.path]
+	n := q.trace.Lines[q.row].Physical
+	replace := span{bytePosition(lines, n, q.col-len(prefix)), bytePosition(lines, n, q.col)}
 	add := func(name string, folder bool) {
 		if !strings.HasPrefix(name, prefix) {
 			return
 		}
 		if folder {
-			items.add(name+"/", 19, "include directory")
+			name += "/"
+			items.add(name, 19, "include directory")
 		} else {
 			items.add(name, 17, "header")
 		}
+		items[name]["textEdit"] = object{"range": replace, "newText": name}
 	}
 	for _, header := range embeddedHeaders() {
-		if tail, ok := strings.CutPrefix(header, filepath.ToSlash(dir)); ok {
+		if tail, ok := strings.CutPrefix(header, filepath.ToSlash(dir)); ok && q.headerAvailable(header) {
 			name, _, folder := strings.Cut(tail, "/")
 			add(name, folder)
 		}
@@ -118,9 +143,9 @@ func (q cursor) complete(docs snapshot) []object {
 	line := strings.TrimLeft(q.before, " \t")
 	directive := strings.HasPrefix(line, "#")
 	if directive {
-		text := strings.TrimSpace(strings.TrimPrefix(line, "#"))
+		text := strings.TrimLeft(strings.TrimPrefix(line, "#"), " \t")
 		if rest, ok := strings.CutPrefix(text, "include"); ok {
-			return q.includeItems(docs, strings.TrimSpace(rest))
+			return q.includeItems(docs, strings.TrimLeft(rest, " \t"))
 		}
 	}
 	if q.quoted {

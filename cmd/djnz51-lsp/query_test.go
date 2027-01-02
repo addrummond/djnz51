@@ -360,3 +360,31 @@ func TestArrayTypeOrder(t *testing.T) {
 	f.hover("int (*§row)[5];", "int (*)[5] row")
 	f.hover("int (*§callback)(unsigned int);", "int (*)(unsigned int) callback")
 }
+
+func TestTargetIncludeCompletion(t *testing.T) {
+	f := newFixture(t)
+	f.set(configName, "target='efm8bb3'")
+	f.items("#include <§", []string{"device.h", "efm8bb3.h", "stdint.h"}, []string{"efm8sb1.h", "board/", "threads.h"})
+	f.set(configName, "target='efm8sb1'\nmax-threads=2")
+	f.items("#include <§", []string{"device.h", "efm8sb1.h", "board/", "threads.h"}, []string{"efm8bb3.h"})
+	f.items("#include <djnz51/§", []string{"threads.h"}, nil)
+	f.set(configName, "target='classic'")
+	f.items("#include <§", []string{"stdint.h"}, []string{"device.h", "efm8sb1.h", "efm8ub2.h", "board/"})
+	// User headers have their own availability rules even with these names.
+	f.set("efm8sb1.h", "#define STAND_IN 7")
+	f.items("#include \"efm§", []string{"efm8sb1.h"}, []string{"efm8bb3.h"})
+}
+
+func TestIncludeCompletionRange(t *testing.T) {
+	f := newFixture(t)
+	f.set("dir/😀 header.h", "")
+	f.set("dir/😀other.h", "")
+	items := f.ask("completion", "int a;\r\n#include \"dir/😀 §\"").([]object)
+	if len(items) != 1 || items[0]["label"] != "😀 header.h" {
+		t.Fatal(items)
+	}
+	edit := items[0]["textEdit"].(object)
+	if edit["range"] != (span{position{1, 14}, position{1, 17}}) || edit["newText"] != "😀 header.h" {
+		t.Fatal(edit)
+	}
+}

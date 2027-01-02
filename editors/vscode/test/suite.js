@@ -114,6 +114,18 @@ exports.run = async () => {
     doc.positionAt(caller.indexOf('BEFORE_SAVE')),
   )
   assert(freshDefs.some((d) => (d.uri || d.targetUri).toString() === fresh.uri.toString()))
+  const partial = caller.replace('new header.h', 'new h')
+  const files = await provider('CompletionItem', partial, 'new h', 5)
+  const suggestion = files.items.find((i) => (i.label.label || i.label) === 'new header.h')
+  assert(suggestion)
+  const range = suggestion.range.replacing || suggestion.range
+  assert.equal(doc.getText(range), 'new h')
+  await diagnostics(doc.uri, 'include "new h" not found')
+  const apply = new v.WorkspaceEdit()
+  apply.replace(doc.uri, range, suggestion.insertText)
+  assert(await v.workspace.applyEdit(apply))
+  assert.equal(doc.getText(), caller)
+  await diagnostics(doc.uri, null)
   assert(!fs.existsSync(newFile.fsPath))
   await v.window.showTextDocument(fresh)
   await v.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
