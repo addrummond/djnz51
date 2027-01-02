@@ -253,3 +253,45 @@ func TestNestedMemberRecovery(t *testing.T) {
 	}
 	f.hover(pre+"return p->field.§value;}", "long value")
 }
+
+func TestPixelsNavigation(t *testing.T) {
+	root, err := filepath.Abs("../../benchmarks/pixels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{t: t, root: root, c: compiler{roots: []string{root}}, docs: snapshot{}}
+	f.set(configName, "target='efm8sb1'\nsources=['main.c','pixels.c']")
+	src, err := os.ReadFile(filepath.Join(root, "main.c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := func(name string) string { return strings.Replace(string(src), name, "§"+name, 1) }
+	f.definition(mark("shift_right"), fileURI(filepath.Join(root, "pixels.c")), position{18, 8})
+	f.definition(mark("PIXEL_SHIFT_MASK"), fileURI(filepath.Join(root, "pixels.h")), position{5, 8})
+	f.hover(mark("command;"), "8-bit")
+}
+
+func TestHeaderContextByRoot(t *testing.T) {
+	f := newFixture(t)
+	for _, root := range []string{"a", "b"} {
+		f.c.roots = append(f.c.roots, filepath.Join(f.root, root))
+	}
+	f.set("a/djnz51.toml", "target='efm8bb3'\nsources=['first.c']")
+	f.set("a/first.c", "#include \"../b/common.h\"\n")
+	f.set("b/djnz51.toml", "target='efm8sb1'\nsources=['second.c']")
+	f.set("b/second.c", "#include \"common.h\"\n")
+	uri := f.set("b/common.h", "int *ptr;\n")
+	params, _ := json.Marshal(object{"textDocument": object{"uri": uri}, "position": position{0, 5}})
+	got, err := f.c.query(t.Context(), f.docs, "textDocument/hover", params)
+	if err != nil || got == nil || !strings.Contains(got.(object)["contents"].(object)["value"].(string), "16-bit") {
+		t.Fatal(got, err)
+	}
+}
+
+func TestFunctionExtent(t *testing.T) {
+	f := newFixture(t)
+	list := f.ask("documentSymbol", "int §add(int a) {\n  return a+1;\n}\n").([]object)
+	if len(list) < 1 || list[0]["name"] != "add" || list[0]["range"] != (span{position{0, 0}, position{2, 1}}) || list[0]["selectionRange"] != (span{position{0, 4}, position{0, 7}}) {
+		t.Fatal(list)
+	}
+}

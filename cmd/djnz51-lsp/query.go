@@ -30,21 +30,25 @@ type cursor struct {
 	depth    int
 }
 
+// Prefer an including unit from the header's own project. A header outside
+// the workspace can still inherit a caller's context. Source order breaks ties.
 func (v *view) containing(path string) *unit {
 	var best *unit
+	root := v.owners[path]
 	for _, u := range v.units {
-		if u.key.source == path {
-			return u
-		}
-		if u.trace == nil || u.trace.Sources.Files[path] == nil {
+		if u.key.source != path && (u.trace == nil || u.trace.Sources.Files[path] == nil) {
 			continue
 		}
-		if best == nil {
+		if u.key.root == root && u.key.source == path {
+			return u
+		}
+		if best == nil || best.key.root != root && u.key.root == root {
 			best = u
 		}
 	}
 	return best
 }
+
 func (u *unit) cursor(path string, pos position) (cursor, bool) {
 	lines := u.trace.Sources.Files[path]
 	if pos.Line < 0 || pos.Line >= len(lines) {
@@ -92,6 +96,9 @@ func (q cursor) macro(name string) *symbol {
 			continue
 		}
 		if d.Undef {
+			if d.Row == q.row {
+				continue
+			}
 			return nil
 		}
 		switch d.Name {
@@ -270,7 +277,11 @@ func (u *unit) documentSymbols(path string) []object {
 			return
 		}
 		_, r := u.rangeOf(s.at)
-		list = append(list, object{"name": s.name, "kind": s.kind, "range": r, "selectionRange": r, "detail": s.label})
+		extent := r
+		if s.extent != nil {
+			extent = *s.extent
+		}
+		list = append(list, object{"name": s.name, "kind": s.kind, "range": extent, "selectionRange": r, "detail": s.label})
 	}
 	for _, s := range u.syms.all {
 		add(s)

@@ -117,13 +117,14 @@ func configIssues(text string, err error) []diagnostic {
 
 type plan struct {
 	projects map[string]*project
+	owners   map[string]string // configured root of each open document
 	keys     []unitKey
 	headers  []unitKey
 	issues   reports
 }
 
 func planProjects(roots []string, docs snapshot) plan {
-	out := plan{projects: map[string]*project{}, issues: reports{}}
+	out := plan{projects: map[string]*project{}, owners: map[string]string{}, issues: reports{}}
 	seen := map[unitKey]bool{}
 	add := func(p *project, path string, header bool) {
 		k := unitKey{p.root, path, p.raw}
@@ -185,6 +186,7 @@ func planProjects(roots []string, docs snapshot) plan {
 			}
 		}
 		if p != nil && !isConfig {
+			out.owners[path] = p.root
 			add(p, path, ext == ".h")
 		}
 	}

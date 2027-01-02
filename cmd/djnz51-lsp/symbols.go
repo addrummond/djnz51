@@ -25,6 +25,7 @@ const (
 type symbol struct {
 	name                  string
 	at                    cpp.Spelling
+	extent                *span
 	id                    parse.Token
 	kind                  int
 	binding               ir.Binding
@@ -152,6 +153,16 @@ func (u *unit) collect(idx *ir.Index) {
 				s := add(item.Name, kind, defined)
 				if s == nil || kind != functionKind {
 					continue
+				}
+				if node.Body != nil {
+					first, last := u.ordinal(node.At), u.ordinal(node.Body.End)
+					if first >= 0 && first <= s.start && last >= s.start {
+						file, start := u.rangeOf(u.trace.Tokens[first])
+						endFile, end := u.rangeOf(u.trace.Tokens[last])
+						if file == endFile && file == u.trace.Lines[s.at.Row].Path {
+							s.extent = &span{start.Start, end.End}
+						}
+					}
 				}
 				op := item.Ops[0]
 				for k, typ := range s.binding.Parameters {

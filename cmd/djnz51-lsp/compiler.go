@@ -54,6 +54,7 @@ type unit struct {
 }
 type view struct {
 	units  []*unit
+	owners map[string]string
 	issues reports
 }
 
@@ -111,7 +112,7 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 		}
 	}
 	c.prior = next
-	v := &view{issues: plan.issues}
+	v := &view{issues: plan.issues, owners: plan.owners}
 	for _, key := range append(plan.keys, extra...) {
 		u := next[key].value
 		v.units = append(v.units, u)
