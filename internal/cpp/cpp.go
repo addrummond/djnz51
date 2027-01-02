@@ -47,10 +47,10 @@ type conditional struct {
 // Sources holds snapshots from the actual preprocessing inputs, including
 // in-memory overlays. A #line filename never authorizes reading a file.
 type Sources struct {
-	trace     *Trace
 	Files     map[string][]string
 	remap     map[position]position
 	constants map[position]map[byte]string
+	trace     *Trace
 }
 
 type position struct {
@@ -68,7 +68,6 @@ func (s *Sources) Physical(file string, line int) (string, int) {
 }
 
 type processor struct {
-	trace         *Trace
 	input, result []ppToken
 
 	shared       *inputCache
@@ -80,6 +79,7 @@ type processor struct {
 	once         map[string]bool
 	includeDepth int
 	line         int
+	trace        *Trace
 }
 
 const maxExpansionDepth = 100

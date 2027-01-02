@@ -97,7 +97,6 @@ type phaseContext struct {
 
 // frontend checks a translation unit and records its definitions in the module.
 type frontend struct {
-	index *Index
 	// During linkage replay, report constraints even for an inline
 	// definition checked in a scratch module and discarded at link time.
 	inlineDiagnostics *checkedModule
@@ -124,6 +123,7 @@ type frontend struct {
 	anonymous     anonymousRecords
 	prefix        string
 	depth         int
+	index         *Index // optional, only during a source query
 }
 
 // Parse compiles a single preprocessed source without qualifying static names.
@@ -239,7 +239,7 @@ func checkUnits(units []syntaxUnit, interrupts map[int]string, model MemoryModel
 			if len(errs) >= maxDiagnostics {
 				break
 			}
-			m.checkUnit(u, k, len(units) > 1, false, plan.current, &errs)
+			m.checkUnit(u, k, len(units) > 1, false, plan.current, &errs, nil)
 		}
 		return m
 	}
@@ -299,7 +299,7 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 			rt.XDataLayout = prog.XDataLayout
 			rt.FixedCode, rt.RAMRegions, rt.Registers = prog.FixedCode, prog.RAMRegions, prog.Registers
 			rt.Initial, rt.Addresses = prog.Initial, prog.Addresses
-			rt.checkUnit(u, unitCount, unitCount > 1, true, plan.current, &errs)
+			rt.checkUnit(u, unitCount, unitCount > 1, true, plan.current, &errs, nil)
 			if len(errs) == 0 {
 				rt.lower(prog, callbacks, plan, &errs)
 			}

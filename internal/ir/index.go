@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -15,7 +16,6 @@ type Index struct {
 	Declarations map[parse.Token]Binding
 	Uses         map[parse.Token]parse.Token
 	Members      map[string]map[string]parse.Token
-	Tags         map[string]parse.Token
 }
 
 // Binding describes the C type before lowering or address specialization.
@@ -33,10 +33,30 @@ type Binding struct {
 // on errors and stops before lowering, linking and instruction selection.
 func IndexUnit(u Unit, model MemoryModel, tokenHint int) (*Index, error) {
 	input := readUnit(u, false, tokenHint)
-	idx := &Index{Tree: input.tree, Declarations: make(map[token]Binding), Uses: make(map[token]token), Members: make(map[string]map[string]token), Tags: make(map[string]token)}
-	input.index = idx
-	_, err := checkUnits([]syntaxUnit{input}, nil, model, &addressPlan{current: map[string]bool{}})
-	return idx, err
+	idx := &Index{
+		Tree:         input.tree,
+		Declarations: make(map[token]Binding),
+		Uses:         make(map[token]token),
+		Members:      make(map[string]map[string]token),
+	}
+	var errs diagnostics
+	newModule(model, nil).checkUnit(input, 0, false, false, nil, &errs, idx)
+	return idx, errors.Join(errs...)
+}
+
+// Collect final aliases, tentative definitions and registers before leaving
+// the translation unit. External linkage is a separate, whole-program phase.
+func (p *frontend) finishIndex() {
+	for _, d := range p.decls {
+		p.indexDeclaration(d)
+	}
+	for name, r := range p.module.Registers {
+		if d, ok := p.decls[name]; ok {
+			b := p.index.Declarations[d.pos]
+			b.Register = &r
+			p.index.Declarations[d.pos] = b
+		}
+	}
 }
 
 func (p *frontend) indexDeclaration(d declaration) {
@@ -126,7 +146,7 @@ func describeType(t *sourceType) string {
 	if t.scalar == boolPointee {
 		return q + "_Bool"
 	}
-	names := [...]string{"void", "unsigned char", "signed char", "int", "unsigned int", "__int24", "unsigned __int24", "long", "unsigned long", "unsigned 48-bit", "long long", "unsigned long long", "_Float24", "float", "double", "long double"}
+	names := [...]string{"void", "unsigned char", "signed char", "int", "unsigned int", "__int24", "unsigned __int24", "long", "unsigned long", "unsigned 48-bit", "long long", "unsigned long long", "__float24", "float", "double", "long double"}
 	if int(t.scalar) >= len(names) {
 		return ""
 	}

@@ -41,7 +41,6 @@ func (p *frontend) recordSpec(s *parse.Specifiers) declaration {
 	p.tags[tag.Text] = []field{{union: union}}
 	if p.index != nil {
 		p.index.Members[tag.Text] = map[string]token{}
-		p.index.Tags[tag.Text] = operand.Tag
 	}
 	fields := p.memberList(tag, union, operand.Members)
 	if p.failed {

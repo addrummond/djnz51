@@ -89,12 +89,12 @@ func (m *checkedModule) staticTarget(fn *declaration, dst string, at token) uint
 	return m.selectors[fn.name]
 }
 
-func (m *checkedModule) checkUnit(u syntaxUnit, k int, multiple, runtime bool, fullParams map[string]bool, errs *diagnostics) {
+func (m *checkedModule) checkUnit(u syntaxUnit, k int, multiple, runtime bool, fullParams map[string]bool, errs *diagnostics, index *Index) {
 	file := ""
 	if u.name != "" {
 		file = u.name + ":"
 	}
-	p := frontend{index: u.index, functionUses: m.functionUses, unitName: u.name, module: m, phaseContext: phaseContext{model: m.model, errors: errs}, linked: m.linked, anonymous: m.anonymous, fullParams: fullParams, decls: map[string]declaration{}, tags: map[string][]field{}, enumTags: []map[string]*enumTag{{}}}
+	p := frontend{index: index, functionUses: m.functionUses, unitName: u.name, module: m, phaseContext: phaseContext{model: m.model, errors: errs}, linked: m.linked, anonymous: m.anonymous, fullParams: fullParams, decls: map[string]declaration{}, tags: map[string][]field{}, enumTags: []map[string]*enumTag{{}}}
 	if runtime {
 		p.decls["__fp_word48"] = declaration{alias: true, typ: Uint48}
 	}
@@ -105,17 +105,9 @@ func (m *checkedModule) checkUnit(u syntaxUnit, k int, multiple, runtime bool, f
 	*errs = append(*errs, u.errors[:min(len(u.errors), maxDiagnostics-len(*errs))]...)
 	p.visitUnit(u.tree, m.hot)
 	p.completeTentatives()
-	if p.index != nil {
-		for _, d := range p.decls {
-			p.indexDeclaration(d)
-		}
-		for name, r := range m.Registers {
-			if d, ok := p.decls[name]; ok {
-				b := p.index.Declarations[d.pos]
-				b.Register = &r
-				p.index.Declarations[d.pos] = b
-			}
-		}
+	if index != nil {
+		p.finishIndex()
+		return
 	}
 	// The final declaration controls external inline linkage.
 	kept := slices.DeleteFunc(m.functions[first:], func(f checkedFunction) bool {
