@@ -13,8 +13,9 @@ async function main() {
       fs.mkdirSync(folder)
       fs.writeFileSync(path.join(folder,'main.c'), '#include "value.h"\nvoid main(void) { consume(VALUE); }\n')
       fs.writeFileSync(path.join(folder,'value.h'), '#define VALUE 1\nvoid consume(int x);\n')
+      fs.writeFileSync(path.join(folder,'device.c'), '#include "value.h"\nvoid consume(int x) { }\n')
       if (mode === 'project') fs.writeFileSync(path.join(folder,'djnz51.toml'),
-        'target = "efm8bb3"\nsources = ["main.c"]\n')
+        'target = "efm8bb3"\nsources = ["main.c", "device.c"]\n')
       const flags = ['--extensions-dir='+folder+'-extensions', '--user-data-dir='+folder+'-profile']
       let extensionDevelopmentPath = path.resolve(__dirname,'..')
       if (process.env.VSIX) {

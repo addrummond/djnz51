@@ -9,3 +9,4 @@ repository = "https://github.com/addrummond/djnz51"
 [language_servers.djnz51]
 name = "djnz51"
 languages = ["C"]
+opt_in_languages = ["C"]

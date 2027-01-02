@@ -16,6 +16,18 @@ type message struct {
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params"`
+	Result  json.RawMessage `json:"result"`
+	Error   json.RawMessage `json:"error"`
+}
+
+// LSP request IDs are strings or signed 32-bit integers. A missing ID
+// denotes a notification. Check IDs before using their bytes as map keys.
+func validID(id json.RawMessage) bool {
+	if len(id) == 0 || id[0] == '"' {
+		return true
+	}
+	_, err := strconv.ParseInt(string(id), 10, 32)
+	return err == nil
 }
 
 func frame(r *bufio.Reader) ([]byte, error) {

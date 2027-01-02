@@ -38,6 +38,8 @@ def relay(server, directory):
             msg = json.loads(body)
             method = msg.get("method")
             params = msg.get("params") or {}
+            if method == "workspace/didChangeWatchedFiles":
+                (marker / "watched").touch()
             if method in ("textDocument/didOpen", "textDocument/didChange"):
                 if params["textDocument"]["uri"].endswith("/main.c"):
                     (marker / method.split("/")[-1]).touch()
@@ -45,6 +47,9 @@ def relay(server, directory):
                 if any(d.get("source") == "djnz51" and "zed_fixture" in d["message"]
                        for d in params["diagnostics"]):
                     (marker / "reported").touch()
+                if any(d.get("source") == "djnz51" and "zed_switched" in d["message"]
+                       for d in params["diagnostics"]):
+                    (marker / "switched").touch()
                 if not params["diagnostics"] and (marker / "didChange").exists():
                     (marker / "cleared").touch()
             writer.write(header + body)
@@ -61,7 +66,7 @@ def smoke(root, zed, server):
     project.mkdir()
     (project / "djnz51.toml").write_text('target="efm8bb3"\nsources=["main.c"]\n')
     src = project / "main.c"
-    initial = "#error zed_fixture\n"
+    initial = "#ifdef __EFM8BB3__\n#error zed_fixture\n#else\n#error zed_switched\n#endif\n"
     src.write_text(initial)
     data = root / "data/zed"
     installed = data / "extensions/installed/djnz51"
@@ -70,12 +75,15 @@ def smoke(root, zed, server):
     shutil.copy(extension / "target/wasm32-wasip2/release/djnz51.wasm", installed / "extension.wasm")
     (data / "config").mkdir()
     settings = {
-        "languages": {"C": {"language_servers": ["djnz51"]}},
         "session": {"trust_all_worktrees": True},
         "telemetry": {"diagnostics": False, "metrics": False},
         "auto_update": False,
     }
     (data / "config/settings.json").write_text(json.dumps(settings))
+    (project / ".zed").mkdir()
+    (project / ".zed/settings.json").write_text(json.dumps({
+        "languages": {"C": {"language_servers": ["djnz51"]}}
+    }))
     proxy = root / "observe"
     command = [sys.executable, str(Path(__file__).resolve()), "--relay", server, str(root)]
     proxy.write_text("#!/bin/sh\nexec " + shlex.join(command) + "\n")
@@ -100,6 +108,9 @@ def smoke(root, zed, server):
 
         expect("didOpen")
         expect("reported")
+        (project / "djnz51.toml").write_text('target="efm8sb1"\nsources=["main.c"]\n')
+        expect("watched")
+        expect("switched")
         # Run under a dedicated Xvfb display. Focus only the fixture window.
         subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", "main.c$",
                         "windowfocus", "--sync", "key", "ctrl+a", "key", "BackSpace"],

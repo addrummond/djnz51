@@ -70,7 +70,7 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 	var cancel context.CancelFunc
 	var timer *time.Timer
 	var tick <-chan time.Time
-	var ready, initialized, shutdown bool
+	var ready, initialized, shutdown, watch bool
 	checked := make(chan analysis, 1)
 	results := make(chan result, 1)
 	pending := map[string]*request{}
@@ -174,7 +174,12 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 			switch {
 			case !json.Valid(in.body):
 				reply = failure(nil, -32700, "parse error")
-			case json.Unmarshal(in.body, &m) != nil || m.JSONRPC != "2.0" || m.Method == "":
+			case json.Unmarshal(in.body, &m) != nil || m.JSONRPC != "2.0" || !validID(m.ID):
+				reply = failure(nil, -32600, "invalid request")
+			case m.Method == "" && m.ID != nil && (m.Result != nil || m.Error != nil):
+				// Never reply to a response, including a declined watcher request.
+				continue
+			case m.Method == "" || m.Result != nil || m.Error != nil:
 				reply = failure(nil, -32600, "invalid request")
 			case m.Method == "exit" && m.ID == nil:
 				if shutdown {
@@ -186,6 +191,18 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 					reply = failure(m.ID, -32600, "already shut down")
 				}
 			case m.Method == "initialize" && !initialized && m.ID != nil:
+				var params struct {
+					Capabilities struct {
+						Workspace struct {
+							DidChangeWatchedFiles struct{ DynamicRegistration bool }
+						}
+					}
+				}
+				if json.Unmarshal(m.Params, &params) != nil {
+					reply = failure(m.ID, -32602, "invalid initialize parameters")
+					break
+				}
+				watch = params.Capabilities.Workspace.DidChangeWatchedFiles.DynamicRegistration
 				if init, ok := b.(interface{ initialize(json.RawMessage) }); ok {
 					init.initialize(m.Params)
 				}
@@ -212,6 +229,11 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 				// Keep reading for exit after shutdown.
 			case m.ID == nil:
 				switch m.Method {
+				case "initialized":
+					if watch {
+						watch = false
+						reply = watchFiles()
+					}
 				case "$/cancelRequest":
 					var p struct{ ID json.RawMessage }
 					if json.Unmarshal(m.Params, &p) == nil {
@@ -274,6 +296,16 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 		}
 	}
 }
+
+// Editors that support dynamic registration can report configuration and
+// unopened dependency changes without a server-side polling loop.
+func watchFiles() object {
+	const id = "djnz51-watch"
+	watchers := []object{{"globPattern": "**/djnz51.toml"}, {"globPattern": "**/*.c"}, {"globPattern": "**/*.h"}}
+	registration := object{"id": id, "method": "workspace/didChangeWatchedFiles", "registerOptions": object{"watchers": watchers}}
+	return object{"id": id, "method": "client/registerCapability", "params": object{"registrations": []object{registration}}}
+}
+
 func supported(method string) bool {
 	switch method {
 	case "textDocument/hover", "textDocument/definition", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol":

@@ -127,15 +127,29 @@ func TestExecutable(t *testing.T) {
 	c := client{t, w, bufio.NewReader(r)}
 	io.WriteString(w, "Content-Length: 1\r\n\r\n{")
 	c.expectError(-32700)
+	for _, id := range []any{true, object{}, nil, 1.5} {
+		if err := write(w, object{"method": "initialize", "params": object{}, "id": id}); err != nil {
+			t.Fatal(err)
+		}
+		c.expectError(-32600)
+	}
 	c.send("textDocument/hover", 5, nil)
 	c.expectError(-32002)
 	root := t.TempDir()
-	c.send("initialize", 1, object{"workspaceFolders": []object{{"uri": fileURI(root), "name": "demo"}}, "capabilities": object{}})
+	caps := object{"workspace": object{"didChangeWatchedFiles": object{"dynamicRegistration": true}}}
+	c.send("initialize", 1, object{"workspaceFolders": []object{{"uri": fileURI(root), "name": "demo"}}, "capabilities": caps})
 	start := c.response(1)
 	if start["result"].(object)["serverInfo"].(object)["name"] != "djnz51-lsp" {
 		t.Fatal(start)
 	}
 	c.send("initialized", 0, object{})
+	watch := c.receive()
+	if watch["method"] != "client/registerCapability" || watch["id"] == nil {
+		t.Fatal(watch)
+	}
+	if err := write(w, object{"id": watch["id"], "result": nil}); err != nil {
+		t.Fatal(err)
+	}
 	c.send("unknown", 2, nil)
 	c.expectError(-32601)
 	c.exercise(root)

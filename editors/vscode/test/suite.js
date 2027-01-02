@@ -30,7 +30,12 @@ exports.run = async () => {
   await v.window.showTextDocument(doc)
   const extension = v.extensions.getExtension('djnz51-local.djnz51')
   assert(extension)
-  if (process.env.MODE==='plain') return assert(!extension.isActive)
+  assert.deepEqual(extension.packageJSON.activationEvents, ['workspaceContains:djnz51.toml'])
+  if (process.env.MODE==='plain') {
+    assert(!extension.isActive)
+    console.log('djnz51 inactive in unrelated C workspace')
+    return
+  }
   const good = doc.getText()
   await replace(doc,good.replace('VALUE','missing_value'))
   await diagnostics(doc.uri,'invalid expression')
@@ -44,7 +49,12 @@ exports.run = async () => {
   await replace(header,original+'\n')
   await diagnostics(doc.uri,null)
   const defs = await v.commands.executeCommand('vscode.executeDefinitionProvider',doc.uri,doc.positionAt(good.indexOf('consume')))
-  assert(defs.some(d=>(d.uri||d.targetUri).toString()===header.uri.toString()))
+  const implementation = defs.find(d=>(d.uri||d.targetUri).path.endsWith('/device.c'))
+  assert(implementation)
+  const sourceDoc = await v.workspace.openTextDocument(implementation.uri || implementation.targetUri)
+  assert.match(sourceDoc.lineAt((implementation.range || implementation.targetSelectionRange).start.line).text,/void consume.*\{/)
+  const macro = await v.commands.executeCommand('vscode.executeDefinitionProvider',doc.uri,doc.positionAt(good.indexOf('VALUE')))
+  assert(macro.some(d=>(d.uri||d.targetUri).toString()===header.uri.toString()))
   const symbols = await v.commands.executeCommand('vscode.executeDocumentSymbolProvider',doc.uri)
   assert(symbols.some(s=>s.name==='main'))
   async function provider(command, source, needle, advance = 0) {
@@ -57,6 +67,7 @@ exports.run = async () => {
   const printf = await provider('Definition',program,'printf')
   const target = printf.find(d=>(d.uri||d.targetUri).scheme==='file')
   assert(target)
+  assert.match((target.uri||target.targetUri).path,/\/djnz51-lsp\/headers\/[0-9a-f]{64}\//)
   const embedded = await v.workspace.openTextDocument(target.uri||target.targetUri)
   assert.notEqual(embedded.uri.toString(),doc.uri.toString())
   assert.match(embedded.lineAt((target.range||target.targetSelectionRange).start.line).text,/\bprintf\b/)
@@ -80,14 +91,21 @@ exports.run = async () => {
   const testPart = '#include <device.h>\n#ifdef __EFM8BB3__\n#error confirmed_BB3\n#else\n#error confirmed_SB1\n#endif\n'
   const config = v.Uri.joinPath(v.workspace.workspaceFolders[0].uri,'djnz51.toml')
   for (const [part, wanted, wrong] of [['BB3','TMR4CN0','PMU0CF'],['SB1','PMU0CF','TMR4CN0']]) {
-    if (part === 'SB1') await v.workspace.fs.writeFile(config, Buffer.from('target="efm8sb1"\nsources=["main.c"]\n'))
-    await replace(doc,testPart+'// '+part+'\n')
+    if (part === 'BB3') {
+      await replace(doc,testPart)
+    } else {
+      await replace(doc,testPart+'\n')
+      await diagnostics(doc.uri,'confirmed_BB3')
+      // A watched configuration change alone must update this dirty document.
+      await v.workspace.fs.writeFile(config, Buffer.from('target="efm8sb1"\nsources=["main.c"]\n'))
+    }
     await diagnostics(doc.uri,'confirmed_'+part)
     const source = '#include <device.h>\nvoid main(void){ }\n// '+part
     const all = labels(await provider('CompletionItem',source,'{',1))
     assert(all.includes(wanted),wanted)
     assert(!all.includes(wrong),wrong)
   }
+  console.log('djnz51 diagnostics, dirty header, providers and watched target switch passed')
   await v.window.showTextDocument(header)
   await v.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
   await v.window.showTextDocument(doc)

@@ -9,24 +9,20 @@ async function activate(context) {
   if (command !== 'djnz51-lsp' && !path.isAbsolute(command))
     throw Error('Set djnz51.serverPath to an absolute path')
   async function start(folder) {
-    if (folder.uri.scheme !== 'file' || clients.has(folder) ||
+    if (folder.uri.scheme !== 'file' || clients.has(folder.uri.toString()) ||
         !fs.existsSync(path.join(folder.uri.fsPath, 'djnz51.toml'))) return
     const pattern = new vscode.RelativePattern(folder, '**/*.[ch]')
-    const watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(folder, '**/{djnz51.toml,*.[ch]}'))
-    context.subscriptions.push(watcher)
     const client = new LanguageClient('djnz51', 'djnz51', { command }, {
       workspaceFolder: folder,
-      documentSelector: [{ scheme: 'file', pattern }, { scheme: 'file', pattern: new vscode.RelativePattern(folder, 'djnz51.toml') }],
-      synchronize: { fileEvents: watcher }
+      documentSelector: [{ scheme: 'file', pattern }, { scheme: 'file', pattern: new vscode.RelativePattern(folder, 'djnz51.toml') }]
     })
-    clients.set(folder, client)
+    clients.set(folder.uri.toString(), client)
     await client.start()
   }
   context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(async e => {
     for (const folder of e.removed) {
-      await clients.get(folder)?.stop()
-      clients.delete(folder)
+      await clients.get(folder.uri.toString())?.stop()
+      clients.delete(folder.uri.toString())
     }
     await Promise.all(e.added.map(start))
   }))
