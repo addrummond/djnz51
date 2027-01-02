@@ -48,6 +48,13 @@ func (u *unit) ordinal(t parse.Token) int {
 	return -1
 }
 
+func (u *unit) scopeEnd(t parse.Token) int {
+	if t.File == recoveryFile {
+		return len(u.trace.Tokens)
+	}
+	return u.ordinal(t)
+}
+
 func (u *unit) collect() {
 	if u.index == nil {
 		return
@@ -64,7 +71,7 @@ func (u *unit) collect() {
 		case *parse.Stmt:
 			switch n.Kind {
 			case parse.StmtBlock, parse.StmtFor, parse.StmtIf, parse.StmtSwitch, parse.StmtWhile, parse.StmtDo:
-				a, b := u.ordinal(n.At), u.ordinal(n.End)
+				a, b := u.ordinal(n.At), u.scopeEnd(n.End)
 				if a >= 0 && b >= a {
 					scopes = append(scopes, scope{a, b})
 				}
@@ -168,7 +175,7 @@ func (u *unit) collect() {
 					if node.Body != nil && name.Text != "" {
 						if param := add(name, variableKind, true); param != nil {
 							param.local = true
-							param.end = u.ordinal(node.Body.End)
+							param.end = u.scopeEnd(node.Body.End)
 							if param.binding.Type == "" {
 								param.label = typ + " " + name.Text
 							}
@@ -202,7 +209,7 @@ func (u *unit) collect() {
 }
 
 func (u *unit) visible(s *symbol, path string, i int) bool {
-	return s.kind != fieldKind && s.start <= i && i <= s.end && (!s.binding.Private || s.id.Source == path)
+	return s.kind != fieldKind && s.start <= i && i < s.end && (!s.binding.Private || s.id.Source == path)
 }
 
 func (u *unit) resolve(path, name string, i int) *symbol {

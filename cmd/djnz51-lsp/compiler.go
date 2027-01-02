@@ -158,6 +158,9 @@ func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte,
 		return
 	}
 	u.index, err = ir.IndexUnit(ir.Unit{Name: u.key.source, Source: data}, p.model)
+	if err != nil && ctx.Err() == nil {
+		u.recoverScope(data, p.model)
+	}
 	u.collect()
 	if err == nil {
 		return
@@ -206,4 +209,48 @@ func (u *unit) add(path string, r span, severity int, message string) {
 	}
 	uri := fileURI(path)
 	u.issues[uri] = append(u.issues[uri], diagnostic{r, severity, "djnz51", message})
+}
+
+const recoveryFile = "<djnz51-lsp-end>"
+
+// A missing closing brace makes the strict parser discard the entire function,
+// including the declarations preceding the cursor. Ask the same checker for a
+// second, index-only pass with unmatched delimiters closed. Never report errors
+// or locations from that pass.
+func (u *unit) recoverScope(data []byte, model ir.MemoryModel) {
+	tree := u.index.Tree
+	if len(tree.Declarations) == 0 || tree.Declarations[len(tree.Declarations)-1].Invalid == "" {
+		return
+	}
+	var closers []byte
+	for _, tok := range u.trace.Expanded {
+		switch tok.Text {
+		case "(":
+			closers = append(closers, ')')
+		case "[":
+			closers = append(closers, ']')
+		case "{":
+			closers = append(closers, '}')
+		case ")", "]", "}":
+			if len(closers) == 0 || closers[len(closers)-1] != tok.Text[0] {
+				return
+			}
+			closers = closers[:len(closers)-1]
+		}
+	}
+	if len(closers) == 0 || len(closers) > 512 {
+		return
+	}
+	data = fmt.Appendf(data, "\n#line 1 %q\n", recoveryFile)
+	for _, ch := range slices.Backward(closers) {
+		if ch == '}' {
+			data = append(data, ';')
+		}
+		data = append(data, ch)
+	}
+	data = append(data, ';', '\n')
+	idx, _ := ir.IndexUnit(ir.Unit{Name: u.key.source, Source: data}, model)
+	if len(idx.Declarations) >= len(u.index.Declarations) {
+		u.index = idx
+	}
 }

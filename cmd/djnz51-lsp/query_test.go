@@ -1,0 +1,203 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+type fixture struct {
+	t    *testing.T
+	c    compiler
+	root string
+	docs snapshot
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	root := t.TempDir()
+	return &fixture{t: t, c: compiler{roots: []string{root}}, root: root, docs: snapshot{}}
+}
+func (f *fixture) set(name, text string) string {
+	path := filepath.Join(f.root, name)
+	f.docs[path] = buffer(path, text)
+	return fileURI(path)
+}
+func (f *fixture) ask(method, marked string) any {
+	f.t.Helper()
+	before, after, ok := strings.Cut(marked, "§")
+	if !ok {
+		f.t.Fatal("missing cursor")
+	}
+	uri := f.set("main.c", before+after)
+	pos, e := location(before, len(before))
+	if e != nil {
+		f.t.Fatal(e)
+	}
+	params, _ := json.Marshal(object{"textDocument": object{"uri": uri}, "position": pos})
+	got, e := f.c.query(f.t.Context(), f.docs, "textDocument/"+method, params)
+	if e != nil {
+		f.t.Fatal(e)
+	}
+	return got
+}
+func (f *fixture) items(marked string, want, unwanted []string) {
+	f.t.Helper()
+	result := f.ask("completion", marked)
+	var labels []string
+	if result != nil {
+		for _, item := range result.([]object) {
+			labels = append(labels, item["label"].(string))
+		}
+	}
+	for _, expected := range want {
+		if !slices.Contains(labels, expected) {
+			f.t.Errorf("%q missing from %d items for %q", expected, len(labels), marked)
+		}
+	}
+	for _, bad := range unwanted {
+		if slices.Contains(labels, bad) {
+			f.t.Errorf("unexpected %q for %q", bad, marked)
+		}
+	}
+}
+func (f *fixture) hover(marked, substring string) {
+	f.t.Helper()
+	h := f.ask("hover", marked)
+	if h == nil || !strings.Contains(h.(object)["contents"].(object)["value"].(string), substring) {
+		f.t.Errorf("want hover %q on %q, got %v", substring, marked, h)
+	}
+}
+func (f *fixture) definition(marked, uri string, want position) {
+	f.t.Helper()
+	got := f.ask("definition", marked)
+	if got == nil || got.(object)["uri"] != uri || got.(object)["range"].(span).Start != want {
+		f.t.Errorf("want %s %v for %q, got %v", uri, want, marked, got)
+	}
+}
+func TestPartialExpressions(t *testing.T) {
+	f := newFixture(t)
+	fields := []string{"alpha", "beta"}
+	prefix := "typedef struct Point { int alpha; unsigned char beta; } Point;\n"
+	for _, expr := range []string{
+		"void f(void){Point point;point.§",
+		"void f(void){Point point;point.§;}",
+		"void f(Point *p){p->§",
+		"void f(Point *p){p->§;}",
+		"void f(void){Point a[2];a[1].§",
+		"Point get(void); void f(void){get().§",
+	} {
+		f.items(prefix+expr, fields, []string{"Point", "p", "int"})
+	}
+	f.items(prefix+"void f(void){Point point;point.al§", []string{"alpha"}, []string{"beta"})
+	f.items(prefix+"void f(unsigned value){int count;co§", []string{"count"}, []string{"value"})
+	f.items(prefix+"void f(unsigned value){int count; §", []string{"count", "Point", "value"}, nil)
+	f.items("struct Item{int x;}; struct I§", []string{"Item"}, []string{"int", "x"})
+	f.items("[[djnz51::s§", []string{"sbit", "sfr"}, []string{"struct", "static"})
+	f.set("my header.h", "")
+	f.items("#include \"my h§", []string{"my header.h"}, nil)
+	f.items("#include <std§", []string{"stdio.h", "stdint.h"}, []string{"my header.h"})
+}
+func TestScopeAndTypes(t *testing.T) {
+	f := newFixture(t)
+	uri := fileURI(filepath.Join(f.root, "main.c"))
+	src := "int n;\nint f(int n){\n  { unsigned char n; n=1; }\n  return n;\n}\n"
+	f.definition(strings.Replace(src, "n=1", "§n=1", 1), uri, position{2, 18})
+	f.definition(strings.Replace(src, "return n", "return §n", 1), uri, position{1, 10})
+	f.hover(strings.Replace(src, "n=1", "§n=1", 1), "8-bit")
+	f.hover(strings.Replace(src, "return n", "return §n", 1), "16-bit")
+	f.items("int x;void f(void){int a;{int b;} §;int c;}int y;", []string{"x", "a", "f"}, []string{"b", "c", "y"})
+	f.items("void f(void){for(int i=0;i<10;i++){int j;} §;}", nil, []string{"i", "j"})
+	f.items("void f(void){for(int i=0;i<10;i++){ §; }}", []string{"i"}, nil)
+	f.items("int f(int parameter); void g(void){ §;}", nil, []string{"parameter"})
+	f.hover("#include <stdint.h>\n§uint16_t value;", "16-bit")
+	f.hover("enum Color { Red=7 };int x=§Red;", "= 7")
+	f.hover("constexpr int answer = 42; int f(void){return §answer;}", "= 42")
+	for _, p := range []string{"efm8bb3", "efm8sb1"} {
+		f.set(configName, "target='"+p+"'")
+		width := "24-bit"
+		if p == "efm8sb1" {
+			width = "16-bit"
+		}
+		f.hover("int *ptr; void f(void){ §ptr=0; }", width)
+	}
+	f.definition("struct S{long value;}; int f(struct S *p){return p->§value;}", uri, position{0, 14})
+	f.hover("struct S{long value;}; int f(struct S *p){return p->§value;}", "32-bit")
+}
+func TestMacroVisibilityAndOrigins(t *testing.T) {
+	f := newFixture(t)
+	uri := fileURI(filepath.Join(f.root, "main.c"))
+	prefix := "#define ALIAS 8\n#define ID(x) (x)\nint n;\n"
+	f.definition(prefix+"int f(void){return ID(§n)+n;}", uri, position{2, 4})
+	f.definition(prefix+"int f(void){return §ID(n)+n;}", uri, position{1, 8})
+	f.hover(prefix+"int f(void){return §ALIAS;}", "#define ALIAS 8")
+	f.items(prefix+"#undef ALIAS\nvoid f(void){ §; }\n#define LATER 1", []string{"ID"}, []string{"ALIAS", "LATER"})
+	f.items("#if 0\n#define DEAD 1\n#endif\nvoid f(void){ §; }", nil, []string{"DEAD"})
+	f.definition("#define PAD 1+2+3\n#line 74 \"other.c\"\nint n;\nint f(void){ /*😀*/return PAD + n + §n;}", uri, position{2, 4})
+	f.definition("int va\\\nlue;\nint f(void){return §value;}", uri, position{0, 4})
+	f.definition("int name;\nint f(void){return na\\\nm§e;}", uri, position{0, 4})
+	f.definition("#define A 1\n#undef A\n#define A 2\nint x=§A;", uri, position{2, 8})
+}
+func TestCrossFileNavigation(t *testing.T) {
+	f := newFixture(t)
+	f.set(configName, "target='efm8sb1'\nsources=['main.c','lib.c']")
+	head := f.set("api.h", "int fn(int a);\n[[djnz51::private]] int secret(void){return 1;}\n")
+	lib := f.set("lib.c", "#include \"api.h\"\nint fn(int a){return a;}\nstatic int hidden;\n#define LIB 2\n")
+	f.definition("#include \"a§pi.h\"\n", head, position{})
+	f.definition("#include \"api.h\"\nint f(void){return §fn(0);}", lib, position{1, 4})
+	f.items("#include \"api.h\"\nint f(void){ §; }", []string{"fn"}, []string{"secret", "hidden", "LIB"})
+	if got := f.ask("definition", "#include \"api.h\"\nint f(void){return §secret();}"); got != nil {
+		t.Fatalf("private declaration leaked: %v", got)
+	}
+	if got := f.ask("definition", "int f(void){return §fn(0);}"); got != nil {
+		t.Fatalf("undeclared name leaked: %v", got)
+	}
+	f.set("lib.c", "static int fn(int a){return a;}\n")
+	f.definition("#include \"api.h\"\nint f(void){return §fn(0);}", head, position{0, 4})
+}
+func TestDeviceAndLibrary(t *testing.T) {
+	f := newFixture(t)
+	f.t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	for _, part := range []string{"efm8bb3", "efm8sb1"} {
+		f.set(configName, "target='"+part+"'")
+		prefix := "#include <device.h>\nvoid main(void){"
+		f.hover(prefix+"§TMR2CN0=1;}", "SFR 0xC8")
+		f.hover(prefix+"§TMR2CN0_TR2=1;}", "mask 0x04")
+		f.items(prefix+"TMR2CN0_§", []string{"TMR2CN0_TR2", "TMR2CN0_TF2H"}, nil)
+		yes, no := "TMR4CN0", "PMU0CF"
+		if part == "efm8sb1" {
+			yes, no = no, yes
+		}
+		f.items(prefix+" §;}", []string{yes}, []string{no})
+	}
+	got := f.ask("definition", "#include <stdio.h>\nvoid main(void){§printf(\"ok\");}")
+	if got == nil {
+		t.Fatal("printf missing")
+	}
+	path, e := pathOf(got.(object)["uri"].(string))
+	if e != nil {
+		t.Fatal(e)
+	}
+	data, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	pos := got.(object)["range"].(span).Start
+	off, e := offset(string(data), pos)
+	if e != nil || !strings.HasPrefix(string(data[off:]), "printf(") {
+		t.Fatal(pos, e)
+	}
+}
+func TestSignature(t *testing.T) {
+	f := newFixture(t)
+	prefix := "int outer(int a,int b,int c);\nint inner(int first,int second);\nvoid main(void){"
+	for text, expected := range map[string]int{"outer(§": 0, "outer(inner(1,2),§": 1, "outer((1,2),inner(3,4),§": 2, "outer(1,inner(3,§": 1, "outer(1,inner(§": 0} {
+		got := f.ask("signatureHelp", prefix+text)
+		if got == nil || got.(object)["activeParameter"] != expected {
+			t.Error(text, got)
+		}
+	}
+}

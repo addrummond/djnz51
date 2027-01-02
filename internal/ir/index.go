@@ -67,6 +67,8 @@ func (p *frontend) indexType(t *sourceType) Binding {
 	}
 	if t.kind != cFunction {
 		b.Width = t.size(p.pointerType())
+	} else {
+		t = t.element
 	}
 	for t != nil && (t.kind == cPointer || t.kind == cArray) {
 		t = t.element
