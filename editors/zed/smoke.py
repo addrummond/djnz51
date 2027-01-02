@@ -5,10 +5,10 @@ import json
 import os
 from pathlib import Path
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -60,7 +60,7 @@ def relay(server, directory):
     return child.wait()
 
 
-def smoke(root, zed, server):
+def smoke(root, zed, server, override):
     extension = Path(__file__).resolve().parent
     project = root / "project"
     project.mkdir()
@@ -69,10 +69,10 @@ def smoke(root, zed, server):
     initial = "#ifdef __EFM8BB3__\n#error zed_fixture\n#else\n#error zed_switched\n#endif\n"
     src.write_text(initial)
     data = root / "data/zed"
-    installed = data / "extensions/installed/djnz51"
+    installed = data / "extensions/installed"
     installed.mkdir(parents=True)
-    shutil.copy(extension / "extension.toml", installed)
-    shutil.copy(extension / "target/wasm32-wasip2/release/djnz51.wasm", installed / "extension.wasm")
+    with tarfile.open(extension / "target/djnz51-zed.tar.gz") as package:
+        package.extractall(installed, filter="data")
     (data / "config").mkdir()
     settings = {
         "session": {"trust_all_worktrees": True},
@@ -84,12 +84,17 @@ def smoke(root, zed, server):
     (project / ".zed/settings.json").write_text(json.dumps({
         "languages": {"C": {"language_servers": ["djnz51"]}}
     }))
-    proxy = root / "observe"
+    proxy = root / ("observe" if override else "djnz51-lsp")
     command = [sys.executable, str(Path(__file__).resolve()), "--relay", server, str(root)]
     proxy.write_text("#!/bin/sh\nexec " + shlex.join(command) + "\n")
     proxy.chmod(0o700)
     env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
-               XDG_CACHE_HOME=str(root / "cache"), DJNZ51_LSP=str(proxy), ZED_ALLOW_EMULATED_GPU="1")
+               XDG_CACHE_HOME=str(root / "cache"), ZED_ALLOW_EMULATED_GPU="1")
+    if override:
+        env["DJNZ51_LSP"] = str(proxy)
+    else:
+        env.pop("DJNZ51_LSP", None)
+        env["PATH"] = str(root) + os.pathsep + env["PATH"]
     proc = subprocess.Popen([zed, "--foreground", "--user-data-dir", data, project, src],
                             env=env, start_new_session=True)
     try:
@@ -133,5 +138,7 @@ if __name__ == "__main__":
         sys.exit(relay(*sys.argv[2:]))
     if len(sys.argv) != 3:
         sys.exit("usage: xvfb-run -a dbus-run-session -- python3 smoke.py /path/to/zed /path/to/djnz51-lsp")
-    with tempfile.TemporaryDirectory() as temp:
-        smoke(Path(temp), sys.argv[1], str(Path(sys.argv[2]).resolve()))
+    for override in (False, True):
+        print("Zed using", "DJNZ51_LSP" if override else "PATH", flush=True)
+        with tempfile.TemporaryDirectory() as temp:
+            smoke(Path(temp), sys.argv[1], str(Path(sys.argv[2]).resolve()), override)
