@@ -373,12 +373,15 @@ func (c *compiler) query(ctx context.Context, docs snapshot, method string, para
 	if e != nil {
 		return nil, e
 	}
-	if d, open := docs[path]; !open || d.URI != p.TextDocument.URI || filepath.Base(path) == configName {
+	if d, open := docs[path]; !open || d.URI != p.TextDocument.URI || isConfigPath(path) {
 		return nil, nil
 	}
 	v, e := c.analyze(ctx, docs)
 	if e != nil {
 		return nil, e
+	}
+	if name := cachedHeader(path); name != "" {
+		path = "<djnz51/" + name + ">"
 	}
 	u := v.containing(path)
 	if u == nil || u.trace == nil {
@@ -388,7 +391,7 @@ func (c *compiler) query(ctx context.Context, docs snapshot, method string, para
 		return u.documentSymbols(path), nil
 	}
 	q, ok := u.cursor(path, p.Position)
-	if ok && !q.trace.Lines[q.row].Active && method == "textDocument/definition" {
+	if ok && !q.trace.Lines[q.row].Active && method == "textDocument/definition" && filepath.IsAbs(path) {
 		return q.branchDefinition(ctx, docs, v.projects[u.key.root], p.Position)
 	}
 	if !ok || !q.trace.Lines[q.row].Active {

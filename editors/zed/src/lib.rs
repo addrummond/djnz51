@@ -12,9 +12,22 @@ impl zed::Extension for Djnz51 {
         _: &zed::LanguageServerId,
         worktree: &zed::Worktree,
     ) -> zed::Result<zed::Command> {
-        worktree
-            .read_text_file("djnz51.toml")
-            .map_err(|_| "Open a worktree containing djnz51.toml".to_owned())?;
+        let configs = [
+            ".djnz51.local.toml",
+            ".git/djnz51.toml",
+            "djnz51.toml",
+            ".djnz51.toml",
+        ];
+        // Only the server can read a linked worktree's external Git directory.
+        if !configs
+            .iter()
+            .any(|name| worktree.read_text_file(name).is_ok())
+            && !worktree
+                .read_text_file(".git")
+                .is_ok_and(|s| s.starts_with("gitdir: "))
+        {
+            return Err("Open a worktree containing a djnz51 configuration".to_owned());
+        }
         let env = worktree.shell_env();
         let command = env
             .iter()

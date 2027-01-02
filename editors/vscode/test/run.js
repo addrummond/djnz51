@@ -11,7 +11,7 @@ async function main() {
   const vscodeExecutablePath = await downloadAndUnzipVSCode(process.env.VSCODE_VERSION || '1.151.1')
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'djnz51 test '))
   try {
-    for (const mode of ['plain', 'project', 'multi']) {
+    for (const mode of ['plain', 'project', 'multi', 'worktree']) {
       const folder = path.join(root, mode)
       fs.mkdirSync(folder)
       let workspace = folder
@@ -31,7 +31,9 @@ async function main() {
             'int *ptr;\n#ifdef __EFM8BB3__\n#error BB3\n#elif defined(__EFM8SB1__)\n#error SB1\n#endif\n',
           )
           const part = ['efm8bb3', 'efm8sb1', 'efm8sb1'][i]
-          if (part) fs.writeFileSync(path.join(entry.path, 'djnz51.toml'), 'target="' + part + '"\n')
+          const config = ['.djnz51.toml', '.djnz51.local.toml', '.git/djnz51.toml'][i]
+          if (i === 2) fs.mkdirSync(path.join(entry.path, '.git'))
+          if (part) fs.writeFileSync(path.join(entry.path, config), 'target="' + part + '"\n')
         }
         fs.writeFileSync(path.join(folder, 'shared.h'), '#define SHARED 1\n')
         fs.writeFileSync(workspace, JSON.stringify({ folders }))
@@ -45,6 +47,12 @@ async function main() {
           path.join(folder, 'device.c'),
           '#include "value.h"\nvoid consume(int x) { }\n',
         )
+      }
+      if (mode === 'worktree') {
+        const git = folder + '-metadata'
+        fs.mkdirSync(git)
+        fs.writeFileSync(path.join(folder, '.git'), 'gitdir: ../worktree-metadata\n')
+        fs.writeFileSync(path.join(git, 'djnz51.toml'), 'target="efm8sb1"\n')
       }
       if (mode === 'project')
         fs.writeFileSync(

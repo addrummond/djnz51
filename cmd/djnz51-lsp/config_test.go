@@ -63,3 +63,77 @@ func TestGlobDefinitionRefresh(t *testing.T) {
 	}
 	f.definition(src, main, position{0, 4})
 }
+
+func TestConfigPrecedence(t *testing.T) {
+	f := newFixture(t)
+	main := filepath.Join(f.root, "src", "main.c")
+	f.set("src/main.c", "void main(void){}")
+	names := []string{".djnz51.local.toml", ".git/djnz51.toml", "djnz51.toml", ".djnz51.toml"}
+	for _, name := range names {
+		f.set(name, "target='efm8sb1'\nincludes=['inc']\nsources=['src/main.c']\n# "+name)
+	}
+	check := func(root, name string) {
+		t.Helper()
+		got := planProjects(f.c.roots, f.docs)
+		p := got.projects[root]
+		if len(got.issues) != 0 || p == nil || !strings.HasSuffix(p.raw, "# "+name) || got.owners[main] != root {
+			t.Fatalf("expected %s under %s, got %+v, issues %v", name, root, p, got.issues)
+		}
+		if len(p.Includes) != 1 || p.Includes[0] != filepath.Join(root, "inc") {
+			t.Fatal(p.Includes)
+		}
+	}
+	f.set("src/.djnz51.toml", "target='classic'\nincludes=['inc']\n# nested")
+	check(filepath.Dir(main), "nested")
+	delete(f.docs, filepath.Join(f.root, "src", ".djnz51.toml"))
+	for _, name := range names {
+		check(f.root, name)
+		uri := f.set(name, "target='invalid'")
+		got := planProjects(f.c.roots, f.docs)
+		if len(got.issues[uri]) == 0 || got.projects[f.root] != nil {
+			t.Fatal(name, got.issues)
+		}
+		delete(f.docs, filepath.Join(f.root, name))
+	}
+}
+
+func TestGitDirectoryConfig(t *testing.T) {
+	for _, kind := range []string{"directory", "absolute", "relative"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFixture(t)
+			git := filepath.Join(f.root, ".git")
+			dir := git
+			if kind != "directory" {
+				dir = t.TempDir()
+				ref := dir
+				if kind == "relative" {
+					var err error
+					ref, err = filepath.Rel(f.root, dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(git, []byte("gitdir: "+ref+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, configName)
+			if err := os.WriteFile(path, []byte("target='efm8sb1'\nsources=['src/lib.c']"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f.set(configName, "target='invalid'")
+			f.set("main.c", "void main(void){}")
+			got := planProjects(f.c.roots, f.docs)
+			if len(got.issues) != 0 || len(got.keys) != 2 || got.keys[0].source != filepath.Join(f.root, "src", "lib.c") {
+				t.Fatal(got)
+			}
+			f.docs[path] = buffer(path, "target='classic'")
+			got = planProjects(f.c.roots, f.docs)
+			if len(got.projects) != 1 || got.projects[f.root].Target != "classic" {
+				t.Fatal(got)
+			}
+		})
+	}
+}

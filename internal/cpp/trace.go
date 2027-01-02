@@ -305,3 +305,9 @@ func (t *Trace) SelectBranch(row int) (string, bool) {
 	}
 	return strings.Join(selected, "\n"), true
 }
+
+// HeaderText returns the normalized source as it appears in a preprocessing trace.
+func HeaderText(name string) (string, error) {
+	data, err := targetHeaders.ReadFile("include/" + name)
+	return strings.ReplaceAll(string(data), "\r\n", "\n"), err
+}

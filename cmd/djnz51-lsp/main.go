@@ -294,7 +294,10 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 // unopened dependency changes without a server-side polling loop.
 func watchFiles() object {
 	const id = "djnz51-watch"
-	watchers := []object{{"globPattern": "**/djnz51.toml"}, {"globPattern": "**/*.c"}, {"globPattern": "**/*.h"}}
+	watchers := []object{{"globPattern": "**/*.c"}, {"globPattern": "**/*.h"}}
+	for _, name := range configNames {
+		watchers = append(watchers, object{"globPattern": "**/" + name})
+	}
 	registration := object{"id": id, "method": "workspace/didChangeWatchedFiles", "registerOptions": object{"watchers": watchers}}
 	return object{"id": id, "method": "client/registerCapability", "params": object{"registrations": []object{registration}}}
 }

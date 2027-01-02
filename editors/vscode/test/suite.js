@@ -92,13 +92,30 @@ exports.run = async () => {
     const installRoot = v.workspace.workspaceFolders[0].uri.fsPath + '-extensions'
     assert.equal(path.dirname(extension.extensionPath), installRoot)
   }
-  assert.deepEqual(extension.packageJSON.activationEvents, ['workspaceContains:djnz51.toml'])
+  for (const name of ['.djnz51.local.toml', '.git/djnz51.toml', 'djnz51.toml', '.djnz51.toml']) {
+    assert(extension.packageJSON.activationEvents.includes('workspaceContains:' + name))
+  }
   if (process.env.MODE === 'plain') {
     assert(!extension.isActive)
     console.log('djnz51 inactive in unrelated C workspace')
     return
   }
   if (process.env.MODE === 'multi') return multiRoot()
+  if (process.env.MODE === 'worktree') {
+    await replace(doc, '#ifdef __EFM8SB1__\n#error SB1\n#else\n#error BB3\n#endif\n')
+    await diagnostics(doc.uri, 'SB1')
+    const gitConfig = v.Uri.file(path.join(path.dirname(doc.uri.fsPath) + '-metadata', 'djnz51.toml'))
+    await v.workspace.fs.writeFile(gitConfig, Buffer.from('target="efm8bb3"\n'))
+    await diagnostics(doc.uri, 'BB3')
+    const local = v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, '.djnz51.local.toml')
+    await v.workspace.fs.writeFile(local, Buffer.from('target="efm8sb1"\n'))
+    await diagnostics(doc.uri, 'SB1')
+    await v.workspace.fs.delete(local)
+    await diagnostics(doc.uri, 'BB3')
+    await v.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+    console.log('djnz51 tracked the external gitdir and local override')
+    return
+  }
   const good = doc.getText()
   await replace(doc, good.replace('VALUE', 'missing_value'))
   await diagnostics(doc.uri, 'invalid expression')
@@ -186,6 +203,14 @@ exports.run = async () => {
     embedded.lineAt((target.range || target.targetSelectionRange).start.line).text,
     /\bprintf\b/,
   )
+  const callSite = embedded.positionAt(embedded.getText().indexOf('vprintf('))
+  const nested = await v.commands.executeCommand('vscode.executeDefinitionProvider', embedded.uri, callSite)
+  const format = nested.find((d) => (d.uri || d.targetUri).path.endsWith('/format.h'))
+  assert(format, 'vprintf in the cached stdio.h should resolve to format.h')
+  const impl = await v.workspace.openTextDocument(format.uri || format.targetUri)
+  const start = (format.range || format.targetSelectionRange).start
+  assert.match(impl.lineAt(start.line).text, /int vprintf\(/)
+  assert.match(plain(await v.commands.executeCommand('vscode.executeHoverProvider', impl.uri, start)), /vprintf/)
   const hover = await provider('Hover', program + '\n', 'ticks')
   assert.match(plain(hover), /unsigned int ticks[\s\S]*16-bit/)
   const device = '#include <device.h>\nvoid main(void) { TMR2CN0 = 0; }\n'

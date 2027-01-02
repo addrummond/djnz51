@@ -74,9 +74,29 @@ pattern's matches in alphabetical order. The first occurrence of a file
 wins. Use forward slashes in patterns. Unmatched patterns add no files.
 The server checks for new and deleted files on each analysis pass.
 
-Paths are relative to the TOML file. Unknown options and invalid values
-produce configuration diagnostics. The server searches up to the workspace
-root for the nearest configuration. An included header uses its caller's
+### Configuration discovery
+
+The server searches from the file's directory up to the workspace root.
+The nearest directory with a configuration wins. Within that directory,
+the server uses the first file it finds in this order.
+
+1. `.djnz51.local.toml` for a local override.
+2. `.git/djnz51.toml` for a private configuration outside the tracked files.
+3. `djnz51.toml` for a shared configuration.
+4. `.djnz51.toml` for a hidden shared configuration.
+
+Each file is a complete configuration. Options do not merge. An error in
+the selected file produces a diagnostic on that file. Git can track dotfiles,
+including `.djnz51.local.toml`. To avoid changing ignore rules, use
+`.git/djnz51.toml` at the repository root. In a linked worktree, run
+`git rev-parse --git-path djnz51.toml` to find its private location.
+
+Paths and globs are relative to the project directory, including when
+the file lives in Git metadata. In a worktree this means the directory
+containing the `.git` entry. Open the folder containing the project
+configuration in your editor and reload after adding the first configuration.
+
+An included header uses its caller's
 context, preferring its own project and then source order. Listing all C files
 makes that context available before you open a caller. A header with no known
 caller is checked on its own. A standalone LSP client can open loose files,
@@ -100,7 +120,7 @@ repository root.
 cd editors/vscode
 npm ci --ignore-scripts
 npm run package
-code --install-extension ./djnz51-0.1.0.vsix
+code --install-extension ./djnz51-0.1.2.vsix
 ```
 
 You can also choose **Extensions → Install from VSIX**. Open the trusted
@@ -153,7 +173,7 @@ headers as C. Selecting just djnz51 for C avoids duplicate clangd diagnostics.
 Open and trust the project folder. If needed, set `DJNZ51_LSP` in your
 shell environment to the absolute server path and restart Zed. Check
 **zed: open log** and **dev: open language server logs** for startup errors.
-The extension checks for a readable `djnz51.toml` in the worktree.
+The extension checks for a project configuration or a linked worktree.
 
 ## What to expect
 
@@ -166,8 +186,11 @@ The extension checks for a readable `djnz51.toml` in the worktree.
   Project headers can override the bundled versions.
 - Go to Definition on `printf` with `<stdio.h>` included opens a read-only
   snapshot under `djnz51-lsp/headers` in the user cache. The version is a
-  digest of the header contents. You can delete this cache with the editors
-  closed. The server recreates files as needed.
+  digest of the header contents. In VS Code you can continue from `printf`
+  to `vprintf` in `djnz51/format.h`. The server uses an active caller when
+  available. With no caller it uses the first workspace root's settings.
+  You can delete this cache with the editors closed. The server recreates
+  files as needed.
 - In a single-line macro body, Go to Definition can follow direct calls to
   functions visible at the macro definition. On an inactive line the server
   tries the enclosing branch in a temporary copy of the translation unit.

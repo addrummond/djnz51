@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -73,6 +74,21 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 		if old, ok := c.prior[k]; ok {
 			prior = old.value.trace
 		}
+		if name := cachedHeader(k.source); name != "" {
+			// Recreate the include context when the caller is closed or the
+			// header was reached through an inactive conditional.
+			if name == "djnz51/format.h" {
+				name = "stdio.h"
+			}
+			standalone := *p
+			standalone.Includes = nil
+			return standalone.checkUnit(ctx, k, func(path string) ([]byte, error) {
+				if path != k.source {
+					return nil, fs.ErrNotExist
+				}
+				return []byte("#include <" + name + ">\n"), nil
+			}, prior)
+		}
 		return p.checkUnit(ctx, k, read, prior)
 	}
 	next, err := checkUnits(ctx, docs, plan.keys, c.prior, run)
@@ -83,9 +99,13 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 	// caller. Fall back to a standalone check only when no caller is known.
 	var extra []unitKey
 	for _, header := range plan.headers {
+		source := header.source
+		if name := cachedHeader(source); name != "" {
+			source = "<djnz51/" + name + ">"
+		}
 		included := false
 		for _, entry := range next {
-			if tr := entry.value.trace; tr != nil && tr.Sources.Files[header.source] != nil {
+			if tr := entry.value.trace; tr != nil && tr.Sources.Files[source] != nil {
 				included = true
 				break
 			}

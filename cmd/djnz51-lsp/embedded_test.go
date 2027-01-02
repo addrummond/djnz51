@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/addrummond/djnz51/internal/cpp"
 )
 
 func TestEmbeddedCache(t *testing.T) {
@@ -58,5 +62,58 @@ func TestEmbeddedCache(t *testing.T) {
 	put("one")
 	if b, e := os.ReadFile(other); e != nil || string(b) != "private" {
 		t.Fatal(string(b), e)
+	}
+}
+
+func TestCachedHeaderNavigation(t *testing.T) {
+	f := newFixture(t)
+	f.set(configName, "target='efm8sb1'")
+	open := func(name string) (string, string) {
+		t.Helper()
+		text, err := cpp.HeaderText(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		uri, err := materialize(name, []byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err := pathOf(uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.docs[path] = buffer(path, text)
+		return path, text
+	}
+	ask := func(method, path, text, token string) object {
+		t.Helper()
+		pos, err := location(text, strings.Index(text, token))
+		if err != nil {
+			t.Fatal(err)
+		}
+		params, _ := json.Marshal(object{"textDocument": object{"uri": fileURI(path)}, "position": pos})
+		got, err := f.c.query(t.Context(), f.docs, "textDocument/"+method, params)
+		if err != nil || got == nil {
+			t.Fatal(method, token, got, err)
+		}
+		return got.(object)
+	}
+	f.set("main.c", "#include <stdio.h>\nvoid main(void) { printf(\"ok\"); }")
+	stdio, text := open("stdio.h")
+	got := ask("definition", stdio, text, "vprintf(")
+	format, impl := open("djnz51/format.h")
+	if got["uri"] != fileURI(format) {
+		t.Fatal(got)
+	}
+	for _, path := range []string{filepath.Join(f.root, "main.c"), stdio} {
+		delete(f.docs, path)
+		h := ask("hover", format, impl, "vprintf(")
+		label := h["contents"].(object)["value"].(string)
+		if !strings.Contains(label, "vprintf") || !strings.Contains(label, "unsigned int args") {
+			t.Fatal(label)
+		}
+		if ds := f.c.check(t.Context(), f.docs)[fileURI(format)]; len(ds) != 0 {
+			t.Fatal(ds)
+		}
 	}
 }

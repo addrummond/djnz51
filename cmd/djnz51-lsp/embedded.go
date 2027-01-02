@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+
+	"github.com/addrummond/djnz51/internal/cpp"
 )
 
 // fileURI also handles Windows drive letters. Network files are not supported.
@@ -19,6 +22,36 @@ func fileURI(path string) string {
 		p = "/" + p
 	}
 	return (&url.URL{Scheme: "file", Path: p}).String()
+}
+
+func headerPath(base, name string, data []byte) string {
+	return filepath.Join(base, "djnz51-lsp", "headers", fmt.Sprintf("%x", sha256.Sum256(data)), filepath.Base(name))
+}
+
+// Map only snapshots from this compiler version to virtual include names.
+var embeddedNames = sync.OnceValue(func() map[string]string {
+	names := map[string]string{}
+	for _, name := range cpp.Headers() {
+		if text, err := cpp.HeaderText(name); err == nil {
+			names[headerPath("", name, []byte(text))] = name
+		}
+	}
+	return names
+})
+
+func cachedHeader(path string) string {
+	if filepath.Base(filepath.Dir(filepath.Dir(path))) != "headers" {
+		return ""
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return ""
+	}
+	return embeddedNames()[rel]
 }
 
 // materialize creates a stable file: target usable by clients without a custom
@@ -32,11 +65,11 @@ func materialize(name string, data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, "djnz51-lsp", "headers", fmt.Sprintf("%x", sha256.Sum256(data)))
+	path := headerPath(base, name, data)
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, filepath.Base(name))
 	// Never open an existing entry for writing or follow a link to read it.
 	if info, e := os.Lstat(path); e == nil && info.Mode().IsRegular() && info.Size() == int64(len(data)) && info.Mode().Perm()&0222 == 0 {
 		if existing, e := os.ReadFile(path); e == nil && bytes.Equal(existing, data) {

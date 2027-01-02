@@ -18,6 +18,45 @@ import (
 
 const configName = "djnz51.toml"
 
+var configNames = []string{".djnz51.local.toml", ".git/djnz51.toml", configName, ".djnz51.toml"}
+
+func isConfigPath(path string) bool {
+	return slices.Contains(configNames, filepath.Base(path))
+}
+
+// Linked worktrees and submodules store a gitdir pointer in .git.
+func (files *fileSet) gitConfig(dir string) string {
+	git := filepath.Join(dir, ".git")
+	if marker := files.lookup(git); marker.err == nil {
+		path, ok := strings.CutPrefix(marker.text, "gitdir: ")
+		path = strings.TrimRight(path, "\r\n")
+		if !ok || path == "" || strings.ContainsAny(path, "\r\n\x00") {
+			return ""
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(dir, path)
+		}
+		git = path
+	}
+	return filepath.Join(git, configName)
+}
+
+func (files *fileSet) projectConfig(dir string) (string, fileContent) {
+	for _, name := range configNames {
+		path := filepath.Join(dir, name)
+		if name == ".git/djnz51.toml" {
+			path = files.gitConfig(dir)
+			if path == "" {
+				continue
+			}
+		}
+		if raw := files.lookup(path); !errors.Is(raw.err, fs.ErrNotExist) {
+			return path, raw
+		}
+	}
+	return "", fileContent{err: fs.ErrNotExist}
+}
+
 type config struct {
 	Target      string   `toml:"target"`
 	Sources     []string `toml:"sources"`
@@ -167,16 +206,33 @@ func planProjects(roots []string, docs snapshot) plan {
 	slices.Sort(paths)
 	files := fileSet{open: docs, disk: map[string]fileContent{}}
 	for _, path := range paths {
-		isConfig := filepath.Base(path) == configName
+		isConfig := isConfigPath(path)
 		ext := strings.ToLower(filepath.Ext(path))
 		if !isConfig && ext != ".c" && ext != ".h" {
 			continue
 		}
 		root := workspaceRoot(roots, path)
 		dir := filepath.Dir(path)
+		if isConfig && filepath.Base(path) == configName {
+			if filepath.Base(dir) == ".git" {
+				dir = filepath.Dir(dir)
+			} else if root == "" {
+				for _, candidate := range roots {
+					if files.gitConfig(candidate) == path {
+						root, dir = candidate, candidate
+						break
+					}
+				}
+			}
+		}
+		// Cache directories have no build configuration of their own.
+		if cachedHeader(path) != "" && len(roots) > 0 {
+			root, dir = roots[0], roots[0]
+		}
+		var configPath string
 		var raw fileContent
 		for {
-			raw = files.lookup(filepath.Join(dir, configName))
+			configPath, raw = files.projectConfig(dir)
 			if !errors.Is(raw.err, fs.ErrNotExist) {
 				break
 			}
@@ -199,7 +255,7 @@ func planProjects(roots []string, docs snapshot) plan {
 			}
 			out.projects[dir] = p
 			if err != nil {
-				uri := fileURI(filepath.Join(dir, configName))
+				uri := fileURI(configPath)
 				out.issues[uri] = configIssues(raw.text, err)
 				continue
 			}
