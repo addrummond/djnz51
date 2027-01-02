@@ -4,8 +4,11 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"sort"
 	"strings"
 	"time"
+
+	"github.com/addrummond/djnz51/internal/literal"
 )
 
 // Trace is optional, translation-unit-local preprocessing information. Locations
@@ -19,9 +22,10 @@ type Trace struct {
 	Directives []Directive
 	Warnings   []Diagnostic
 
-	ctx   context.Context
-	read  func(string) ([]byte, error)
-	block int
+	ctx     context.Context
+	read    func(string) ([]byte, error)
+	block   int
+	columns map[int][]int
 }
 
 // Line records both names. Presumed names must never be used for disk access.
@@ -49,7 +53,7 @@ type Expansion struct {
 // Directive records active changes only. Row -1 denotes a predefined macro.
 // Include is the resolved name, including the <djnz51/...> virtual namespace.
 type Directive struct {
-	Row, Col                  int
+	Row, Col, EndRow, End     int
 	Name, Body, Include       string
 	Params                    []string
 	Function, Variadic, Undef bool
@@ -69,7 +73,7 @@ func ProcessTracked(ctx context.Context, path string, includes, defines []string
 	t.Sources.trace = t
 	data, err := processUnit(path, includes, defines, nil, &t.Sources, nil, time.Now(), io.Discard, nil)
 	t.Sources.trace = nil
-	t.ctx, t.read = nil, nil
+	t.ctx, t.read, t.columns = nil, nil, nil
 	return data, t, err
 }
 
@@ -90,8 +94,57 @@ func (t *Trace) lines(path, file string, start, presumed, end int, active bool) 
 		t.Lines = append(t.Lines, Line{path, file, n, presumed + n - start, active})
 	}
 }
-func (t *Trace) define(row, col int, name string, m *macro) {
-	t.Directives = append(t.Directives, Directive{Row: row, Col: col, Name: name, Body: m.body, Params: m.params, Function: m.fn, Variadic: m.variadic})
+
+// Ask the same universal-character-name normalizer to map physical byte
+// boundaries. Only lines containing normalized identifiers need this table.
+func (t *Trace) escapedColumns(row int, raw string, continuations int) {
+	if t.columns == nil {
+		t.columns = map[int][]int{}
+	}
+	offsets := make([]int, len(raw)+1)
+	for i := range offsets {
+		offsets[i] = i
+	}
+	literal.IdentifierNamesAt(raw, offsets)
+	start := 0
+	for i := 0; i <= continuations; i++ {
+		loc := t.Lines[row+i]
+		n := len(t.Sources.Files[loc.Path][loc.Physical-1])
+		if i < continuations {
+			n--
+		}
+		t.columns[row+i] = offsets[start : start+n+1]
+		start += n
+	}
+}
+
+func (t *Trace) column(row, col int) int {
+	if offsets := t.columns[row]; len(offsets) > 0 {
+		return sort.Search(len(offsets), func(i int) bool { return offsets[i] >= offsets[0]+col })
+	}
+	return col
+}
+
+func (t *Trace) define(row, col int, name string, m *macro, breaks []int) {
+	endRow, end := row, col+len(name)
+	firstBase, lastBase := 0, 0
+	for _, off := range breaks {
+		if off >= end-1 {
+			break
+		}
+		endRow++
+		lastBase = off
+		if off < col {
+			row++
+			firstBase = off
+		}
+	}
+	col -= firstBase
+	end -= lastBase
+	t.Directives = append(t.Directives, Directive{
+		Row: row, Col: t.column(row, col), EndRow: endRow, End: t.column(endRow, end),
+		Name: name, Body: m.body, Params: m.params, Function: m.fn, Variadic: m.variadic,
+	})
 }
 
 // Recover offsets while tokens still refer to the unexpanded stream. Splicing
@@ -119,7 +172,7 @@ func (t *Trace) input(text string, breaks []int, tokens []ppToken) {
 			base = breaks[0]
 			breaks = breaks[1:]
 		}
-		t.Tokens = append(t.Tokens, Spelling{word, start, col, row, i - base + 1})
+		t.Tokens = append(t.Tokens, Spelling{word, start, t.column(start, col), row, t.column(row, i-base+1)})
 		tokens[k].origin = uint32(len(t.Tokens))
 	}
 }
@@ -128,6 +181,7 @@ func (t *Trace) input(text string, breaks []int, tokens []ppToken) {
 // a callback in the compiler's tight token-writing loop.
 func (t *Trace) output(text string, line int, tokens []ppToken) {
 	base, i := 0, 0
+	var remaining, operator, startLine int
 	for _, tok := range tokens {
 		for i < len(text) && space(text[i]) {
 			if text[i] == '\n' {
@@ -135,6 +189,23 @@ func (t *Trace) output(text string, line int, tokens []ppToken) {
 				base = i + 1
 			}
 			i++
+		}
+		// expandLine replaces a valid _Pragma ( literal ) with one space
+		// and its original newlines before the parser reads this block.
+		if tok.text == "_Pragma" && remaining == 0 {
+			remaining, operator, startLine = 4, i, line
+		}
+		if remaining > 0 {
+			i += len(tok.text)
+			remaining--
+			if remaining == 0 {
+				if line == startLine {
+					base += i - operator - 1
+				} else {
+					base = i
+				}
+			}
+			continue
 		}
 		if tok.origin != 0 {
 			t.Expanded = append(t.Expanded, Expansion{tok.text, line, i - base + 1, int(tok.origin) - 1})

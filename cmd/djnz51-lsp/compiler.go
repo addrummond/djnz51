@@ -154,16 +154,16 @@ func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte,
 	for _, w := range tr.Warnings {
 		u.preprocessIssue(w, 2)
 	}
-	if err != nil {
+	preprocessFailed := err != nil
+	if preprocessFailed {
 		var pp cpp.Diagnostic
 		if errors.As(err, &pp) {
 			u.preprocessIssue(pp, 1)
 		} else {
 			u.add(u.key.source, span{}, 1, err.Error())
 		}
-		return
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || preprocessFailed && len(data) == 0 {
 		return
 	}
 	idx, err := ir.IndexUnit(ir.Unit{Name: u.key.source, Source: data}, p.model, len(tr.Expanded)+1)
@@ -171,7 +171,7 @@ func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte,
 		idx = u.recoverScope(idx, data, p.model)
 	}
 	u.collect(idx)
-	if err == nil {
+	if err == nil || preprocessFailed {
 		return
 	}
 	issues := []error{err}
@@ -195,10 +195,9 @@ func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte,
 }
 func (u *unit) preprocessIssue(d cpp.Diagnostic, severity int) {
 	file, n := u.key.source, 1
-	for _, line := range u.trace.Lines {
-		if line.File == d.File && line.Presumed == d.Line {
-			file, n = line.Path, line.Physical
-		}
+	if d.TraceRow >= 0 {
+		line := u.trace.Lines[d.TraceRow]
+		file, n = line.Path, line.Physical
 	}
 	u.lineIssue(file, n, severity, d.Message)
 }

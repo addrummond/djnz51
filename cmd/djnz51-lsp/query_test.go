@@ -201,3 +201,22 @@ func TestSignature(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginalLocations(t *testing.T) {
+	f := newFixture(t)
+	uri := fileURI(filepath.Join(f.root, "main.c"))
+	f.definition("#define def\n#ifdef §def\n#endif\n", uri, position{0, 8})
+	f.definition("#define \\\n  ALIAS 1\nint x = §ALIAS;\n", uri, position{1, 2})
+	f.definition("_Pragma(\"once\") int n;\nint f(void){return §n;}", uri, position{0, 20})
+	f.definition("int \\u03b1, n;\nint f(void){return §n;}", uri, position{0, 12})
+	f.definition("int §n;\n#error failure\n", uri, position{0, 4})
+}
+
+func TestRepeatedPresumedLocation(t *testing.T) {
+	f := newFixture(t)
+	uri := f.set("main.c", "#line 42 \"virtual.c\"\n#warning one\n#line 42 \"virtual.c\"\n#warning two\n")
+	ds := f.c.check(t.Context(), f.docs)[uri]
+	if len(ds) != 2 || ds[0].Range.Start.Line != 1 || ds[1].Range.Start.Line != 3 {
+		t.Fatal(ds)
+	}
+}

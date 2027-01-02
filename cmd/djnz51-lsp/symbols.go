@@ -226,7 +226,7 @@ func (u *unit) member(base *symbol, name string) *symbol {
 
 func macroSymbol(d cpp.Directive) *symbol {
 	s := &symbol{name: d.Name, macro: true, kind: constantKind, defined: true}
-	s.at = cpp.Spelling{Text: d.Name, Row: d.Row, EndRow: d.Row, Col: d.Col, End: d.Col + len(d.Name)}
+	s.at = cpp.Spelling{Text: d.Name, Row: d.Row, EndRow: d.EndRow, Col: d.Col, End: d.End}
 	s.label = "#define " + d.Name
 	if d.Function {
 		s.params = slices.Clone(d.Params)

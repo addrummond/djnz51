@@ -181,7 +181,7 @@ func (q cursor) base(i int) *symbol {
 
 func (q cursor) include() string {
 	for _, d := range q.trace.Directives {
-		if d.Row == q.row && d.Include != "" {
+		if d.Row <= q.row && q.row <= d.EndRow && d.Include != "" {
 			return d.Include
 		}
 	}

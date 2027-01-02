@@ -165,10 +165,10 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 	data, ok := overlay[abs]
 	if p.trace != nil {
 		for name, m := range p.macros {
-			p.trace.define(-1, 0, name, m)
+			p.trace.define(-1, 0, name, m, nil)
 		}
 		for _, name := range []string{"__LINE__", "__FILE__"} {
-			p.trace.define(-1, 0, name, &macro{})
+			p.trace.define(-1, 0, name, &macro{}, nil)
 		}
 		data, err = p.trace.read(abs)
 		if err != nil {
@@ -182,6 +182,10 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 	}
 	var out strings.Builder
 	if err := p.processFile(abs, data, includes, &out); err != nil {
+		if p.trace != nil {
+			// An editor can still index completed declarations before a failed directive.
+			return []byte(out.String()), err
+		}
 		return nil, err
 	}
 	// Before the first line marker, the parser uses the input spelling.
@@ -233,7 +237,11 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 		}
 		blanks := strings.Repeat("\n", end+2-physical)
 		p.line = lineNo
-		directiveLine := literal.IdentifierNamesAt(stripComments(raw, &inBlockComment), breaks)
+		cleaned := stripComments(raw, &inBlockComment)
+		directiveLine := literal.IdentifierNamesAt(cleaned, breaks)
+		if p.trace != nil && len(directiveLine) != len(cleaned) {
+			p.trace.escapedColumns(row, cleaned, len(breaks))
+		}
 		trimmed := strings.TrimSpace(directiveLine)
 		if strings.HasPrefix(trimmed, "#") {
 			directive := strings.TrimSpace(strings.TrimPrefix(trimmed, "#"))
@@ -324,7 +332,7 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 					}
 					if p.trace != nil {
 						name, _ := splitDirective(rest)
-						p.trace.define(row, strings.Index(directiveLine, rest)+1, name, p.macros[name])
+						p.trace.define(row, strings.LastIndex(directiveLine, rest)+1, name, p.macros[name], breaks)
 					}
 				}
 				out.WriteString(blanks)
@@ -391,7 +399,7 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 					return p.fail(file, lineNo, err.Error())
 				}
 				if p.trace != nil {
-					p.trace.Directives = append(p.trace.Directives, Directive{Row: row, Include: included, Name: rest, Col: strings.Index(directiveLine, rest) + 1})
+					p.trace.Directives = append(p.trace.Directives, Directive{Row: row, EndRow: row + len(breaks), Include: included, Name: rest, Col: strings.LastIndex(directiveLine, rest) + 1})
 				}
 				fmt.Fprintf(out, "#line 1 %q 1\n", included)
 				if err := p.processFile(included, contents, includes, out); err != nil {
@@ -419,12 +427,17 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 			for index+1 < len(lines) {
 				raw, end, offsets := literal.LogicalLine(lines, index+1)
 				comment := inBlockComment
-				next := literal.IdentifierNamesAt(stripComments(raw, &comment), offsets)
+				cleaned := stripComments(raw, &comment)
+				next := literal.IdentifierNamesAt(cleaned, offsets)
 				if strings.HasPrefix(strings.TrimSpace(next), "#") {
 					break
 				}
 				if p.trace != nil {
+					start := len(p.trace.Lines)
 					p.trace.lines(clean, file, index+2, index+2+delta, end+1, true)
+					if len(next) != len(cleaned) {
+						p.trace.escapedColumns(start, cleaned, len(offsets))
+					}
 				}
 				for _, off := range offsets {
 					breaks = append(breaks, block.Len()+off)
@@ -713,21 +726,36 @@ type Diagnostic struct {
 	File    string
 	Line    int
 	Message string
+	// TraceRow records the occurrence before a later #line can reuse it.
+	TraceRow int
 }
 
 func (d Diagnostic) Error() string {
 	return fmt.Sprintf("%s:%d: %s", d.File, d.Line, d.Message)
 }
 
+func (p *processor) diagnostic(file string, line int, message string) Diagnostic {
+	d := Diagnostic{file, line, message, -1}
+	if p.trace != nil {
+		for i, at := range slices.Backward(p.trace.Lines) {
+			if at.File == file && at.Presumed == line {
+				d.TraceRow = i
+				break
+			}
+		}
+	}
+	return d
+}
+
 func (p *processor) warning(file string, line int, message string) {
 	if p.trace != nil {
-		p.trace.Warnings = append(p.trace.Warnings, Diagnostic{file, line, message})
+		p.trace.Warnings = append(p.trace.Warnings, p.diagnostic(file, line, message))
 		return
 	}
 	fmt.Fprintf(p.warnings, "%s:%d: warning: %s\n", file, line, message)
 }
 func (p *processor) fail(path string, line int, message string) error {
-	return Diagnostic{path, line, message}
+	return p.diagnostic(path, line, message)
 }
 
 func splitDirective(s string) (string, string) {
