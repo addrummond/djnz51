@@ -1,39 +1,69 @@
 package main
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/addrummond/djnz51/internal/cpp"
 	"github.com/addrummond/djnz51/internal/parse"
 )
 
-// #line can give two physical tokens the same presumed coordinate. Reject
-// collisions rather than navigating to the last one encountered.
-type coordinate struct {
+// Group the ordered expansions by line. Avoid storing two long path keys
+// per token, especially for device headers. If #line makes multiple physical
+// lines indistinguishable, leave the presumed line unmapped.
+type sourceLine struct {
 	source, file string
-	line, col    int
+	line         int
 }
 
 func (u *unit) mapPositions() {
 	tr := u.trace
-	u.positions = make(map[coordinate]int, len(tr.Expanded))
-	for _, e := range tr.Expanded {
-		line := tr.Lines[tr.Tokens[e.Origin].Row]
-		key := coordinate{line.Path, line.File, e.Line, e.Col}
-		id := e.Origin
-		if old, ok := u.positions[key]; ok && old != id {
-			id = -1
+	u.positions = make(map[sourceLine][]cpp.Expansion)
+	for i := 0; i < len(tr.Expanded); {
+		first := tr.Expanded[i]
+		loc := tr.Lines[tr.Tokens[first.Origin].Row]
+		key := sourceLine{loc.Path, loc.File, first.Line}
+		end := i + 1
+		for end < len(tr.Expanded) {
+			e := tr.Expanded[end]
+			if e.Line != key.line || e.Col <= tr.Expanded[end-1].Col {
+				break
+			}
+			next := tr.Lines[tr.Tokens[e.Origin].Row]
+			if next.Path != key.source || next.File != key.file {
+				break
+			}
+			end++
 		}
-		u.positions[key] = id
+		if _, duplicate := u.positions[key]; duplicate {
+			u.positions[key] = nil
+		} else {
+			u.positions[key] = tr.Expanded[i:end]
+		}
+		i = end
 	}
 }
+
+func (u *unit) ordinal(tok parse.Token) int {
+	line := u.positions[sourceLine{tok.Source, tok.File, tok.Line}]
+	i, ok := slices.BinarySearchFunc(line, tok.Col, func(e cpp.Expansion, col int) int {
+		return cmp.Compare(e.Col, col)
+	})
+	if !ok {
+		return -1
+	}
+	return line[i].Origin
+}
+
 func (u *unit) spelling(tok parse.Token) (cpp.Spelling, bool) {
-	i, ok := u.positions[coordinate{tok.Source, tok.File, tok.Line, tok.Col}]
-	if !ok || i < 0 {
+	i := u.ordinal(tok)
+	if i < 0 {
 		return cpp.Spelling{}, false
 	}
 	return u.trace.Tokens[i], true
 }
+
 func bytePosition(lines []string, n, col int) position {
 	if n <= 0 || n > len(lines) {
 		return position{}

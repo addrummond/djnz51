@@ -35,17 +35,11 @@ type symbol struct {
 }
 type scope struct{ start, end int }
 type symbols struct {
-	all    []*symbol
-	byID   map[parse.Token]*symbol
-	uses   map[int]*symbol
-	byName map[string][]*symbol
-}
-
-func (u *unit) ordinal(t parse.Token) int {
-	if v, ok := u.positions[coordinate{t.Source, t.File, t.Line, t.Col}]; ok {
-		return v
-	}
-	return -1
+	members map[string]map[string]parse.Token
+	all     []*symbol
+	byID    map[parse.Token]*symbol
+	uses    map[int]*symbol
+	byName  map[string][]*symbol
 }
 
 func (u *unit) scopeEnd(t parse.Token) int {
@@ -55,12 +49,8 @@ func (u *unit) scopeEnd(t parse.Token) int {
 	return u.ordinal(t)
 }
 
-func (u *unit) collect() {
-	if u.index == nil {
-		return
-	}
-	idx := u.index
-	u.syms = symbols{byID: map[parse.Token]*symbol{}, byName: map[string][]*symbol{}, uses: map[int]*symbol{}}
+func (u *unit) collect(idx *ir.Index) {
+	u.syms = symbols{members: idx.Members, byID: map[parse.Token]*symbol{}, byName: map[string][]*symbol{}, uses: map[int]*symbol{}}
 	var scopes []scope
 	fields := map[*parse.Declaration]bool{}
 	parameters := map[*parse.Declaration]bool{}
@@ -228,10 +218,10 @@ func (u *unit) resolve(path, name string, i int) *symbol {
 	return best
 }
 func (u *unit) member(base *symbol, name string) *symbol {
-	if base == nil || u.index == nil {
+	if base == nil {
 		return nil
 	}
-	return u.syms.byID[u.index.Members[base.binding.Record][name]]
+	return u.syms.byID[u.syms.members[base.binding.Record][name]]
 }
 
 func macroSymbol(d cpp.Directive) *symbol {

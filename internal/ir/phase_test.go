@@ -51,7 +51,7 @@ func TestCheckedStringWrites(t *testing.T) {
  char a[6]={"ab" "\0c",[1]=0};
  char b[2][3]={"bad",[0]="y",[1]="abc"};
  }`
-	u := readUnit(Unit{Name: "strings.c", Source: []byte(src)}, false)
+	u := readUnit(Unit{Name: "strings.c", Source: []byte(src)}, false, 0)
 	m, err := checkUnits([]syntaxUnit{u}, nil, MemoryModel{}, &addressPlan{})
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestPhaseDiagnostics(t *testing.T) {
 		{`void f(){goto missing;}`, "undefined label"},
 		{`void f(){_Atomic(int) v;__djnz51_atomic_load_explicit(&v,3);}`, "invalid memory order"},
 	} {
-		u := readUnit(Unit{Name: "bad.c", Source: []byte(tc.src)}, false)
+		u := readUnit(Unit{Name: "bad.c", Source: []byte(tc.src)}, false, 0)
 		plan := &addressPlan{full: map[string]bool{}}
 		for range 2 {
 			m, err := checkUnits([]syntaxUnit{u}, nil, MemoryModel{}, plan)

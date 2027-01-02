@@ -129,8 +129,8 @@ func (q cursor) complete(docs snapshot) []object {
 		i--
 	}
 	if op := q.token(i); op == "." || op == "->" {
-		if base := q.base(i - 1); base != nil && q.index != nil {
-			for name, id := range q.index.Members[base.binding.Record] {
+		if base := q.base(i - 1); base != nil {
+			for name, id := range q.syms.members[base.binding.Record] {
 				if member := q.syms.byID[id]; matches(name) && member != nil {
 					items.symbol(member)
 				}

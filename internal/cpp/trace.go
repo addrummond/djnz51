@@ -56,9 +56,16 @@ type Directive struct {
 }
 
 // ProcessTracked runs normal preprocessing against an editor snapshot. read
-// receives absolute candidate paths, including unsuccessful lookups.
-func ProcessTracked(ctx context.Context, path string, includes, defines []string, read func(string) ([]byte, error)) ([]byte, *Trace, error) {
+// receives absolute candidate paths, including unsuccessful lookups. On an
+// edit, use only the previous unit's lengths to size new, independent buffers.
+func ProcessTracked(ctx context.Context, path string, includes, defines []string, read func(string) ([]byte, error), prior *Trace) ([]byte, *Trace, error) {
 	t := &Trace{ctx: ctx, read: read}
+	if prior != nil {
+		t.Lines = make([]Line, 0, len(prior.Lines)+16)
+		t.Tokens = make([]Spelling, 0, len(prior.Tokens)+64)
+		t.Expanded = make([]Expansion, 0, len(prior.Tokens)*5/4+64)
+		t.Directives = make([]Directive, 0, len(prior.Directives)+16)
+	}
 	t.Sources.trace = t
 	data, err := processUnit(path, includes, defines, nil, &t.Sources, nil, time.Now(), io.Discard, nil)
 	t.Sources.trace = nil

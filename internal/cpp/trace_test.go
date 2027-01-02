@@ -22,7 +22,7 @@ func TestTrackedPreprocessing(t *testing.T) {
 			return b, nil
 		}
 		return nil, os.ErrNotExist
-	})
+	}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -67,7 +67,7 @@ func TestTraceParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, tr, e := ProcessTracked(t.Context(), path, nil, defs, os.ReadFile)
+		got, tr, e := ProcessTracked(t.Context(), path, nil, defs, os.ReadFile, nil)
 		if e != nil || !bytes.Equal(got, want) {
 			t.Fatalf("%s: %v", file, e)
 		}

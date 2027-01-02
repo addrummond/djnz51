@@ -47,8 +47,7 @@ type unit struct {
 	key       unitKey
 	profile   target.Profile
 	trace     *cpp.Trace
-	index     *ir.Index
-	positions map[coordinate]int
+	positions map[sourceLine][]cpp.Expansion
 	syms      symbols
 	includes  []string
 	issues    reports
@@ -76,7 +75,11 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 	run := func(ctx context.Context, k unitKey, read func(string) ([]byte, error)) *unit {
 		p := plan.projects[k.root]
 		u := &unit{key: k, includes: p.Includes, profile: p.profile, issues: reports{}}
-		u.check(ctx, p, read)
+		var prior *cpp.Trace
+		if old, ok := c.prior[k]; ok {
+			prior = old.value.trace
+		}
+		u.check(ctx, p, read, prior)
 		return u
 	}
 	next, err := checkUnits(ctx, docs, plan.keys, c.prior, run)
@@ -130,17 +133,23 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 	return v, nil
 }
 
-func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte, error)) {
+func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte, error), prior *cpp.Trace) {
 	// Editor buffers routinely end in the middle of a token. Contain unexpected
 	// frontend panics to the affected translation unit.
 	defer func() {
 		if r := recover(); r != nil {
 			u.add(u.key.source, span{}, 1, fmt.Sprintf("frontend error: %v", r))
-			u.index = nil
+			u.syms = symbols{}
 		}
 	}()
-	data, tr, err := cpp.ProcessTracked(ctx, u.key.source, p.Includes, p.Defines, read)
+	data, tr, err := cpp.ProcessTracked(ctx, u.key.source, p.Includes, p.Defines, read, prior)
 	u.trace = tr
+	// Locations and the syntax tree are only needed while constructing the
+	// immutable symbol index. Keep original tokens for cursor queries.
+	defer func() {
+		u.positions = nil
+		tr.Expanded = nil
+	}()
 	u.mapPositions()
 	for _, w := range tr.Warnings {
 		u.preprocessIssue(w, 2)
@@ -157,11 +166,11 @@ func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte,
 	if ctx.Err() != nil {
 		return
 	}
-	u.index, err = ir.IndexUnit(ir.Unit{Name: u.key.source, Source: data}, p.model)
+	idx, err := ir.IndexUnit(ir.Unit{Name: u.key.source, Source: data}, p.model, len(tr.Expanded)+1)
 	if err != nil && ctx.Err() == nil {
-		u.recoverScope(data, p.model)
+		idx = u.recoverScope(idx, data, p.model)
 	}
-	u.collect()
+	u.collect(idx)
 	if err == nil {
 		return
 	}
@@ -217,10 +226,10 @@ const recoveryFile = "<djnz51-lsp-end>"
 // including the declarations preceding the cursor. Ask the same checker for a
 // second, index-only pass with unmatched delimiters closed. Never report errors
 // or locations from that pass.
-func (u *unit) recoverScope(data []byte, model ir.MemoryModel) {
-	tree := u.index.Tree
+func (u *unit) recoverScope(original *ir.Index, data []byte, model ir.MemoryModel) *ir.Index {
+	tree := original.Tree
 	if len(tree.Declarations) == 0 || tree.Declarations[len(tree.Declarations)-1].Invalid == "" {
-		return
+		return original
 	}
 	var closers []byte
 	for _, tok := range u.trace.Expanded {
@@ -233,13 +242,13 @@ func (u *unit) recoverScope(data []byte, model ir.MemoryModel) {
 			closers = append(closers, '}')
 		case ")", "]", "}":
 			if len(closers) == 0 || closers[len(closers)-1] != tok.Text[0] {
-				return
+				return original
 			}
 			closers = closers[:len(closers)-1]
 		}
 	}
 	if len(closers) == 0 || len(closers) > 512 {
-		return
+		return original
 	}
 	data = fmt.Appendf(data, "\n#line 1 %q\n", recoveryFile)
 	for _, ch := range slices.Backward(closers) {
@@ -249,8 +258,9 @@ func (u *unit) recoverScope(data []byte, model ir.MemoryModel) {
 		data = append(data, ch)
 	}
 	data = append(data, ';', '\n')
-	idx, _ := ir.IndexUnit(ir.Unit{Name: u.key.source, Source: data}, model)
-	if len(idx.Declarations) >= len(u.index.Declarations) {
-		u.index = idx
+	idx, _ := ir.IndexUnit(ir.Unit{Name: u.key.source, Source: data}, model, len(u.trace.Expanded)+len(closers)*2+2)
+	if len(idx.Declarations) >= len(original.Declarations) {
+		return idx
 	}
+	return original
 }

@@ -18,7 +18,7 @@ int f(struct Data *d, word a) {
 int bad(void) { return missing; }`
 	for _, far := range []bool{false, true} {
 		u := Unit{"main.c", []byte(source)}
-		x, err := IndexUnit(u, MemoryModel{FarPointers: far})
+		x, err := IndexUnit(u, MemoryModel{FarPointers: far}, 0)
 		var diagnostic Diagnostic
 		if !errors.As(err, &diagnostic) || diagnostic.At.Line != 9 || err.Error() != CheckUnitWithPointers(u, far).Error() {
 			t.Fatal(err)

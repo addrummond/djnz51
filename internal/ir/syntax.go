@@ -13,9 +13,10 @@ type syntaxUnit struct {
 	errors diagnostics
 }
 
-func readUnit(u Unit, runtime bool) syntaxUnit {
+func readUnit(u Unit, runtime bool, tokenHint int) syntaxUnit {
 	input := syntaxUnit{name: u.Name}
 	var options parse.Options
+	options.TokenHint = tokenHint
 	if runtime {
 		options.Typedefs = []string{"__fp_word48"}
 	}

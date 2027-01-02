@@ -77,7 +77,7 @@ func TestPublicProjects(t *testing.T) {
 					t.Fatal("no units")
 				}
 				for _, cached := range c.prior {
-					if cached.value.index == nil {
+					if cached.value.syms.byID == nil {
 						t.Fatal("no index")
 					}
 				}
@@ -128,5 +128,32 @@ func TestMappedDiagnostic(t *testing.T) {
 	start, _ := location(src, strings.Index(src, "bad"))
 	if len(got) != 1 || got[0].Range.Start != start || got[0].Range.End.Character != start.Character+3 {
 		t.Fatal(got, start)
+	}
+}
+
+// BenchmarkEditDigits includes all source and header preprocessing, parsing,
+// checking and index construction, excluding transport and the debounce timer.
+func BenchmarkEditDigits(b *testing.B) {
+	root, err := filepath.Abs("../../benchmarks")
+	if err != nil {
+		b.Fatal(err)
+	}
+	path := filepath.Join(root, "threads", "digits.c")
+	source, err := os.ReadFile(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	conf := filepath.Join(root, configName)
+	docs := snapshot{conf: buffer(conf, "target='efm8bb3'\nsources=['threads/digits.c']\nmax-threads=2")}
+	versions := []document{buffer(path, string(source)), buffer(path, string(source)+"\n")}
+	c := compiler{roots: []string{root}}
+	version := 0
+	for b.Loop() {
+		docs[path] = versions[version]
+		result := c.check(b.Context(), docs)
+		if len(result[docs[path].URI]) != 0 {
+			b.Fatal(result)
+		}
+		version = 1 - version
 	}
 }

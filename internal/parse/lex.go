@@ -40,16 +40,19 @@ func spliceLines(s string) (string, []int) {
 }
 
 func Lex(s, file string, report func(Token, string)) []Token {
-	return lex(s, file, report, nil)
+	return lex(s, file, report, nil, 0)
 }
 
 // Preserve literal spelling for definition comparisons, even when the
 // expression parser needs a normalized token.
-func lex(s, file string, report func(Token, string), raw map[int]string) []Token {
+func lex(s, file string, report func(Token, string), raw map[int]string, hint int) []Token {
 	s, breaks := spliceLines(s)
 	s = literal.IdentifierNamesAt(s, breaks)
 	size := len(s)
 	var out []Token
+	if hint > 0 {
+		out = make([]Token, 0, hint)
+	}
 	line, col := 1, 1
 	source := file
 	var parents []string

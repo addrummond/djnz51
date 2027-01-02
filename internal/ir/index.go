@@ -31,8 +31,8 @@ type Binding struct {
 
 // IndexUnit runs the checker on one recovered tree. It returns partial facts
 // on errors and stops before lowering, linking and instruction selection.
-func IndexUnit(u Unit, model MemoryModel) (*Index, error) {
-	input := readUnit(u, false)
+func IndexUnit(u Unit, model MemoryModel, tokenHint int) (*Index, error) {
+	input := readUnit(u, false, tokenHint)
 	idx := &Index{Tree: input.tree, Declarations: make(map[token]Binding), Uses: make(map[token]token), Members: make(map[string]map[string]token), Tags: make(map[string]token)}
 	input.index = idx
 	_, err := checkUnits([]syntaxUnit{input}, nil, model, &addressPlan{current: map[string]bool{}})

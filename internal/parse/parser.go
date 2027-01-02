@@ -111,9 +111,10 @@ func (p *Parser) typeStart(t Token) bool {
 	return false
 }
 
-// Options supplies implementation-defined typedefs visible before the first declaration.
+// Options configures a single translation unit.
 type Options struct {
-	Typedefs []string
+	Typedefs  []string // implementation-defined names visible before the first declaration
+	TokenHint int      // optional capacity estimate from preprocessing
 }
 
 // Parse consumes a complete preprocessed source. Lexical diagnostics go to
@@ -121,7 +122,7 @@ type Options struct {
 // so clients can present them in source order.
 func (o Options) Parse(src, file string, report func(Token, string)) *Unit {
 	p := Parser{raw: map[int]string{}}
-	p.Tokens = lex(src, file, report, p.raw)
+	p.Tokens = lex(src, file, report, p.raw, o.TokenHint)
 	p.tokenCount = len(p.Tokens)
 	for _, name := range o.Typedefs {
 		p.bind(Token{Text: name}, true)

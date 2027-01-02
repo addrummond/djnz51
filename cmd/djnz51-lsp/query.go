@@ -201,7 +201,7 @@ func (q cursor) definition(v *view, s *symbol) any {
 		var candidate *symbol
 		var found *unit
 		for _, other := range v.units {
-			if other.key.root != q.key.root || other.index == nil {
+			if other.key.root != q.key.root || other.syms.byID == nil {
 				continue
 			}
 			if other != q.unit && (s.binding.Static || s.binding.Private) {

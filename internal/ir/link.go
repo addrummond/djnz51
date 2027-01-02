@@ -177,7 +177,7 @@ func parseUnits(units []Unit, interrupts map[int]string, checkOnly bool, model M
 func readTrees(units []Unit) []syntaxUnit {
 	trees := make([]syntaxUnit, len(units))
 	for i, u := range units {
-		trees[i] = readUnit(u, false)
+		trees[i] = readUnit(u, false, 0)
 	}
 	return trees
 }
@@ -292,7 +292,7 @@ func (m *checkedModule) build(plan *addressPlan, checkOnly bool, unitCount int) 
 		}
 		if len(runtime) != 0 {
 			prog.RuntimeSource = &Unit{Name: "<softfloat>", Source: runtime}
-			u := readUnit(*prog.RuntimeSource, true)
+			u := readUnit(*prog.RuntimeSource, true, 0)
 			rt := newModule(model, nil)
 			rt.linked, rt.files, rt.anonymous, rt.hot = m.linked, m.files, m.anonymous, m.hot
 			rt.Interrupts, rt.IRQPriorities, rt.FirmwareIRQs = prog.Interrupts, prog.IRQPriorities, prog.FirmwareIRQs
