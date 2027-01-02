@@ -43,6 +43,51 @@ exports.run = async () => {
   await diagnostics(doc.uri,'invalid expression')
   await replace(header,original+'\n')
   await diagnostics(doc.uri,null)
+  const defs = await v.commands.executeCommand('vscode.executeDefinitionProvider',doc.uri,doc.positionAt(good.indexOf('consume')))
+  assert(defs.some(d=>(d.uri||d.targetUri).toString()===header.uri.toString()))
+  const symbols = await v.commands.executeCommand('vscode.executeDocumentSymbolProvider',doc.uri)
+  assert(symbols.some(s=>s.name==='main'))
+  async function provider(command, source, needle, advance = 0) {
+    await replace(doc,source)
+    const index = source.lastIndexOf(needle)
+    assert(index >= 0)
+    return v.commands.executeCommand('vscode.execute'+command+'Provider',doc.uri,doc.positionAt(index+advance))
+  }
+  const program = '#include <stdio.h>\n#include <stdint.h>\nuint16_t ticks;\nvoid main(void) { printf("ok"); }\n'
+  const printf = await provider('Definition',program,'printf')
+  const target = printf.find(d=>(d.uri||d.targetUri).scheme==='file')
+  assert(target)
+  const embedded = await v.workspace.openTextDocument(target.uri||target.targetUri)
+  assert.notEqual(embedded.uri.toString(),doc.uri.toString())
+  assert.match(embedded.lineAt((target.range||target.targetSelectionRange).start.line).text,/\bprintf\b/)
+  const hover = await provider('Hover',program+'\n','ticks')
+  function plain(hovers) {
+    return hovers.flatMap(h=>h.contents.map(c=>c.value||c)).join(' ').replaceAll('\\','').replaceAll('&nbsp;',' ')
+  }
+  assert.match(plain(hover),/unsigned int ticks[\s\S]*16-bit/)
+  const device = '#include <device.h>\nvoid main(void) { TMR2CN0 = 0; }\n'
+  assert.match(plain(await provider('Hover',device,'TMR2CN0')),/SFR 0xC8/)
+  const bit = device.replace('TMR2CN0','TMR2CN0_TR2')
+  assert.match(plain(await provider('Hover',bit,'TMR2CN0_TR2')),/TMR2CN0 .*bit 2.*0x04/)
+  const call = 'int inner(int x,int y);\nint outer(int first,int second);\nvoid main(void){outer(inner(1,2),'
+  const help = await provider('SignatureHelp',call,',',1)
+  assert.match(help.signatures[help.activeSignature||0].label,/outer/)
+  assert.equal(help.signatures[help.activeSignature||0].activeParameter ?? help.activeParameter,1)
+  const prefix = 'TMR2CN0_'
+  const list = await provider('CompletionItem','#include <device.h>\nvoid main(void){'+prefix,prefix,prefix.length)
+  const labels = result => result.items.map(i=>i.label.label||i.label)
+  for (const name of ['TMR2CN0_TR2','TMR2CN0_TF2H']) assert(labels(list).includes(name))
+  const testPart = '#include <device.h>\n#ifdef __EFM8BB3__\n#error confirmed_BB3\n#else\n#error confirmed_SB1\n#endif\n'
+  const config = v.Uri.joinPath(v.workspace.workspaceFolders[0].uri,'djnz51.toml')
+  for (const [part, wanted, wrong] of [['BB3','TMR4CN0','PMU0CF'],['SB1','PMU0CF','TMR4CN0']]) {
+    if (part === 'SB1') await v.workspace.fs.writeFile(config, Buffer.from('target="efm8sb1"\nsources=["main.c"]\n'))
+    await replace(doc,testPart+'// '+part+'\n')
+    await diagnostics(doc.uri,'confirmed_'+part)
+    const source = '#include <device.h>\nvoid main(void){ }\n// '+part
+    const all = labels(await provider('CompletionItem',source,'{',1))
+    assert(all.includes(wanted),wanted)
+    assert(!all.includes(wrong),wrong)
+  }
   await v.window.showTextDocument(header)
   await v.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
   await v.window.showTextDocument(doc)

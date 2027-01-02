@@ -12,5 +12,5 @@
   }}},
   "dependencies":{"vscode-languageclient":"9.0.1"},
   "devDependencies":{"@vscode/test-electron":"2.5.2","@vscode/vsce":"3.6.0"},
-  "scripts":{"package":"vsce package --allow-missing-repository --skip-license","test":"node test/run.js"}
+  "scripts":{"package":"vsce package --allow-missing-repository","test":"node test/run.js"}
 }

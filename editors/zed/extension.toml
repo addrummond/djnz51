@@ -1,0 +1,11 @@
+id = "djnz51"
+name = "djnz51"
+version = "0.1.0"
+schema_version = 1
+authors = ["djnz51 contributors"]
+description = "Local djnz51 language server for C projects"
+repository = "https://github.com/addrummond/djnz51"
+
+[language_servers.djnz51]
+name = "djnz51"
+languages = ["C"]
