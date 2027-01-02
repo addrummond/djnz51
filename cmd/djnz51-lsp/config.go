@@ -76,9 +76,43 @@ func loadConfig(root, raw string, loose bool) (*project, error) {
 			paths[i] = filepath.Clean(path)
 		}
 	}
+	for _, def := range p.Defines {
+		if _, _, err := cpp.ParseDefine(def); err != nil {
+			return nil, fmt.Errorf("defines: %w", err)
+		}
+	}
 	p.Defines = cpp.Predefines(dev.Defines(), p.Defines, cpp.SourceOptions{Threads: p.Threads, C2D: p.Stdout == "c2d", Semihosting: p.Stdout == "semihosting"})
 	p.model = ir.MemoryModel{Threads: p.Threads, RecursionStack: p.Recursion, FarPointers: dev.FarPointers(), XDATABytes: dev.AllocatableXDATA()}
 	return p, nil
+}
+
+func configIssues(text string, err error) []diagnostic {
+	var decode *toml.DecodeError
+	var unknown *toml.StrictMissingError
+	var result []diagnostic
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	add := func(at *toml.DecodeError, message string) {
+		d := diagnostic{Severity: 1, Source: "djnz51", Message: message}
+		if at != nil {
+			n, col := at.Position()
+			if n > 0 && n <= len(lines) {
+				d.Range = span{bytePosition(lines, n, col), bytePosition(lines, n, len(lines[n-1])+1)}
+			}
+		}
+		result = append(result, d)
+	}
+	switch {
+	case errors.As(err, &unknown):
+		for i := range unknown.Errors {
+			at := &unknown.Errors[i]
+			add(at, fmt.Sprintf("unknown project option %q", strings.Join(at.Key(), ".")))
+		}
+	case errors.As(err, &decode):
+		add(decode, err.Error())
+	default:
+		add(nil, err.Error())
+	}
+	return result
 }
 
 type plan struct {
@@ -143,7 +177,7 @@ func planProjects(roots []string, docs snapshot) plan {
 			out.projects[dir] = p
 			if err != nil {
 				uri := fileURI(filepath.Join(dir, configName))
-				out.issues[uri] = []diagnostic{{Severity: 1, Source: "djnz51", Message: err.Error()}}
+				out.issues[uri] = configIssues(raw.text, err)
 				continue
 			}
 			for _, src := range p.Sources {

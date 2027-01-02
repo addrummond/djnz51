@@ -146,12 +146,9 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 		p.trace = sources.trace
 	}
 	for _, define := range defines {
-		name, value, hasValue := strings.Cut(define, "=")
-		if !identifier(name) || protected(name) {
-			return nil, fmt.Errorf("command line: invalid macro definition %q", define)
-		}
-		if !hasValue {
-			value = "1"
+		name, value, err := ParseDefine(define)
+		if err != nil {
+			return nil, fmt.Errorf("command line: %w", err)
 		}
 		if name == "__DJNZ51_THREADS" {
 			delete(p.macros, "__STDC_NO_THREADS__")

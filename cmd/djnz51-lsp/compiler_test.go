@@ -209,3 +209,23 @@ struct Item {int count;};
 		}
 	}
 }
+
+func TestConfigurationErrors(t *testing.T) {
+	f := newFixture(t)
+	uri := f.set(configName, "target='efm8bb3'\r\n incldues=['bad']\r\ncommand='never run this'\r\n")
+	ds := f.c.check(t.Context(), f.docs)[uri]
+	if len(ds) != 2 || ds[0].Range.Start != (position{1, 1}) || !strings.Contains(ds[0].Message, "incldues") || !strings.Contains(ds[1].Message, "command") {
+		t.Fatal(ds)
+	}
+	for _, bad := range []string{"no-dash=0", "__FILE__", "=1"} {
+		f.set(configName, "target='classic'\ndefines=['"+bad+"']")
+		ds = f.c.check(t.Context(), f.docs)[uri]
+		if len(ds) != 1 || !strings.Contains(ds[0].Message, bad) {
+			t.Fatal(ds)
+		}
+	}
+	f.set(configName, "target='classic'\ndefines=['GOOD=7']")
+	if ds := f.c.check(t.Context(), f.docs)[uri]; len(ds) != 0 {
+		t.Fatal(ds)
+	}
+}

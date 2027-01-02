@@ -1,6 +1,22 @@
 package cpp
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
+
+// ParseDefine implements the compiler's -D syntax, including bare names and
+// reserved builtin names. Configuration can be checked before opening a unit.
+func ParseDefine(define string) (string, string, error) {
+	name, value, hasValue := strings.Cut(define, "=")
+	if !identifier(name) || protected(name) {
+		return "", "", fmt.Errorf("invalid macro definition %q", define)
+	}
+	if !hasValue {
+		value = "1"
+	}
+	return name, value, nil
+}
 
 // SourceOptions are the build switches that affect predefined macros.
 type SourceOptions struct {
