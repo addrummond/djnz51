@@ -43,6 +43,8 @@ def relay(server, directory):
             if method in ("textDocument/didOpen", "textDocument/didChange"):
                 if params["textDocument"]["uri"].endswith("/main.c"):
                     (marker / method.split("/")[-1]).touch()
+                if params["textDocument"]["uri"].endswith("/value.h"):
+                    (marker / ("header-" + method.split("/")[-1])).touch()
             if method == "textDocument/publishDiagnostics" and params["uri"].endswith("/main.c"):
                 if any(d.get("source") == "djnz51" and "zed_fixture" in d["message"]
                        for d in params["diagnostics"]):
@@ -50,6 +52,9 @@ def relay(server, directory):
                 if any(d.get("source") == "djnz51" and "zed_switched" in d["message"]
                        for d in params["diagnostics"]):
                     (marker / "switched").touch()
+                if any(d.get("source") == "djnz51" and "zed_header" in d["message"]
+                       for d in params["diagnostics"]):
+                    (marker / "caller").touch()
                 if not params["diagnostics"] and (marker / "didChange").exists():
                     (marker / "cleared").touch()
             writer.write(header + body)
@@ -66,7 +71,11 @@ def smoke(root, zed, server, override):
     project.mkdir()
     (project / "djnz51.toml").write_text('target="efm8bb3"\nsources=["main.c"]\n')
     src = project / "main.c"
-    initial = "#ifdef __EFM8BB3__\n#error zed_fixture\n#else\n#error zed_switched\n#endif\n"
+    header = project / "value.h"
+    valid = "#define VALUE 1\n"
+    header.write_text(valid)
+    initial = ('#include "value.h"\n#ifndef VALUE\n#error zed_header\n'
+               '#elif defined(__EFM8BB3__)\n#error zed_fixture\n#else\n#error zed_switched\n#endif\n')
     src.write_text(initial)
     data = root / "data/zed"
     installed = data / "extensions/installed"
@@ -82,6 +91,7 @@ def smoke(root, zed, server, override):
     (data / "config/settings.json").write_text(json.dumps(settings))
     (project / ".zed").mkdir()
     (project / ".zed/settings.json").write_text(json.dumps({
+        "file_types": {"C": ["*.h"]},
         "languages": {"C": {"language_servers": ["djnz51"]}}
     }))
     proxy = root / ("observe" if override else "djnz51-lsp")
@@ -95,7 +105,7 @@ def smoke(root, zed, server, override):
     else:
         env.pop("DJNZ51_LSP", None)
         env["PATH"] = str(root) + os.pathsep + env["PATH"]
-    proc = subprocess.Popen([zed, "--foreground", "--user-data-dir", data, project, src],
+    proc = subprocess.Popen([zed, "--foreground", "--user-data-dir", data, project, header, src],
                             env=env, start_new_session=True)
     try:
         def expect(event):
@@ -113,13 +123,29 @@ def smoke(root, zed, server, override):
 
         expect("didOpen")
         expect("reported")
+        expect("header-didOpen")
         (project / "djnz51.toml").write_text('target="efm8sb1"\nsources=["main.c"]\n')
         expect("watched")
         expect("switched")
         # Run under a dedicated Xvfb display. Focus only the fixture window.
-        subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", "main.c$",
-                        "windowfocus", "--sync", "key", "ctrl+a", "key", "BackSpace"],
-                       timeout=10, check=True)
+        def clear_buffer(wanted):
+            # The order of concurrently opened tabs is not deterministic.
+            window = subprocess.check_output(
+                ["xdotool", "search", "--sync", "--onlyvisible", "--name", "(main[.]c|value[.]h)$"],
+                text=True, timeout=20).splitlines()[0]
+            subprocess.run(["xdotool", "windowfocus", "--sync", window], timeout=10, check=True)
+            title = subprocess.check_output(["xdotool", "getwindowname", window], text=True).strip()
+            if not title.endswith(wanted):
+                subprocess.run(["xdotool", "key", "ctrl+Tab"], timeout=10, check=True)
+            subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", wanted+"$",
+                            "windowfocus", "--sync", "key", "ctrl+a", "key", "BackSpace"],
+                           timeout=20, check=True)
+
+        clear_buffer("value.h")
+        expect("header-didChange")
+        expect("caller")
+        assert header.read_text() == valid, "unexpected header save"
+        clear_buffer("main.c")
         expect("didChange")
         expect("cleared")
         assert src.read_text() == initial, "unexpected save"
