@@ -308,6 +308,13 @@ test name with `-count=1 -run` in the owning package.
   a fresh sample on each register read. Compare the ordered reads, writes
   and expression result for both byte-only and bit-addressable registers.
   Keep additional reads sequenced so the expected trace is unambiguous.
+* [Perturbation tests](../../internal/mcs51/robust_perturb_test.go) change
+  one dead register at a time and check both branch outcomes before and
+  after forwarding. Poison stack bytes only after SP drops and shared
+  local storage between blocks at a sequenced marker. Sweep live sample
+  counts across frame sizes and vary a cold branch across the relative
+  jump limit in all six link orders. Run the input that enters the branch
+  as a control alongside the inputs that skip it.
 * In [the peephole harness](../../internal/mcs51/robust_machine_test.go),
   add the original sequence, a barrier that blocks the rewrite, and a
   hand-calculated result. Identify the common exit by label and compare

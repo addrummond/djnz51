@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Source, unique anchor, replacement, package, named test and diagnostic.
 CASES = {
+    "liveness": ("mcs51/forward.go", "opJNB, opJBC, opCJNE", "opJNB, opCJNE",
+                 "mcs51", "TestRobustDeadRegisters/JBC/R2", "register branch mismatch"),
     "carry": ("mcs51/peephole.go", "nodes[j].op = opADDR", "nodes[j].op = opADDCR",
               "mcs51", "TestRobustPeepholes/carry", "carry mismatch"),
     "alias": ("ir/restrict.go", "delete(loads, k)", "_ = k",

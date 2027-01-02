@@ -196,7 +196,7 @@ func registerLiveness(a *Asm, positions []int, results map[int]byte) []byte {
 		case opJMP, opSJMP, opLJMP:
 			target = positions[n.ordinal]
 			mask = live[target]
-		case opJZ, opJNZ, opJC, opJNC, opJB, opJNB, opCJNE, opDJNZR0, opDJNZ, opCJNEA, opCJNER:
+		case opJZ, opJNZ, opJC, opJNC, opJB, opJNB, opJBC, opCJNE, opDJNZR0, opDJNZ, opCJNEA, opCJNER:
 			target = positions[n.ordinal]
 			mask |= live[target]
 			if n.op == opDJNZ || n.op == opCJNER {

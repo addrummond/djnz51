@@ -68,7 +68,7 @@ CI runs the following checks.
 * The required [robustness job](testing.md#continuous-compiler-robustness-tests)
   checks 24 fixed linked images plus source, machine, board, diagnostic
   and simulated Pico tests. Scheduled and manual runs check 240 images,
-  exhaustive operand pairs for three machine rewrites and six deliberate
+  exhaustive operand pairs for three machine rewrites and seven deliberate
   compiler mutations. The default rotating seed is the UTC calendar date
   as YYYYMMDD. Use the logged seed in a manual dispatch to repeat it.
   A failed run retains the `compiler-robustness` artifact for seven days.
