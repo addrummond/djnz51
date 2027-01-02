@@ -49,41 +49,48 @@ func TestProjectParity(t *testing.T) {
 	}
 }
 func TestPublicProjects(t *testing.T) {
-	for _, part := range []string{"efm8bb3", "efm8sb1"} {
-		for _, entry := range []string{"pixels/main.c", "threads/digits.c"} {
-			t.Run(part+"/"+entry, func(t *testing.T) {
-				root, e := filepath.Abs("../../benchmarks")
-				if e != nil {
-					t.Fatal(e)
+	root, err := filepath.Abs("../../benchmarks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		target, entry, options string
+		units                  int
+	}{
+		{"efm8bb3", "pixels/main.c", "sources=['pixels/main.c','pixels/pixels.c']", 2},
+		{"efm8sb1", "pixels/main.c", "sources=['pixels/main.c','pixels/pixels.c']", 2},
+		{"efm8bb3", "threads/digits.c", "max-threads=2", 1},
+		{"efm8sb1", "threads/digits.c", "max-threads=2", 1},
+		{"efm8sb1", "serial/uart.c", "", 1},
+		{"efm8lb1", "threads/deep.c", "max-threads=2\nrecursion-stack=256", 1},
+		{"efm8ub1", "header/main.c", "sources=['header/main.c','header/other.c']\ndefines=['LOOKUP']", 2},
+		{"efm8ub2", "combined/main.c", "sources=['combined/main.c','format/format.c','pixels/pixels.c']\nincludes=['format','pixels']", 3},
+		{"classic", "sampling.c", "", 1},
+	} {
+		t.Run(tc.target+"/"+tc.entry, func(t *testing.T) {
+			path := filepath.Join(root, tc.entry)
+			text, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conf := filepath.Join(root, configName)
+			cfg := fmt.Sprintf("target=%q\n%s\n", tc.target, tc.options)
+			c := &compiler{roots: []string{root}}
+			docs := snapshot{conf: buffer(conf, cfg), path: buffer(path, string(text))}
+			for uri, ds := range c.check(t.Context(), docs) {
+				if len(ds) > 0 {
+					t.Fatalf("%s %v", uri, ds)
 				}
-				path := filepath.Join(root, entry)
-				text, e := os.ReadFile(path)
-				if e != nil {
-					t.Fatal(e)
+			}
+			if len(c.prior) != tc.units {
+				t.Fatalf("got %d units, want %d", len(c.prior), tc.units)
+			}
+			for key, cached := range c.prior {
+				if len(cached.value.syms.byID) == 0 {
+					t.Errorf("empty index for %s", key.source)
 				}
-				conf := filepath.Join(root, configName)
-				cfg := fmt.Sprintf("target=%q\nsources=['pixels/main.c','pixels/pixels.c']\n", part)
-				if strings.HasPrefix(entry, "threads") {
-					cfg = fmt.Sprintf("target=%q\nmax-threads=2\nsources=['threads/digits.c']\n", part)
-				}
-				c := &compiler{roots: []string{root}}
-				docs := snapshot{conf: buffer(conf, cfg), path: buffer(path, string(text))}
-				reports := c.check(t.Context(), docs)
-				for uri, ds := range reports {
-					if len(ds) > 0 {
-						t.Fatalf("%s %v", uri, ds)
-					}
-				}
-				if len(c.prior) == 0 {
-					t.Fatal("no units")
-				}
-				for _, cached := range c.prior {
-					if cached.value.syms.byID == nil {
-						t.Fatal("no index")
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 func TestLiveConfiguration(t *testing.T) {

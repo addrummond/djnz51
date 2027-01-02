@@ -312,3 +312,13 @@ func TestInterruptedPreprocessing(t *testing.T) {
 		}
 	}
 }
+
+func TestMacroArgumentWithConflictingBindings(t *testing.T) {
+	f := newFixture(t)
+	const source = "int x;\n#define BOTH(n) n=1; {unsigned char n; n=2;}\nvoid main(void){BOTH(§x);}"
+	for _, method := range []string{"definition", "hover"} {
+		if result := f.ask(method, source); result != nil {
+			t.Errorf("%s guessed a binding for a spelling used in two scopes: %v", method, result)
+		}
+	}
+}

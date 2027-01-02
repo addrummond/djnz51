@@ -153,7 +153,7 @@ func (q cursor) lookup(name string, i int) *symbol {
 }
 func (q cursor) reference(i int) *symbol {
 	name := q.token(i)
-	if s := q.syms.uses[i]; s != nil && s.name == name {
+	if s, checked := q.syms.uses[i]; checked && (s == nil || s.name == name) {
 		return s
 	}
 	switch q.token(i - 1) {

@@ -195,15 +195,24 @@ func (u *unit) collect(idx *ir.Index) {
 		}
 		return true
 	})
+	// One argument spelling can occur in multiple expansions. Keep an
+	// explicit nil when the checker resolved it to different declarations,
+	// so a cursor query cannot pick a result based on map iteration order.
+	record := func(i int, s *symbol) {
+		if old, ok := u.syms.uses[i]; ok && old != s {
+			s = nil
+		}
+		u.syms.uses[i] = s
+	}
 	for use, id := range idx.Uses {
 		i := u.ordinal(use)
 		if s := u.syms.byID[id]; i >= 0 && s != nil && u.trace.Tokens[i].Text == use.Text {
-			u.syms.uses[i] = s
+			record(i, s)
 		}
 	}
 	for _, s := range u.syms.all {
 		if s.at.Text == s.name {
-			u.syms.uses[s.start] = s
+			record(s.start, s)
 		}
 	}
 	slices.SortStableFunc(u.syms.all, func(a, b *symbol) int { return a.start - b.start })
@@ -214,9 +223,6 @@ func (u *unit) visible(s *symbol, path string, i int) bool {
 }
 
 func (u *unit) resolve(path, name string, i int) *symbol {
-	if s := u.syms.uses[i]; s != nil && s.name == name {
-		return s
-	}
 	var best *symbol
 	for _, s := range u.syms.byName[name] {
 		if !u.visible(s, path, i) || s.kind == structKind || s.kind == enumKind {
