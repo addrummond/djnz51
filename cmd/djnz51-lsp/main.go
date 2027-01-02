@@ -134,8 +134,8 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 					ds = []diagnostic{}
 				}
 				params := object{"uri": uri, "diagnostics": ds}
-				if p, e := pathOf(uri); e == nil {
-					if d, ok := docs[p]; ok {
+				if p, e := documentPath(uri); e == nil {
+					if d, ok := docs[p]; ok && d.URI == uri {
 						params["version"] = d.Version
 					}
 				}
@@ -240,11 +240,16 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 						continue
 					}
 					d := p.TextDocument
-					path, e := pathOf(d.URI)
+					path, e := documentPath(d.URI)
 					if e != nil {
 						continue
 					}
 					old, exists := docs[path]
+					// First save can open the file: document before closing
+					// its previous untitled: identity.
+					if exists && old.URI != d.URI && m.Method != "textDocument/didOpen" {
+						continue
+					}
 					switch m.Method {
 					case "textDocument/didOpen":
 						docs[path] = d

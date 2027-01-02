@@ -23,5 +23,5 @@ completion after `TMR2CN0_`. Check **Output → djnz51** for startup errors.
 Disable clangd or Microsoft C/C++ for this workspace if they produce
 overlapping diagnostics.
 
-See [editor setup](https://github.com/addrummond/djnz51/blob/feature/djnz51-lsp/docs/editors.md)
-for the complete configuration, examples and limitations.
+See `docs/editors.md` in the same djnz51 checkout for the complete
+configuration, examples and limitations.

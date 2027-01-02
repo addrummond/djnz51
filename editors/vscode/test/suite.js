@@ -1,5 +1,6 @@
 const v = require('vscode')
 const path = require('node:path')
+const fs = require('node:fs')
 const assert = require('node:assert/strict')
 
 function diagnostics(uri, expected) {
@@ -99,6 +100,25 @@ exports.run = async () => {
       doc.positionAt(index + advance),
     )
   }
+  const newFile = v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, 'new header.h')
+  const caller = '#include "new header.h"\nint word = BEFORE_SAVE;\n'
+  await replace(doc, caller)
+  await diagnostics(doc.uri, 'include "new header.h" not found')
+  const fresh = await v.workspace.openTextDocument(newFile.with({ scheme: 'untitled' }))
+  assert(fresh.isUntitled)
+  await replace(fresh, '#define BEFORE_SAVE 7\n')
+  await diagnostics(doc.uri, null)
+  const freshDefs = await v.commands.executeCommand(
+    'vscode.executeDefinitionProvider',
+    doc.uri,
+    doc.positionAt(caller.indexOf('BEFORE_SAVE')),
+  )
+  assert(freshDefs.some((d) => (d.uri || d.targetUri).toString() === fresh.uri.toString()))
+  assert(!fs.existsSync(newFile.fsPath))
+  await v.window.showTextDocument(fresh)
+  await v.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+  await diagnostics(doc.uri, 'include "new header.h" not found')
+  console.log('djnz51 used a named untitled header before first save and removed it on close')
   const program =
     '#include <stdio.h>\n#include <stdint.h>\nuint16_t ticks;\nvoid main(void) { printf("ok"); }\n'
   const printf = await provider('Definition', program, 'printf')

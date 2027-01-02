@@ -24,6 +24,7 @@ async function activate(context) {
         workspaceFolder: folder,
         documentSelector: [
           { scheme: 'file', pattern },
+          { scheme: 'untitled', pattern },
           { scheme: 'file', pattern: new vscode.RelativePattern(folder, 'djnz51.toml') },
         ],
       },

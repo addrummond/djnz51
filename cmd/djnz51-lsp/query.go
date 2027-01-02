@@ -197,7 +197,7 @@ func (q cursor) base(i int) *symbol {
 			return nil
 		}
 		if close == ")" && !(parse.Token{Text: q.token(i)}).Identifier() {
-			// Parenthesized designator such as (*ptr).field, rather than a call.
+			// Handle a parenthesized designator such as (*ptr).field.
 			return q.base(right - 1)
 		}
 	}
@@ -215,9 +215,9 @@ func (q cursor) include() string {
 	}
 	return ""
 }
-func (q cursor) definition(v *view, s *symbol) any {
+func (q cursor) definition(v *view, s *symbol, docs snapshot) any {
 	if header := q.include(); header != "" {
-		if uri := q.uri(header); uri != "" {
+		if uri := q.uri(header, docs); uri != "" {
 			return object{"uri": uri, "range": span{}}
 		}
 	}
@@ -247,7 +247,7 @@ func (q cursor) definition(v *view, s *symbol) any {
 					break
 				}
 				if candidate != nil && d.id != candidate.id {
-					return q.location(s)
+					return q.location(s, docs)
 				}
 				candidate, found = d, other
 			}
@@ -259,11 +259,11 @@ func (q cursor) definition(v *view, s *symbol) any {
 			s, owner = candidate, found
 		}
 	}
-	return owner.location(s)
+	return owner.location(s, docs)
 }
-func (u *unit) location(s *symbol) any {
+func (u *unit) location(s *symbol, docs snapshot) any {
 	path, r := u.rangeOf(s.at)
-	uri := u.uri(path)
+	uri := u.uri(path, docs)
 	if uri == "" {
 		return nil
 	}
@@ -341,11 +341,11 @@ func (c *compiler) query(ctx context.Context, docs snapshot, method string, para
 	if json.Unmarshal(params, &p) != nil {
 		return nil, errors.New("invalid document request")
 	}
-	path, e := pathOf(p.TextDocument.URI)
+	path, e := documentPath(p.TextDocument.URI)
 	if e != nil {
 		return nil, e
 	}
-	if _, open := docs[path]; !open || filepath.Base(path) == configName {
+	if d, open := docs[path]; !open || d.URI != p.TextDocument.URI || filepath.Base(path) == configName {
 		return nil, nil
 	}
 	v, e := c.analyze(ctx, docs)
@@ -372,7 +372,7 @@ func (c *compiler) query(ctx context.Context, docs snapshot, method string, para
 	name, i := q.word()
 	s := q.lookup(name, i)
 	if method == "textDocument/definition" {
-		return q.definition(v, s), nil
+		return q.definition(v, s, docs), nil
 	}
 	var detail string
 	if i >= 3 && q.token(i-3) == "djnz51" && q.token(i-2) == ":" && q.token(i-1) == ":" {

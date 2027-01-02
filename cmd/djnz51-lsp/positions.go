@@ -78,7 +78,10 @@ func (u *unit) rangeOf(s cpp.Spelling) (string, span) {
 	return first.Path, span{bytePosition(lines, first.Physical, s.Col), bytePosition(lines, last.Physical, s.End)}
 }
 
-func (u *unit) uri(path string) string {
+func (u *unit) uri(path string, docs snapshot) string {
+	if d, ok := docs[path]; ok {
+		return d.URI
+	}
 	if name, ok := strings.CutPrefix(path, "<djnz51/"); ok && strings.HasSuffix(name, ">") {
 		if lines := u.trace.Sources.Files[path]; lines != nil {
 			uri, _ := materialize(strings.TrimSuffix(name, ">"), []byte(strings.Join(lines, "\n")))

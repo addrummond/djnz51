@@ -46,7 +46,9 @@ includes the open document version and clears diagnostics for removed inputs.
   Header snapshots use a content-addressed file URI so neither editor needs
   a custom protocol.
 
-The server accepts local file URIs and UTF-16 positions. Editors advertising
+The server accepts local file URIs and UTF-16 positions. A named VS Code
+`untitled:` buffer with an absolute local path can supply an include before
+its first save. Definitions keep the open buffer URI. Editors advertising
 dynamic file watching receive registrations for `.c`, `.h` and `djnz51.toml`.
 The integrations support trusted local projects. A file opened only in the
 read-only embedded header cache is for inspection. Query the declarations in
@@ -105,7 +107,8 @@ uses the machine setting to select the binary. The
 [tests](../../editors/vscode/test/suite.js) use document edits, diagnostic
 events and provider commands. They require djnz51 results, including an
 embedded cache path, device addresses, different target registers, an
-unsaved header update and a target switch without touching the source.
+unsaved header update, a named header created and closed without saving,
+and a target switch without touching the source.
 On failure the launcher reports extension host logs before removing the
 temporary profiles. Set `VSCODE_VERSION` to check another compatible build.
 

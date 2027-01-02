@@ -322,3 +322,26 @@ func TestMacroArgumentWithConflictingBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestNamedUnsavedHeader(t *testing.T) {
+	f := newFixture(t)
+	const name = "new header.h"
+	path := filepath.Join(f.root, name)
+	d := buffer(path, "#define BEFORE_SAVE 7\n")
+	d.URI = strings.Replace(d.URI, "file://", "untitled:", 1)
+	got, err := documentPath(d.URI)
+	if err != nil || got != path {
+		t.Fatal(got, err)
+	}
+	f.docs[path] = d
+	f.definition("#include \"new header.h\"\nint x=§BEFORE_SAVE;", d.URI, position{0, 8})
+	f.definition("#include \"new §header.h\"\n", d.URI, position{})
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("unexpected backing file")
+	}
+	for _, uri := range []string{"untitled:Untitled-1", "untitled://remote/project/x.h", "https://example.org/hello.h"} {
+		if _, err := documentPath(uri); err == nil {
+			t.Errorf("accepted %q as a local document", uri)
+		}
+	}
+}

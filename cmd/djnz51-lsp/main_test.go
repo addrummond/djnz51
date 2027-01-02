@@ -336,15 +336,23 @@ func (c client) exercise(root string) {
 	open(file, source)
 	c.diagnostics(file, 1, `include "types.h" not found`)
 	good := "struct S { int ok; };\n"
-	open(header, good)
+	unsaved := strings.Replace(header, "file://", "untitled:", 1)
+	open(unsaved, good)
 	c.diagnostics(file, 1, "")
-	edit(header, 2, change{Text: "struct S { int other; };\n"})
+	edit(unsaved, 2, change{Text: "struct S { int other; };\n"})
 	ds := c.diagnostics(file, 1, `unknown field "ok"`)
 	pos, _ := location(source, strings.Index(source, "ok"))
 	if ds[0].Range.Start != pos || ds[0].Range.End.Character != pos.Character+2 {
 		t.Fatal(ds)
 	}
 	writeFile("types.h", good)
+	// A first save can replace a named untitled buffer with a regular
+	// document at the same path. A late close belongs to the old URI.
+	open(header, good)
+	c.send("textDocument/didClose", 0, object{"textDocument": object{"uri": unsaved}})
+	c.diagnostics(file, 1, "")
+	edit(header, 2, change{Text: "struct S { int saved; };\n"})
+	c.diagnostics(file, 1, `unknown field "ok"`)
 	c.send("textDocument/didClose", 0, object{"textDocument": object{"uri": header}})
 	c.diagnostics(file, 1, "")
 	// A burst followed by an older version must not overwrite the newest edit.

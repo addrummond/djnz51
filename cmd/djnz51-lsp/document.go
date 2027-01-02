@@ -45,6 +45,15 @@ func pathOf(uri string) (string, error) {
 	return filepath.Clean(p), nil
 }
 
+// VS Code can associate a new untitled buffer with an absolute local path
+// before its first save. Anonymous buffers have no include identity.
+func documentPath(uri string) (string, error) {
+	if path, ok := strings.CutPrefix(uri, "untitled:/"); ok {
+		uri = "file:/" + path
+	}
+	return pathOf(uri)
+}
+
 // offset rejects split surrogate pairs. LSP clamps columns past the line end.
 func offset(text string, p position) (int, error) {
 	if p.Line < 0 || p.Character < 0 {
