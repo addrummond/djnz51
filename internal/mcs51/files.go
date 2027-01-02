@@ -77,7 +77,7 @@ func MeasureFilesWithOptions(paths, includes, defines []string, opts Options) (O
 	if opts.Stats != nil {
 		stop = opts.Stats.preprocess.measure()
 	}
-	defines = opts.Target.Predefines(defines, target.SourceOptions{
+	defines = cpp.Predefines(opts.Target.Defines(), defines, cpp.SourceOptions{
 		C2D: opts.C2D != C2DOff, Semihosting: opts.Semihosting != 0, Threads: opts.Threads,
 	})
 	// Hash the compiler for the cache namespace while preprocessing.

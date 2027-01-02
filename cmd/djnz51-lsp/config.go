@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/addrummond/djnz51/internal/cpp"
 	"github.com/addrummond/djnz51/internal/ir"
 	"github.com/addrummond/djnz51/internal/target"
 	"github.com/pelletier/go-toml/v2"
@@ -75,7 +76,7 @@ func loadConfig(root, raw string, loose bool) (*project, error) {
 			paths[i] = filepath.Clean(path)
 		}
 	}
-	p.Defines = dev.Predefines(p.Defines, target.SourceOptions{Threads: p.Threads, C2D: p.Stdout == "c2d", Semihosting: p.Stdout == "semihosting"})
+	p.Defines = cpp.Predefines(dev.Defines(), p.Defines, cpp.SourceOptions{Threads: p.Threads, C2D: p.Stdout == "c2d", Semihosting: p.Stdout == "semihosting"})
 	p.model = ir.MemoryModel{Threads: p.Threads, RecursionStack: p.Recursion, FarPointers: dev.FarPointers(), XDATABytes: dev.AllocatableXDATA()}
 	return p, nil
 }
