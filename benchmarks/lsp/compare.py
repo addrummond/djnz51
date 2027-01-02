@@ -2,6 +2,7 @@
 """Compare two local djnz51 binaries on the language server's fixtures."""
 import argparse
 import hashlib
+import math
 import os
 from pathlib import Path
 import statistics
@@ -39,6 +40,17 @@ def measure(binaries, name, flags, samples):
     medians = [statistics.median(samples) for samples in times]
     print(f"median ms over {samples} pairs, baseline {medians[0]:.2f}, "
           f"candidate {medians[1]:.2f}, delta {(medians[1]/medians[0]-1):+.1%}", flush=True)
+    # Exact distribution-free confidence interval for the median paired change.
+    # The number of observations below the true median is Binomial(n, 1/2).
+    deltas = sorted(new / old - 1 for old, new in zip(*times))
+    tail = 0
+    k = 0
+    while tail + math.comb(samples, k) <= 2**samples // 40:
+        tail += math.comb(samples, k)
+        k += 1
+    if k:
+        print(f"median paired change {statistics.median(deltas):+.1%}, "
+              f"95% interval [{deltas[k-1]:+.1%}, {deltas[-k]:+.1%}]", flush=True)
 
 
 def main():
