@@ -77,16 +77,9 @@ func MeasureFilesWithOptions(paths, includes, defines []string, opts Options) (O
 	if opts.Stats != nil {
 		stop = opts.Stats.preprocess.measure()
 	}
-	defines = append(opts.Target.Defines(), defines...)
-	if opts.C2D != C2DOff {
-		defines = append(defines, "__DJNZ51_C2D=1")
-	}
-	if opts.Semihosting != 0 {
-		defines = append(defines, "__DJNZ51_SEMIHOSTING=1")
-	}
-	if opts.Threads != 0 {
-		defines = append(defines, opts.threadDefines()...)
-	}
+	defines = opts.Target.Predefines(defines, target.SourceOptions{
+		C2D: opts.C2D != C2DOff, Semihosting: opts.Semihosting != 0, Threads: opts.Threads,
+	})
 	// Hash the compiler for the cache namespace while preprocessing.
 	// Join on errors too, before the caller can change the environment.
 	var cacheReady sync.WaitGroup

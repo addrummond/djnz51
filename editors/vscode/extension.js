@@ -17,7 +17,7 @@ async function activate(context) {
     context.subscriptions.push(watcher)
     const client = new LanguageClient('djnz51', 'djnz51', { command }, {
       workspaceFolder: folder,
-      documentSelector: [{ scheme: 'file', pattern }],
+      documentSelector: [{ scheme: 'file', pattern }, { scheme: 'file', pattern: new vscode.RelativePattern(folder, 'djnz51.toml') }],
       synchronize: { fileEvents: watcher }
     })
     clients.set(folder, client)

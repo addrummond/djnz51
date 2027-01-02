@@ -1,0 +1,132 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/addrummond/djnz51/internal/cpp"
+	"github.com/addrummond/djnz51/internal/target"
+)
+
+func buffer(path, text string) document { return document{fileURI(path), 1, text} }
+func TestProjectParity(t *testing.T) {
+	for _, targetName := range []string{"efm8bb3", "efm8sb1"} {
+		t.Run(targetName, func(t *testing.T) {
+			root := t.TempDir()
+			conf := fmt.Sprintf("target=%q\nsources=['src/main.c']\nincludes=['inc']\ndefines=['USER=7']\nmax-threads=2\nstdout='semihosting'\n", targetName)
+			p, e := loadConfig(root, conf, false)
+			if e != nil {
+				t.Fatal(e)
+			}
+			path := filepath.Join(root, "src", "main.c")
+			header := filepath.Join(root, "inc", "app.h")
+			text := "#include <app.h>\nUSER __DJNZ51_THREADS __DJNZ51_SEMIHOSTING __CIP51__ __DJNZ51_FAR_POINTERS__\n"
+			overlay := map[string][]byte{path: []byte(text), header: []byte("USER\n")}
+			if len(p.Sources) != 1 || p.Sources[0] != path {
+				t.Fatal(p)
+			}
+			got, e := cpp.ProcessOverlay(path, p.Includes, p.Defines, overlay)
+			if e != nil {
+				t.Fatal(e)
+			}
+			dev, _ := target.Parse(targetName)
+			cli := append(dev.Defines(), "USER=7", "__DJNZ51_SEMIHOSTING=1", "__DJNZ51_THREADS=2")
+			want, e := cpp.ProcessOverlay(path, []string{filepath.Dir(header)}, cli, overlay)
+			if e != nil || !bytes.Equal(got, want) || !strings.Contains(string(got), "7 2 1 1") {
+				t.Fatalf("%s vs %s %v", got, want, e)
+			}
+		})
+	}
+	for _, bad := range []string{"", "target='unknown'", "target='efm8sb1'\nrun='sh'", "target='efm8bb3'\nstdout='c2d'", "target='classic'\nmax-threads=1", "target='classic'\nincludes=23"} {
+		if _, e := loadConfig(".", bad, false); e == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+func TestPublicProjects(t *testing.T) {
+	for _, part := range []string{"efm8bb3", "efm8sb1"} {
+		for _, entry := range []string{"pixels/main.c", "threads/digits.c"} {
+			t.Run(part+"/"+entry, func(t *testing.T) {
+				root, e := filepath.Abs("../../benchmarks")
+				if e != nil {
+					t.Fatal(e)
+				}
+				path := filepath.Join(root, entry)
+				text, e := os.ReadFile(path)
+				if e != nil {
+					t.Fatal(e)
+				}
+				conf := filepath.Join(root, configName)
+				cfg := fmt.Sprintf("target=%q\nsources=['pixels/main.c','pixels/pixels.c']\n", part)
+				if strings.HasPrefix(entry, "threads") {
+					cfg = fmt.Sprintf("target=%q\nmax-threads=2\nsources=['threads/digits.c']\n", part)
+				}
+				c := &compiler{roots: []string{root}}
+				docs := snapshot{conf: buffer(conf, cfg), path: buffer(path, string(text))}
+				reports := c.check(t.Context(), docs)
+				for uri, ds := range reports {
+					if len(ds) > 0 {
+						t.Fatalf("%s %v", uri, ds)
+					}
+				}
+				if len(c.prior) == 0 {
+					t.Fatal("no units")
+				}
+				for _, cached := range c.prior {
+					if cached.value.index == nil {
+						t.Fatal("no index")
+					}
+				}
+			})
+		}
+	}
+}
+func TestLiveConfiguration(t *testing.T) {
+	var docs = snapshot{}
+	c := new(compiler)
+	for _, part := range []string{"efm8sb1", "efm8bb3"} {
+		root := t.TempDir()
+		c.roots = append(c.roots, root)
+		paths := []string{configName, "main.c", "inc/header.h"}
+		texts := []string{"target='" + part + "'\nsources=['main.c']\nincludes=['inc']\n", "#define PREVIOUS 42\n#include <header.h>\nint x=VALUE;\n", "#if !defined(__" + strings.ToUpper(part) + "__) || PREVIOUS != 42\n#error wrong context\n#endif\n#define VALUE 2\n"}
+		for j, name := range paths {
+			path := filepath.Join(root, name)
+			docs[path] = buffer(path, texts[j])
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		result := c.check(t.Context(), docs)
+		n := 0
+		for _, ds := range result {
+			n += len(ds)
+		}
+		if n != want {
+			t.Fatalf("got %v want %d", result, want)
+		}
+	}
+	check(0)
+	conf := filepath.Join(c.roots[0], configName)
+	original := docs[conf]
+	docs[conf] = buffer(conf, strings.ReplaceAll(original.Text, "sb1", "bb3"))
+	check(1)
+	docs[conf] = buffer(conf, "target=123")
+	check(1)
+	docs[conf] = original
+	check(0)
+}
+func TestMappedDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "hello world.c")
+	src := "#define WRAP(x) x\r\n#line 42 \"unrelated.c\"\r\nstruct S {int ok;};\r\nint f(struct S *p){ /*😀*/ return WRAP(p->ok) + WRAP(p->bad); }\r\n"
+	doc := buffer(path, src)
+	got := new(compiler).check(t.Context(), snapshot{path: doc})[doc.URI]
+	start, _ := location(src, strings.Index(src, "bad"))
+	if len(got) != 1 || got[0].Range.Start != start || got[0].Range.End.Character != start.Character+3 {
+		t.Fatal(got, start)
+	}
+}

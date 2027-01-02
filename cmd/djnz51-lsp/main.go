@@ -186,6 +186,9 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 					reply = failure(m.ID, -32600, "already shut down")
 				}
 			case m.Method == "initialize" && !initialized && m.ID != nil:
+				if init, ok := b.(interface{ initialize(json.RawMessage) }); ok {
+					init.initialize(m.Params)
+				}
 				initialized = true
 				caps := object{}
 				if b != nil {
@@ -279,7 +282,7 @@ func supported(method string) bool {
 	return false
 }
 func main() {
-	if err := serve(os.Stdin, os.Stdout, compiler{}); err != nil {
+	if err := serve(os.Stdin, os.Stdout, &compiler{}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

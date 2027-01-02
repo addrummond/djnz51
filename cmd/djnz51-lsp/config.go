@@ -1,0 +1,157 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/addrummond/djnz51/internal/ir"
+	"github.com/addrummond/djnz51/internal/target"
+	"github.com/pelletier/go-toml/v2"
+)
+
+const configName = "djnz51.toml"
+
+type config struct {
+	Target    string   `toml:"target"`
+	Sources   []string `toml:"sources"`
+	Includes  []string `toml:"includes"`
+	Defines   []string `toml:"defines"`
+	Threads   int      `toml:"max-threads"`
+	Recursion int      `toml:"recursion-stack"`
+	Stdout    string   `toml:"stdout"`
+}
+type project struct {
+	config
+	root, raw string
+	profile   target.Profile
+	model     ir.MemoryModel
+}
+
+func loadConfig(root, raw string, loose bool) (*project, error) {
+	p := &project{root: root, raw: raw}
+	if loose {
+		p.Target = "efm8bb3"
+	} else {
+		if err := toml.NewDecoder(strings.NewReader(raw)).DisallowUnknownFields().Decode(&p.config); err != nil {
+			return nil, err
+		}
+	}
+	dev, err := target.Parse(p.Target)
+	if err != nil {
+		return nil, err
+	}
+	p.profile = dev
+	if p.Threads != 0 && (p.Threads < 2 || p.Threads > 16) {
+		return nil, errors.New("max-threads must be 0 or 2..16")
+	}
+	if p.Recursion < 0 || p.Recursion > dev.AllocatableXDATA() {
+		return nil, fmt.Errorf("recursion-stack outside XDATA capacity 0..%d", dev.AllocatableXDATA())
+	}
+	switch p.Stdout {
+	case "":
+	case "c2d":
+		if !dev.EFM8SB1() {
+			return nil, errors.New("stdout=c2d requires EFM8SB1")
+		}
+	case "semihosting":
+		if !dev.CIP51() {
+			return nil, errors.New("semihosting requires an EFM8 target")
+		}
+	default:
+		return nil, fmt.Errorf("unknown stdout provider %q", p.Stdout)
+	}
+	for _, paths := range [][]string{p.Sources, p.Includes} {
+		for i, path := range paths {
+			if path == "" || strings.IndexByte(path, 0) >= 0 {
+				return nil, fmt.Errorf("invalid path %q", path)
+			}
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(root, path)
+			}
+			paths[i] = filepath.Clean(path)
+		}
+	}
+	p.Defines = dev.Predefines(p.Defines, target.SourceOptions{Threads: p.Threads, C2D: p.Stdout == "c2d", Semihosting: p.Stdout == "semihosting"})
+	p.model = ir.MemoryModel{Threads: p.Threads, RecursionStack: p.Recursion, FarPointers: dev.FarPointers(), XDATABytes: dev.AllocatableXDATA()}
+	return p, nil
+}
+
+type plan struct {
+	projects map[string]*project
+	keys     []unitKey
+	headers  []unitKey
+	issues   reports
+}
+
+func planProjects(roots []string, docs snapshot) plan {
+	out := plan{projects: map[string]*project{}, issues: reports{}}
+	seen := map[unitKey]bool{}
+	add := func(p *project, path string, header bool) {
+		k := unitKey{p.root, path, p.raw}
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		if header {
+			out.headers = append(out.headers, k)
+		} else {
+			out.keys = append(out.keys, k)
+		}
+	}
+	paths := make([]string, 0, len(docs))
+	for path := range docs {
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	files := fileSet{open: docs, disk: map[string]fileContent{}}
+	for _, path := range paths {
+		isConfig := filepath.Base(path) == configName
+		ext := strings.ToLower(filepath.Ext(path))
+		if !isConfig && ext != ".c" && ext != ".h" {
+			continue
+		}
+		root := workspaceRoot(roots, path)
+		dir := filepath.Dir(path)
+		var raw fileContent
+		for {
+			raw = files.lookup(filepath.Join(dir, configName))
+			if !errors.Is(raw.err, fs.ErrNotExist) {
+				break
+			}
+			if dir == root || dir == filepath.Dir(dir) {
+				if root == "" {
+					dir = filepath.Dir(path)
+				}
+				break
+			}
+			dir = filepath.Dir(dir)
+		}
+		p, ok := out.projects[dir]
+		if !ok {
+			loose := errors.Is(raw.err, fs.ErrNotExist)
+			var err error
+			if raw.err != nil && !loose {
+				err = raw.err
+			} else {
+				p, err = loadConfig(dir, raw.text, loose)
+			}
+			out.projects[dir] = p
+			if err != nil {
+				uri := fileURI(filepath.Join(dir, configName))
+				out.issues[uri] = []diagnostic{{Severity: 1, Source: "djnz51", Message: err.Error()}}
+				continue
+			}
+			for _, src := range p.Sources {
+				add(p, src, false)
+			}
+		}
+		if p != nil && !isConfig {
+			add(p, path, ext == ".h")
+		}
+	}
+	return out
+}
