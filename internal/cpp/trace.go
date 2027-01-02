@@ -1,0 +1,137 @@
+package cpp
+
+import (
+	"context"
+	"io"
+	"io/fs"
+	"strings"
+	"time"
+)
+
+// Trace is optional, translation-unit-local preprocessing information. Locations
+// use one-based byte coordinates. Lines is in include order, including skipped
+// lines. A line can have several occurrences (e.g. an X-macro include).
+type Trace struct {
+	Sources    Sources
+	Lines      []Line
+	Tokens     []Spelling
+	Expanded   []Expansion
+	Directives []Directive
+	Warnings   []Diagnostic
+
+	ctx   context.Context
+	read  func(string) ([]byte, error)
+	block int
+}
+
+// Line records both names. Presumed names must never be used for disk access.
+type Line struct {
+	Path, File         string
+	Physical, Presumed int
+	Active             bool
+}
+
+// Spelling identifies an original preprocessing token before macro expansion.
+// Row and EndRow index Trace.Lines. End is exclusive, also for spliced tokens.
+type Spelling struct {
+	Text                  string
+	Row, Col, EndRow, End int
+}
+
+// Expansion connects a parser coordinate to a spelling. A replacement token
+// points at the invocation. An argument token retains its own spelling.
+type Expansion struct {
+	Text      string
+	Line, Col int
+	Origin    int // index into Tokens
+}
+
+// Directive records active changes only. Row -1 denotes a predefined macro.
+// Include is the resolved name, including the <djnz51/...> virtual namespace.
+type Directive struct {
+	Row, Col                  int
+	Name, Body, Include       string
+	Params                    []string
+	Function, Variadic, Undef bool
+}
+
+// ProcessTracked runs normal preprocessing against an editor snapshot. read
+// receives absolute candidate paths, including unsuccessful lookups.
+func ProcessTracked(ctx context.Context, path string, includes, defines []string, read func(string) ([]byte, error)) ([]byte, *Trace, error) {
+	t := &Trace{ctx: ctx, read: read}
+	t.Sources.trace = t
+	data, err := processUnit(path, includes, defines, nil, &t.Sources, nil, time.Now(), io.Discard, nil)
+	t.Sources.trace = nil
+	t.ctx, t.read = nil, nil
+	return data, t, err
+}
+
+// Headers lists the compiler-supplied include spellings for completion.
+func Headers() []string {
+	var out []string
+	fs.WalkDir(targetHeaders, "include", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			out = append(out, strings.TrimPrefix(name, "include/"))
+		}
+		return err
+	})
+	return out
+}
+
+func (t *Trace) lines(path, file string, start, presumed, end int, active bool) {
+	for n := start; n <= end; n++ {
+		t.Lines = append(t.Lines, Line{path, file, n, presumed + n - start, active})
+	}
+}
+func (t *Trace) define(row, col int, name string, m *macro) {
+	t.Directives = append(t.Directives, Directive{Row: row, Col: col, Name: name, Body: m.body, Params: m.params, Function: m.fn, Variadic: m.variadic})
+}
+
+// Recover offsets while tokens still refer to the unexpanded stream. Splicing
+// removes bytes before tokenization, so a single token can span several lines.
+func (t *Trace) input(text string, breaks []int, tokens []ppToken) {
+	row, base, i := t.block, 0, 0
+	for k := range tokens {
+		for i < len(text) && space(text[i]) {
+			if text[i] == '\n' {
+				row++
+				base = i + 1
+			}
+			i++
+		}
+		for len(breaks) > 0 && breaks[0] <= i {
+			row++
+			base = max(base, breaks[0])
+			breaks = breaks[1:]
+		}
+		word := tokens[k].text
+		start, col := row, i-base+1
+		i += len(word)
+		for len(breaks) > 0 && breaks[0] < i {
+			row++
+			base = breaks[0]
+			breaks = breaks[1:]
+		}
+		t.Tokens = append(t.Tokens, Spelling{word, start, col, row, i - base + 1})
+		tokens[k].origin = uint32(len(t.Tokens))
+	}
+}
+
+// Read back the actual separators inserted by spelling, without introducing
+// a callback in the compiler's tight token-writing loop.
+func (t *Trace) output(text string, line int, tokens []ppToken) {
+	base, i := 0, 0
+	for _, tok := range tokens {
+		for i < len(text) && space(text[i]) {
+			if text[i] == '\n' {
+				line++
+				base = i + 1
+			}
+			i++
+		}
+		if tok.origin != 0 {
+			t.Expanded = append(t.Expanded, Expansion{tok.text, line, i - base + 1, int(tok.origin) - 1})
+		}
+		i += len(tok.text)
+	}
+}

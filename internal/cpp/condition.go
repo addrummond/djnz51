@@ -44,7 +44,7 @@ func (p *processor) conditionAt(raw string, r resources, file string) (bool, err
 		return false, fmt.Errorf("unsupported #if condition")
 	}
 	if c.boolean != "" && p.warnings != nil {
-		fmt.Fprintf(p.warnings, "%s:%d: warning: %s in preprocessor condition uses C23 rules. C11 treats both true and false as 0 without macro definitions. Use 1 or 0 for portability\n", file, p.line, c.boolean)
+		p.warning(file, p.line, c.boolean+" in preprocessor condition uses C23 rules. C11 treats both true and false as 0 without macro definitions. Use 1 or 0 for portability")
 	}
 	return v.bits != 0, nil
 }

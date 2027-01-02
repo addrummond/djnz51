@@ -236,6 +236,7 @@ func (c *invocation) substitute(body []ppToken) ([]ppToken, error) {
 				return nil, fmt.Errorf("invalid token paste %q", last.text)
 			}
 			last.hide = nil
+			last.origin = 0 // token paste has no single argument spelling
 			out = append(out, part[1:]...)
 		} else {
 			start := len(out)

@@ -32,6 +32,16 @@ func (p *processor) resource(r resources, name string, angled bool, limit uint64
 		if err != nil {
 			return nil, err
 		}
+		if p.trace != nil {
+			data, err := p.trace.read(path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			return data[:min(limit, uint64(len(data)))], nil
+		}
 		if data, ok := p.overlay[path]; ok {
 			return data[:min(limit, uint64(len(data)))], nil
 		}

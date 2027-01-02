@@ -47,6 +47,7 @@ type conditional struct {
 // Sources holds snapshots from the actual preprocessing inputs, including
 // in-memory overlays. A #line filename never authorizes reading a file.
 type Sources struct {
+	trace     *Trace
 	Files     map[string][]string
 	remap     map[position]position
 	constants map[position]map[byte]string
@@ -67,6 +68,7 @@ func (s *Sources) Physical(file string, line int) (string, int) {
 }
 
 type processor struct {
+	trace         *Trace
 	input, result []ppToken
 
 	shared       *inputCache
@@ -140,6 +142,9 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 		"__STDC_NO_COMPLEX__":      {body: "1"},
 		"__STDC_NO_THREADS__":      {body: "1"},
 	}, overlay: overlay}
+	if sources != nil {
+		p.trace = sources.trace
+	}
 	for _, define := range defines {
 		name, value, hasValue := strings.Cut(define, "=")
 		if !identifier(name) || protected(name) {
@@ -158,7 +163,18 @@ func processUnit(path string, includes, defines []string, overlay map[string][]b
 		return nil, err
 	}
 	data, ok := overlay[abs]
-	if !ok {
+	if p.trace != nil {
+		for name, m := range p.macros {
+			p.trace.define(-1, 0, name, m)
+		}
+		for _, name := range []string{"__LINE__", "__FILE__"} {
+			p.trace.define(-1, 0, name, &macro{})
+		}
+		data, err = p.trace.read(abs)
+		if err != nil {
+			return nil, err
+		}
+	} else if !ok {
 		data, err = os.ReadFile(abs)
 		if err != nil {
 			return nil, err
@@ -207,6 +223,14 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 		lineNo := physical + delta
 		raw, end, breaks := literal.LogicalLine(lines, index)
 		index = end
+		row := 0
+		if p.trace != nil {
+			if err := p.trace.ctx.Err(); err != nil {
+				return err
+			}
+			row = len(p.trace.Lines)
+			p.trace.lines(clean, file, physical, lineNo, end+1, active)
+		}
 		blanks := strings.Repeat("\n", end+2-physical)
 		p.line = lineNo
 		directiveLine := literal.IdentifierNamesAt(stripComments(raw, &inBlockComment), breaks)
@@ -298,6 +322,10 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 					if err := p.define(rest); err != nil {
 						return p.fail(file, lineNo, err.Error())
 					}
+					if p.trace != nil {
+						name, _ := splitDirective(rest)
+						p.trace.define(row, strings.Index(directiveLine, rest)+1, name, p.macros[name])
+					}
 				}
 				out.WriteString(blanks)
 			case "undef":
@@ -309,11 +337,14 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 						return p.fail(file, lineNo, "cannot undefine "+rest)
 					}
 					delete(p.macros, rest)
+					if p.trace != nil {
+						p.trace.Directives = append(p.trace.Directives, Directive{Row: row, Name: rest, Undef: true})
+					}
 				}
 				out.WriteString(blanks)
 			case "warning":
 				if active {
-					fmt.Fprintf(p.warnings, "%s:%d: warning: %s\n", file, lineNo, rest)
+					p.warning(file, lineNo, rest)
 				}
 				out.WriteString(blanks)
 			case "line":
@@ -359,6 +390,9 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 				if err != nil {
 					return p.fail(file, lineNo, err.Error())
 				}
+				if p.trace != nil {
+					p.trace.Directives = append(p.trace.Directives, Directive{Row: row, Include: included, Name: rest, Col: strings.Index(directiveLine, rest) + 1})
+				}
 				fmt.Fprintf(out, "#line 1 %q 1\n", included)
 				if err := p.processFile(included, contents, includes, out); err != nil {
 					return err
@@ -389,12 +423,18 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 				if strings.HasPrefix(strings.TrimSpace(next), "#") {
 					break
 				}
+				if p.trace != nil {
+					p.trace.lines(clean, file, index+2, index+2+delta, end+1, true)
+				}
 				for _, off := range offsets {
 					breaks = append(breaks, block.Len()+off)
 				}
 				block.WriteString(next)
 				block.WriteByte('\n')
 				index, inBlockComment = end, comment
+			}
+			if p.trace != nil {
+				p.trace.block = row
 			}
 			expanded, err := p.expandLine(clean, file, block.String(), breaks)
 			if err != nil {
@@ -613,6 +653,17 @@ func (p *processor) header(r resources, raw string, probe bool) (string, []byte,
 		dirs = append([]string{filepath.Dir(current)}, dirs...)
 	}
 	for _, dir := range dirs {
+		if p.trace != nil {
+			candidate, err := filepath.Abs(filepath.Join(dir, name))
+			if err != nil {
+				return "", nil, err
+			}
+			data, err := p.trace.read(candidate)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return candidate, data, err
+		}
 		candidate, err := p.headerPath(filepath.Join(dir, name))
 		if err != nil {
 			return "", nil, err
@@ -668,6 +719,13 @@ func (d Diagnostic) Error() string {
 	return fmt.Sprintf("%s:%d: %s", d.File, d.Line, d.Message)
 }
 
+func (p *processor) warning(file string, line int, message string) {
+	if p.trace != nil {
+		p.trace.Warnings = append(p.trace.Warnings, Diagnostic{file, line, message})
+		return
+	}
+	fmt.Fprintf(p.warnings, "%s:%d: warning: %s\n", file, line, message)
+}
 func (p *processor) fail(path string, line int, message string) error {
 	return Diagnostic{path, line, message}
 }

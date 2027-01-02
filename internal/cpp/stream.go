@@ -16,6 +16,7 @@ type ppToken struct {
 	text, gap string
 	line      int
 	newline   bool
+	origin    uint32 // one-based spelling index during tracked preprocessing, in existing padding
 	hide      []string
 }
 
@@ -110,6 +111,9 @@ func (p *processor) expandAt(text string, breaks []int, file string) (string, er
 		}
 		return "", err
 	}
+	if p.trace != nil && file != "" {
+		p.trace.input(text, breaks, tokens)
+	}
 	result, err := p.rescan(tokens, 0, p.result[:0])
 	p.input = recycleTokens(tokens)
 	if err != nil {
@@ -126,6 +130,9 @@ func (p *processor) expandAt(text string, breaks []int, file string) (string, er
 		end -= line
 	}
 	expanded := spelling(result, line) + strings.Repeat("\n", end)
+	if p.trace != nil && file != "" {
+		p.trace.output(expanded, line, result)
+	}
 	p.result = recycleTokens(result)
 	return expanded, nil
 }
@@ -244,6 +251,9 @@ func (p *processor) rescan(input []ppToken, depth int, out []ppToken) ([]ppToken
 		}
 		for i := range repl {
 			repl[i].line = t.line
+			if repl[i].origin == 0 {
+				repl[i].origin = t.origin
+			}
 			if len(repl[i].hide) == 0 {
 				repl[i].hide = hide
 			} else {
