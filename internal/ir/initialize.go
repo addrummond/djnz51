@@ -27,6 +27,7 @@ func (p *frontend) planInitializer(d declaration, n *parse.Initializer) initPlan
 		p.initString(tree, str.Expr, &plan)
 		plan.used = tree.end
 	} else {
+		plan.ordered = hasDefinition(n)
 		plan.used = p.initList(tree, n, &plan)
 	}
 	if p.failed {

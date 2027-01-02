@@ -14,6 +14,11 @@ func (p *frontend) lookup(t token) (declaration, bool) {
 }
 
 func (p *frontend) lookupName(t token) (declaration, bool) {
+	if p.prototype {
+		if owner, _ := p.parameter(t.Text); owner != nil {
+			return declaration{}, false
+		}
+	}
 	if d, ok := p.local(t.Text); ok {
 		return p.completed(d), true
 	}
@@ -61,7 +66,7 @@ func (p *frontend) bindConstantOrAlias(id token, d declaration) {
 	scope := p.decls
 	if n := len(p.scopes); n > 0 {
 		scope = p.scopes[n-1]
-		if _, ok := p.params[id.Text]; ok && n == 1 {
+		if _, ok := p.params[id.Text]; ok && (n == 1 || p.prototype && n == p.paramDepth) {
 			p.fail(id, "conflict with parameter %q", id.Text)
 			return
 		}

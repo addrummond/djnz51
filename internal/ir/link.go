@@ -108,10 +108,15 @@ type frontend struct {
 	module        *checkedModule
 	stringsByExpr map[*parse.Expr]decodedString
 	literalPlans  map[*parse.Expr]*checkedLocal
+	selections    map[*parse.Expr]*genericSelection
+	definitions   map[*parse.Specifiers]declaration
+	initOperands  map[*parse.Expr]*checkedExpr
 	nextRegion    int
 	actionPlan    *checkedAction
 	reservations  map[string]reservation
 	prototype     bool
+	outerParams   *frontend
+	paramDepth    int
 	linked        map[string]declaration // Linkage constraints, independent of lexical visibility.
 	fullParams    map[string]bool
 	enumTags      []map[string]*enumTag
@@ -816,6 +821,9 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 			defer func() { p.inlineDiagnostics, p.inlineWarningName = nil, "" }()
 		}
 		d, names := p.linkedDeclarator(spec, static || ce && !variable, extern || attribute == "code_at", attribute, item, body, t, tls)
+		if body && len(p.scopes) > 0 {
+			defer p.popScope()
+		}
 		if p.failed {
 			return
 		}
@@ -1103,7 +1111,14 @@ func (p *frontend) linkedDeclarator(spec declaration, static, extern bool, attri
 			}
 		} else {
 			d.unspecified = len(op.Params) == 0 && !body && !op.Variadic
+			// The return type belongs to the surrounding scope, even for
+			// a pointer-to-array result with a bound after the parameter list.
+			// A definition keeps the parameter scope open through its body.
+			p.pushScope()
 			d.params, names = p.parameters(&d, op)
+			if !body {
+				p.popScope()
+			}
 			if len(op.Identifiers) > 0 && !p.failed {
 				promoteIdentifierParameters(&d)
 			}
@@ -1165,6 +1180,7 @@ func (p *frontend) linkedDeclarator(spec declaration, static, extern bool, attri
 			return declaration{}, nil
 		}
 		d.defined = true
+		p.decls[key] = d
 		d.length = p.defineTable(d, init, attribute)
 		d.bindShape()
 	default:
@@ -1237,6 +1253,7 @@ func (p *frontend) parameters(fn *declaration, op *parse.Operator) ([]Type, map[
 		// Both typeof operands and every array bound in a declarator
 		// see preceding parameters, including bounds behind pointers.
 		q := *p
+		q.outerParams, q.paramDepth = p, len(p.scopes)
 		q.params, q.signature = names, *fn
 		q.signature.params = params
 		q.actionPlan = nil
@@ -1269,6 +1286,12 @@ func (p *frontend) parameters(fn *declaration, op *parse.Operator) ([]Type, map[
 			return nil, nil
 		}
 		if id.Text != "" {
+			// An enumerator in the bound can precede even the name of
+			// the array parameter whose declarator contains it.
+			if _, exists := p.scopes[len(p.scopes)-1][id.Text]; exists {
+				p.fail(id, "conflicting declaration of parameter %q", id.Text)
+				return nil, nil
+			}
 			names[id.Text] = k
 		}
 		arg := &formalType{lvalue: spec.objectSlot(), vaList: spec.vaList, register: len(param.Storage) != 0}

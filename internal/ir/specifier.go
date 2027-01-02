@@ -59,6 +59,10 @@ func (p *frontend) resolveSpec(s *parse.Specifiers) declaration {
 		}
 		p.applyAlias(&d, alias)
 	case operand.Defined:
+		// Type and value checks may visit the same inline definition.
+		if prior, ok := p.definitions[s]; ok {
+			return prior
+		}
 		if len(s.Keywords) == 0 {
 			p.fail(s.At, "expected tag")
 			return d
@@ -113,6 +117,12 @@ func (p *frontend) resolveSpec(s *parse.Specifiers) declaration {
 		}
 	}
 	d.ctype = d.sourceType().qualified(d.readOnly, d.volatile, d.restricted, d.atomic)
+	if operand.Defined && !p.failed {
+		if p.definitions == nil {
+			p.definitions = make(map[*parse.Specifiers]declaration)
+		}
+		p.definitions[s] = d
+	}
 	return d
 }
 

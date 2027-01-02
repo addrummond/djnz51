@@ -456,3 +456,17 @@ func TestLiteralPrefixes(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestParameterEnumeratorHidesTypedef(t *testing.T) {
+	u := unit(t, `
+ typedef unsigned char E;
+ int f(int a[sizeof(enum {E=3})]) {
+    return (E) * 2;
+ }
+ E x;
+ int g(int (*p)(int a[sizeof(enum {E=4})])){ E y=5; return y; }
+ `)
+	if x := u.Declarations[1].Body.Items[0].Value.Expr; x.Kind != ExprBinary || x.At.Text != "*" {
+		t.Fatal("parameter enumerator parsed as a cast")
+	}
+}

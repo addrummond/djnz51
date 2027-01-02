@@ -47,15 +47,40 @@ func (p *frontend) arrayBound(d *declaration, extern bool, ops []dimension, init
 	if len(dims) > 1 {
 		d.dims = dims
 	}
+	// Bounds precede the point of declaration. An enumerator in one
+	// of them may have claimed the array's name in the same scope.
+	if d.pos.Identifier() {
+		scope, key := p.arrayScope(d.pos)
+		if scope[key].enumerator {
+			p.fail(d.pos, "conflicting declaration of %q", d.pos.Text)
+			return 0
+		}
+	}
 	if infer && extern && init == nil {
 		d.incomplete = true
 		return n
 	}
 	if infer {
+		if init != nil && d.pos.Identifier() {
+			// The name hides outer objects throughout the initializer. The
+			// element type is known, but sizeof the array is still invalid.
+			scope, key := p.arrayScope(d.pos)
+			pending := *d
+			pending.length, pending.incomplete = n, true
+			pending.bindShape()
+			scope[key] = pending
+		}
 		dims[0] = p.outerLength(*d, n, limit, init)
 		n *= dims[0]
 	}
 	return n
+}
+
+func (p *frontend) arrayScope(id token) (map[string]declaration, string) {
+	if len(p.scopes) > 0 {
+		return p.scopes[len(p.scopes)-1], id.Text
+	}
+	return p.decls, p.fileKey(id)
 }
 
 // Indexing and pointer arithmetic both convert element counts to byte

@@ -276,6 +276,29 @@ declarations in the body.
 [Lowering](../../internal/ir/statement_lower.go) emits the body first, directs
 `continue` edges to the update and emits the back edge last.
 
+An enumerator in a parameter bound belongs to the prototype or, for
+a definition, the outer block of the function. Nested callback prototypes
+have separate scopes. An inner bound can refer to an earlier parameter
+of an enclosing function, as in `int f(int n, int (*g)(int a[n]))`.
+[Parameter lookup](../../internal/ir/locals.go) uses the enclosing
+signature unless a nearer declaration hides the name.
+
+An array name enters scope after its declarator. The bound in
+`int a[sizeof a];` can refer to an outer object. In `int a[] = {sizeof a[0]};`
+the initializer sees the new array, whose element type is known. Its
+outer extent remains incomplete until the end of the initializer, so
+`sizeof a` there requires a diagnostic unless a preceding declaration
+supplies a complete bound. The [initializer walk](../../internal/ir/aggregate.go)
+retains checked operands across bound inference and write planning.
+
+Within an expression, a declaration takes effect in source order even
+in an unevaluated operand. For example,
+`_Generic(0, int: sizeof(enum { N = 3 }), default: N)` makes `N` visible
+in the default arm. The [selection checker](../../internal/ir/generic.go)
+preserves earlier bindings when a later arm hides a name. The
+[simulator test](../../internal/mcs51/association_scope_test.go) checks
+which object is updated and counts the side effects.
+
 A condition is an expression. The checker resolves the operands of
 `a && b` and `a || b` before lowering. [lowerTest](../../internal/ir/expression_lower.go)
 returns a slice of instruction indices. These are branches whose false

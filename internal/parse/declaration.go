@@ -159,6 +159,17 @@ func (p *Parser) declaration(ctx Context) *Declaration {
 			p.push()
 			if len(item.Ops) > 0 {
 				for _, param := range item.Ops[0].Params {
+					// Enumerators in parameter types hide typedefs throughout
+					// the body. Nested prototypes have their own scope.
+					Inspect(param, func(n Node) bool {
+						switch v := n.(type) {
+						case *Operator:
+							return v.Kind != FunctionOp
+						case *Enumerator:
+							p.bind(v.Name, false)
+						}
+						return true
+					})
 					for _, v := range param.Declarators {
 						p.bind(v.Name, false)
 					}

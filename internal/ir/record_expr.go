@@ -100,6 +100,7 @@ func (p *frontend) checkRecord(e *parse.Expr, depth int) *checkedRecord {
 		}
 	case parse.ExprGeneric:
 		if a := p.selectAssociation(e, depth+1); a != nil {
+			defer p.enterSelection(a)()
 			return p.checkRecord(a.Value, depth+1)
 		}
 		return nil

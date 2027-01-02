@@ -135,6 +135,7 @@ type initWrite struct {
 	record     *checkedRecord
 }
 type initPlan struct {
+	ordered bool
 	writes  []initWrite
 	sources map[int]*parse.Expr
 	seen    []bool
@@ -255,6 +256,27 @@ func (p *frontend) initString(target initPart, e *parse.Expr, plan *initPlan) {
 	}
 }
 
+// A bound-only walk and the final write plan must agree on bindings.
+// Save the checked operand, not its value. Only surviving writes execute.
+func (p *frontend) initOperand(e *parse.Expr, ordered bool) *checkedExpr {
+	if !ordered {
+		return p.checkExpression(e, 0)
+	}
+	if e == nil {
+		return nil
+	}
+	x := p.checkExpression(e, 0)
+	if x == nil {
+		p.fail(e.At, "invalid initializer expression")
+		return nil
+	}
+	if p.initOperands == nil {
+		p.initOperands = make(map[*parse.Expr]*checkedExpr)
+	}
+	p.initOperands[e] = x
+	return x
+}
+
 // Resolve all designators and elided braces before evaluating any leaf.
 // With no seen bitmap the same walk only computes the inferred bound.
 func (p *frontend) initList(node initPart, list *parse.Initializer, plan *initPlan) (used int) {
@@ -272,7 +294,7 @@ func (p *frontend) initList(node initPart, list *parse.Initializer, plan *initPl
 		if len(item.Path) > 0 {
 			for _, part := range item.Path {
 				if part.Index != nil {
-					x := p.checkExpression(part.Index, 0)
+					x := p.initOperand(part.Index, plan.ordered)
 					if !integerConstantTree(x) {
 						p.fail(at, "expected integer constant expression")
 						return
@@ -360,6 +382,11 @@ func (p *frontend) initList(node initPart, list *parse.Initializer, plan *initPl
 				plan.add(initWrite{index: target.first, kind: recordValue, at: value.At, record: record})
 			}
 		default:
+			// Designators can depend on declarations inside earlier values,
+			// including values omitted by the final write plan.
+			if plan.ordered {
+				p.initOperand(value.Expr, true)
+			}
 			if seen != nil {
 				if plan.sources == nil {
 					plan.sources = make(map[int]*parse.Expr)
@@ -420,7 +447,17 @@ func (p *frontend) outerLength(d declaration, inner, limit int, init *parse.Init
 		d.dims = append([]int(nil), d.dims...)
 		d.dims[0] = d.length / inner
 	}
-	used := p.initList(d.initializerTree(), init, &initPlan{})
+	// Resolve self references while the outer dimension is incomplete.
+	ordered := hasDefinition(init)
+	if !ordered && d.pos.Identifier() {
+		parse.Inspect(init, func(node parse.Node) bool {
+			if e, ok := node.(*parse.Expr); ok && e.Kind == parse.ExprName && e.At.Text == d.pos.Text {
+				ordered = true
+			}
+			return !ordered
+		})
+	}
+	used := p.initList(d.initializerTree(), init, &initPlan{ordered: ordered})
 	if used == 0 {
 		p.fail(d.pos, "cannot infer empty array size")
 		return 0

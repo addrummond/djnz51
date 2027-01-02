@@ -209,20 +209,20 @@ func (p *frontend) checkName(id token) *checkedExpr {
 	}
 	x := &checkedExpr{kind: exName, at: id}
 	var slot lvalue
-	if k, ok := p.parameter(id.Text); ok {
-		d := p.signature
+	if owner, k := p.parameter(id.Text); owner != nil {
+		d := owner.signature
 		paramType := d.formalType(k)
 		if paramType.record.tag != "" && paramType.stored == 0 {
 			return nil
 		}
-		slot = p.paramSlot(k)
+		slot = owner.paramSlot(k)
 		x.register = paramType.register
 		if paramType.stored != 0 {
-			if paramType.record.tag != "" && !p.fullParam(k) {
+			if paramType.record.tag != "" && !owner.fullParam(k) {
 				// A specialized record parameter has a base but no offset slot.
 				// Direct member access and forwarding can still use that base.
 				x.recordArg = &checkedRecordPointer{parameter: k}
-			} else if !p.fullParam(k) {
+			} else if !owner.fullParam(k) {
 				x.base = formal(d.name, k)
 			}
 		}
@@ -377,6 +377,10 @@ func (p *frontend) checkOperation(s *parse.Expr, depth int) *checkedExpr {
 		return x
 	case parse.ExprGeneric:
 		if a := p.selectAssociation(s, depth+1); a != nil {
+			if a.checked != nil {
+				return a.checked
+			}
+			defer p.enterSelection(a)()
 			return child(a.Value)
 		}
 		return nil
@@ -424,6 +428,13 @@ func (p *frontend) checkOperation(s *parse.Expr, depth int) *checkedExpr {
 		return p.checkCall(s, depth, false)
 	case parse.ExprMember:
 		return p.checkMember(s, depth)
+	}
+	// A cast's type name can introduce tags and enumerators used by its operand.
+	if s.Kind == parse.ExprCast {
+		x.ctype = p.namedType(s.TypeName)
+		if x.ctype == nil {
+			return nil
+		}
 	}
 	var a *checkedExpr
 	if s.Kind == parse.ExprComma {
@@ -522,6 +533,12 @@ func (p *frontend) checkOperation(s *parse.Expr, depth int) *checkedExpr {
 		}
 		return x
 	}
+	if s.Kind == parse.ExprSelect {
+		x.third = child(s.Middle)
+		if x.third == nil {
+			return nil
+		}
+	}
 	b := child(s.Right)
 	if b == nil {
 		return nil
@@ -562,11 +579,10 @@ func (p *frontend) checkOperation(s *parse.Expr, depth int) *checkedExpr {
 		}
 		x.typ, x.pointer, x.base, x.table = b.typ, b.pointer, b.base, b.table
 	case parse.ExprSelect:
-		y := child(s.Middle)
-		if a.typ == Void || y == nil {
+		y := x.third
+		if a.typ == Void {
 			return nil
 		}
-		x.third = y
 		if y.cb != nil || b.cb != nil {
 			if p.nullPointerConstant(y) {
 				y.convertNullCallback(b.cb.sig)
@@ -916,6 +932,11 @@ func (p *frontend) checkCall(s *parse.Expr, depth int, recordResult bool) *check
 		if a == nil {
 			return nil
 		}
+		// Resolve a shadowed callee in its arm, then check the arguments
+		// in the enclosing scope after all associations.
+		if a.names != nil || a.checked != nil {
+			break
+		}
 		callee = a.Value
 	}
 	id := callee.At
@@ -1075,6 +1096,11 @@ func (p *frontend) checkCall(s *parse.Expr, depth int, recordResult bool) *check
 // Attach the source type before the parent applies conversions. The
 // storage plan on x may use a narrower offset than the pointer's C type.
 func (p *frontend) checkExpression(s *parse.Expr, depth int) *checkedExpr {
+	if depth == 0 && p.initOperands != nil {
+		if x := p.initOperands[s]; x != nil {
+			return x
+		}
+	}
 	x := p.checkOperation(s, depth)
 	if x == nil || x.ctype != nil {
 		return x
@@ -1120,11 +1146,7 @@ func (p *frontend) checkExpression(s *parse.Expr, depth int) *checkedExpr {
 // name. Function pointers keep their selector across explicit casts.
 func (p *frontend) checkCast(s *parse.Expr, x *checkedExpr) *checkedExpr {
 	a := x.left
-	dst := p.namedType(s.TypeName)
-	if dst == nil {
-		return nil
-	}
-	x.ctype = dst
+	dst := x.ctype
 	if dst.kind == cScalar && dst.scalar == Void {
 		return x
 	}
@@ -1205,7 +1227,7 @@ func (p *frontend) invalidUpdate(x *checkedExpr) {
 	case x.array != nil && !x.array.readOnly:
 		p.fail(at, "expected a modifiable object, found array %q", at.Text)
 	case x.kind == exName:
-		if _, ok := p.parameter(at.Text); ok {
+		if owner, _ := p.parameter(at.Text); owner != nil {
 			p.fail(at, "assignment to const parameter")
 		} else if _, ok := p.local(at.Text); ok {
 			p.fail(at, "assignment to const local %q", at.Text)

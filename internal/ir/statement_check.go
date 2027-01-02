@@ -65,6 +65,7 @@ func (p *phaseContext) localName(name string) string {
 }
 
 type bodyChecker struct {
+	root *parse.Stmt
 	*frontend
 	loops     int
 	selection *caseScope
@@ -73,7 +74,7 @@ type bodyChecker struct {
 }
 
 func (p *frontend) checkBody(tree *parse.Stmt) *checkedStatement {
-	c := bodyChecker{frontend: p}
+	c := bodyChecker{frontend: p, root: tree}
 	before := len(*p.errors)
 	b := c.statement(tree)
 	if before == len(*p.errors) {
@@ -106,8 +107,10 @@ func (c *bodyChecker) statement(n *parse.Stmt) *checkedStatement {
 	case parse.StmtEmpty:
 	case parse.StmtBlock:
 		s.kind = blockStmt
-		c.pushScope()
-		defer c.popScope()
+		if n != c.root || len(c.scopes) == 0 {
+			c.pushScope()
+			defer c.popScope()
+		}
 		if len(c.scopes) == 1 {
 			c.recordParameters(&s.action)
 		}

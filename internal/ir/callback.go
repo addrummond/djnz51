@@ -33,7 +33,9 @@ func (p *frontend) callbackSignature(spec declaration, op *parse.Operator) decla
 	if sig.tag != "" {
 		sig.typ = p.pointerType()
 	}
+	p.pushScope()
 	sig.params, _ = p.parameters(sig, op)
+	p.popScope()
 	sig.unspecified = len(op.Params) == 0 && !op.Variadic
 	sig.ctype = sig.functionType(spec.sourceType())
 	sig.readOnly, sig.volatile = spec.readOnly, spec.volatile

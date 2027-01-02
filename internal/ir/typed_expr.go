@@ -193,9 +193,9 @@ func (p *frontend) sourceName(id token) *sourceType {
 	if id.Text == "__func__" && p.signature.function && len(p.scopes) > 0 {
 		return p.functionName(id).sourceType()
 	}
-	if k, ok := p.parameter(id.Text); ok {
-		t := p.signature.formalType(k).bodySlot().ctype
-		if row := p.signature.formalType(k).row; row != nil {
+	if owner, k := p.parameter(id.Text); owner != nil {
+		t := owner.signature.formalType(k).bodySlot().ctype
+		if row := owner.signature.formalType(k).row; row != nil {
 			t = t.withShape(row.extents[1 : len(row.extents)-1])
 		}
 		return t

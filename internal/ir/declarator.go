@@ -155,12 +155,10 @@ func (p *frontend) resolveConstructors(t *constructor) *sourceType {
 	}
 	p.depth++
 	defer func() { p.depth-- }()
-	v := sourceType{kind: t.kind, qualifiers: t.qualifiers, atomic: t.atomic, element: p.resolveConstructors(t.element)}
-	if p.failed {
-		return nil
-	}
-	switch t.kind {
-	case cArray:
+	// Bounds introduce names from left to right, even though the type
+	// itself is assembled from the element outward.
+	v := sourceType{kind: t.kind, qualifiers: t.qualifiers, atomic: t.atomic}
+	if t.kind == cArray {
 		v.star = t.op.Star
 		if t.op.Star && !p.prototype {
 			p.fail(t.op.At, "[*] requires prototype scope")
@@ -170,7 +168,12 @@ func (p *frontend) resolveConstructors(t *constructor) *sourceType {
 			b := p.checkBound(t.op.Bound, t.op.Bound.At)
 			v.bound, v.boundValue = b.fixed, b.value
 		}
-	case cFunction:
+	}
+	v.element = p.resolveConstructors(t.element)
+	if p.failed {
+		return nil
+	}
+	if t.kind == cFunction {
 		result := p.typeDeclaration(v.element, t.op.At)
 		if p.failed {
 			return nil

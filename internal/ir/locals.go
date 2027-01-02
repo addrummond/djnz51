@@ -28,13 +28,22 @@ func (p *frontend) local(name string) (declaration, bool) {
 	return declaration{}, false
 }
 
-func (p *frontend) parameter(name string) (int, bool) {
-	k, ok := p.params[name]
-	if !ok {
-		return 0, false
+// A nested callback bound can refer to a parameter of an enclosing
+// function. A declaration between the two parameter lists hides that name.
+func (p *frontend) parameter(name string) (*frontend, int) {
+	for owner := p; owner != nil; owner = owner.outerParams {
+		k, ok := owner.params[name]
+		if !ok {
+			continue
+		}
+		for _, scope := range p.scopes[owner.paramDepth:] {
+			if _, shadowed := scope[name]; shadowed {
+				return nil, 0
+			}
+		}
+		return owner, k
 	}
-	_, shadowed := p.local(name)
-	return k, !shadowed
+	return nil, 0
 }
 
 // Scope follows the declaration, independent of the storage duration.
@@ -173,6 +182,8 @@ func (p *frontend) localDeclaration(n *parse.Declaration, a *checkedAction, forI
 				if p.failed {
 					return
 				}
+				d.bindShape()
+				scope[id.Text] = d
 				d.length = p.defineTable(d, item.Init, attr)
 				d.bindShape()
 				scope[id.Text] = d
@@ -189,6 +200,10 @@ func (p *frontend) localDeclaration(n *parse.Declaration, a *checkedAction, forI
 			}
 		}
 		if p.failed {
+			return
+		}
+		if scope[id.Text].enumerator {
+			p.fail(id, "conflicting declaration of %q", id.Text)
 			return
 		}
 		d.bindShape()
@@ -253,6 +268,10 @@ func (p *frontend) recordTag(at token, declare bool) string {
 		if declare {
 			break
 		}
+	}
+	if (n == 0 || !declare) && p.enumTags[0][name] != nil {
+		p.fail(at, "conflicting tag kind")
+		return name
 	}
 	if n == 0 || !declare && p.tags[name] != nil {
 		return name

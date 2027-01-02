@@ -11,6 +11,7 @@ func (p *frontend) checkAddress(e *parse.Expr, at token, depth int) *checkedExpr
 	switch e.Kind {
 	case parse.ExprGeneric:
 		if a := p.selectAssociation(e, depth); a != nil {
+			defer p.enterSelection(a)()
 			return p.checkAddress(a.Value, at, depth+1)
 		}
 		return nil

@@ -1,6 +1,10 @@
 package ir
 
-import "github.com/addrummond/djnz51/internal/parse"
+import (
+	"maps"
+
+	"github.com/addrummond/djnz51/internal/parse"
+)
 
 // Keep C identities that share the same arithmetic representation.
 type sourceKind uint8
@@ -59,9 +63,9 @@ func (p *frontend) operandTypeFor(s *parse.Expr, depth int, use operandUse) *sou
 	switch s.Kind {
 	case parse.ExprName:
 		if use == addressOperand {
-			k, param := p.parameter(s.At.Text)
-			if param {
-				if p.signature.formalType(k).register {
+			owner, k := p.parameter(s.At.Text)
+			if owner != nil {
+				if owner.signature.formalType(k).register {
 					p.fail(s.At, "cannot take address of register object")
 					return nil
 				}
@@ -90,6 +94,7 @@ func (p *frontend) operandTypeFor(s *parse.Expr, depth int, use operandUse) *sou
 		return p.decodeString(s).declaration().sourceType()
 	case parse.ExprGeneric:
 		if a := p.selectAssociation(s, depth+1); a != nil {
+			defer p.enterSelection(a)()
 			return p.operandTypeFor(a.Value, depth+1, use)
 		}
 		return nil
@@ -150,26 +155,78 @@ func (p *frontend) operandTypeFor(s *parse.Expr, depth int, use operandUse) *sou
 	return x.ctype
 }
 
-func (p *frontend) selectAssociation(s *parse.Expr, depth int) *parse.Association {
+func hasDefinition(n parse.Node) bool {
+	found := false
+	parse.Inspect(n, func(n parse.Node) bool {
+		if s, ok := n.(*parse.Specifiers); ok && s.Operand().Defined {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// Later arms can shadow an outer name used by the selected expression.
+// Retain the block bindings only when a later arm introduces declarations.
+type genericSelection struct {
+	*parse.Association
+	checked *checkedExpr
+	names   map[string]declaration
+	records map[string]string
+	enums   map[string]*enumTag
+}
+
+func (p *frontend) captureSelection(g *genericSelection, later []parse.Association) {
+	n := len(p.scopes)
+	if n > 0 {
+		for i := range later {
+			if hasDefinition(&later[i]) {
+				g.names = maps.Clone(p.scopes[n-1])
+				g.records = maps.Clone(p.recordTags[n-1])
+				g.enums = maps.Clone(p.enumTags[n])
+				break
+			}
+		}
+	}
+}
+
+func (p *frontend) enterSelection(g *genericSelection) func() {
+	if g.names == nil {
+		return func() {}
+	}
+	n := len(p.scopes)
+	names, records, enums := p.scopes[n-1], p.recordTags[n-1], p.enumTags[n]
+	p.scopes[n-1], p.recordTags[n-1], p.enumTags[n] = g.names, g.records, g.enums
+	return func() { p.scopes[n-1], p.recordTags[n-1], p.enumTags[n] = names, records, enums }
+}
+
+func (p *frontend) selectAssociation(s *parse.Expr, depth int) *genericSelection {
 	if depth >= 512 {
 		p.fail(s.At, "nesting too deep")
 		return nil
+	}
+	if a := p.selections[s]; a != nil {
+		return a
 	}
 	key := unqualifiedValue(p.operandType(s.Left, depth+1))
 	if key == nil {
 		p.fail(s.At, "invalid generic controlling expression")
 		return nil
 	}
-	var chosen, fallback *parse.Association
+	var chosen, fallback *genericSelection
 	var seen []*sourceType
 	for i := range s.Arms {
 		a := &s.Arms[i]
+		var candidate *genericSelection
 		if a.TypeName == nil {
 			if fallback != nil {
 				p.fail(a.At, "duplicate default generic association")
 				return nil
 			}
-			fallback = a
+			fallback = &genericSelection{Association: a}
+			if chosen == nil {
+				candidate = fallback
+			}
 		} else {
 			t := p.namedType(a.TypeName)
 			if t != nil && t.variablyModified() {
@@ -192,8 +249,23 @@ func (p *frontend) selectAssociation(s *parse.Expr, depth int) *parse.Associatio
 					p.fail(a.At, "multiple matching generic associations")
 					return nil
 				}
-				chosen = a
+				chosen = &genericSelection{Association: a}
+				candidate = chosen
 			}
+		}
+		// A declaration in any association is visible to subsequent
+		// types and expressions, even if this value is never evaluated.
+		if candidate != nil && hasDefinition(a.Value) {
+			// A declaration can even hide a name earlier in its own arm.
+			// Keep the resolved expression so lowering uses the first binding.
+			candidate.checked = p.checkExpression(a.Value, depth+1)
+		}
+		if (candidate == nil || candidate.checked == nil) && p.operandType(a.Value, depth+1) == nil {
+			p.fail(a.At, "invalid generic association expression")
+			return nil
+		}
+		if candidate != nil {
+			p.captureSelection(candidate, s.Arms[i+1:])
 		}
 	}
 	if chosen == nil {
@@ -203,12 +275,9 @@ func (p *frontend) selectAssociation(s *parse.Expr, depth int) *parse.Associatio
 		p.fail(s.At, "no matching generic association")
 		return nil
 	}
-	for i := range s.Arms {
-		a := &s.Arms[i]
-		if a != chosen && p.operandType(a.Value, depth+1) == nil {
-			p.fail(a.At, "invalid generic association expression")
-			return nil
-		}
+	if p.selections == nil {
+		p.selections = make(map[*parse.Expr]*genericSelection)
 	}
+	p.selections[s] = chosen
 	return chosen
 }
