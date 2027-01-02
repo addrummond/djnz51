@@ -263,11 +263,16 @@ func (p *processor) rescan(input []ppToken, depth int, out []ppToken) ([]ppToken
 		if err != nil {
 			return out, err
 		}
+		// Keep source tracking out of the compiler's replacement loop.
+		if t.origin != 0 {
+			for i := range repl {
+				if repl[i].origin == 0 {
+					repl[i].origin = t.origin
+				}
+			}
+		}
 		for i := range repl {
 			repl[i].line = t.line
-			if repl[i].origin == 0 {
-				repl[i].origin = t.origin
-			}
 			if len(repl[i].hide) == 0 {
 				repl[i].hide = hide
 			} else {
