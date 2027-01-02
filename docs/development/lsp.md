@@ -37,8 +37,8 @@ includes the open document version and clears diagnostics for removed inputs.
 - [Symbols](../../cmd/djnz51-lsp/symbols.go) combine checker bindings with
   parser block extents. A truncated function can discard earlier declarations.
   In this case a second index-only pass closes unmatched delimiters. Only
-  errors from the original input are published. A failed preprocessing
-  directive still leaves earlier complete blocks available for queries.
+  errors from the original input are published. An unfinished string or
+  macro invocation still leaves the preceding input available for queries.
   The server drops syntax trees and expansion maps after building an index.
 - [Queries](../../cmd/djnz51-lsp/query.go) select the relevant translation
   unit, resolve scoped names and follow visible external declarations to
@@ -67,8 +67,9 @@ mise exec -- go vet ./...
 `TestExecutable` builds the real server and exercises its pipes with framed
 requests, notifications, malformed input, cancellation and shutdown.
 `TestCLIParity` builds the compiler and checks the same invalid member access
-and guarded predefined macros for two targets. Tests also check the public
-Pixels and Digits projects. These tests never download or launch editors.
+and guarded predefined macros for two targets. Public fixture checks include
+Pixels, Digits, Combined and the UART and recursion examples. These tests
+never download or launch editors.
 
 ## Real VS Code tests
 
@@ -169,7 +170,7 @@ Build `./cmd/djnz51` at the two revisions with the same Go toolchain and
 `-trimpath`. Supply the two executable paths to
 
 ```sh
-python3 benchmarks/lsp/compare.py "$BASELINE" "$CANDIDATE" --samples 36
+python3 benchmarks/lsp/compare.py "$BASELINE" "$CANDIDATE" --samples 48
 mise exec -- go test -run '^$' -bench 'FrontendStrings|SharedHeaders|ExpandBlocks' \
     -benchmem -count 12 ./internal/cpp ./internal/ir
 ```
@@ -178,5 +179,7 @@ The [comparison](../../benchmarks/lsp/compare.py) disables the build cache,
 fixes `SOURCE_DATE_EPOCH=0` and `GOMAXPROCS=4`, warms each executable once,
 then alternates order. It checks HEX, listing and map hashes on every build
 and reports wall-time medians and a paired median change with a binomial
-confidence interval. Run the Go benchmarks at both revisions for a closer
-look at ordinary frontend cost. These are host measurements.
+confidence interval. A separate POSIX alarm bounds each compiler run, so
+the timer measures a blocking wait for process exit.
+Run the Go benchmarks at both revisions for a closer look at ordinary
+frontend cost. These are host measurements.

@@ -5,10 +5,15 @@ import hashlib
 import math
 import os
 from pathlib import Path
+import signal
 import statistics
 import subprocess
 import tempfile
 import time
+
+
+def timeout(*_):
+    raise TimeoutError("compiler did not exit within 120 seconds")
 
 
 def measure(binaries, name, flags, samples):
@@ -24,10 +29,17 @@ def measure(binaries, name, flags, samples):
                 files = [image, Path(str(image) + ".lst"), Path(str(image) + ".map")]
                 for file in files:
                     file.unlink(missing_ok=True)
-                start = time.monotonic_ns()
-                subprocess.run([binaries[index], *args], check=True, env=env,
-                               cwd=Path(__file__).resolve().parents[2], timeout=120)
-                elapsed = (time.monotonic_ns() - start) / 1e6
+                # Popen.wait(timeout=...) polls in intervals up to 50 ms on
+                # POSIX. Use a blocking wait and an independent watchdog.
+                command = [binaries[index], *args]
+                root = Path(__file__).resolve().parents[2]
+                signal.alarm(120)
+                try:
+                    start = time.monotonic_ns()
+                    subprocess.run(command, check=True, env=env, cwd=root)
+                    elapsed = (time.monotonic_ns() - start) / 1e6
+                finally:
+                    signal.alarm(0)
                 if pair:  # first pair warms the OS file cache
                     times[index].append(elapsed)
                 outputs = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
@@ -61,6 +73,7 @@ def main():
     args = parser.parse_args()
     if args.samples <= 0:
         parser.error("use a positive sample count")
+    signal.signal(signal.SIGALRM, timeout)
     binaries = [args.baseline.resolve(), args.candidate.resolve()]
     measure(binaries, "pixels", ["-target", "efm8sb1", "benchmarks/pixels/main.c",
                                  "benchmarks/pixels/pixels.c"], args.samples)
