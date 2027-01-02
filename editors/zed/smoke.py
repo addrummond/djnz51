@@ -38,6 +38,12 @@ def relay(server, directory):
             msg = json.loads(body)
             method = msg.get("method")
             params = msg.get("params") or {}
+            if method == "textDocument/definition" and params["textDocument"]["uri"].endswith("/main.c"):
+                (marker / "definition").touch()
+            result = msg.get("result")
+            if (isinstance(result, dict) and result.get("uri", "").endswith("/value.h")
+                    and result["range"]["start"] == {"line": 0, "character": 8}):
+                (marker / "macro-location").touch()
             if method == "workspace/didChangeWatchedFiles":
                 (marker / "watched").touch()
             if method in ("textDocument/didOpen", "textDocument/didChange"):
@@ -74,7 +80,7 @@ def smoke(root, zed, server, override):
     header = project / "value.h"
     valid = "#define VALUE 1\n"
     header.write_text(valid)
-    initial = ('#include "value.h"\n#ifndef VALUE\n#error zed_header\n'
+    initial = ('#include "value.h"\nint x=VALUE;\n#ifndef VALUE\n#error zed_header\n'
                '#elif defined(__EFM8BB3__)\n#error zed_fixture\n#else\n#error zed_switched\n#endif\n')
     src.write_text(initial)
     data = root / "data/zed"
@@ -128,24 +134,38 @@ def smoke(root, zed, server, override):
         expect("watched")
         expect("switched")
         # Run under a dedicated Xvfb display. Focus only the fixture window.
-        def clear_buffer(wanted):
-            # The order of concurrently opened tabs is not deterministic.
-            window = subprocess.check_output(
-                ["xdotool", "search", "--sync", "--onlyvisible", "--name", "(main[.]c|value[.]h)$"],
-                text=True, timeout=20).splitlines()[0]
-            subprocess.run(["xdotool", "windowfocus", "--sync", window], timeout=10, check=True)
-            title = subprocess.check_output(["xdotool", "getwindowname", window], text=True).strip()
-            if not title.endswith(wanted):
-                subprocess.run(["xdotool", "key", "ctrl+Tab"], timeout=10, check=True)
-            subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", wanted+"$",
-                            "windowfocus", "--sync", "key", "ctrl+a", "key", "BackSpace"],
-                           timeout=20, check=True)
+        def wait_for_tab(wanted):
+            try:
+                subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name",
+                                wanted.replace(".", "[.]"), "windowfocus", "--sync"],
+                               timeout=10, check=True)
+            except subprocess.TimeoutExpired:
+                subprocess.run(["xdotool", "getwindowfocus", "getwindowname"], timeout=5)
+                raise
 
-        clear_buffer("value.h")
+        def select_buffer(wanted):
+            # F12 can replace a preview tab. Ask this isolated Zed instance
+            # to reopen the file without assuming any specific tab order.
+            subprocess.run([zed, "--user-data-dir", data, "--existing", project / wanted],
+                           env=env, timeout=10, check=True)
+            wait_for_tab(wanted)
+
+        def keys(*names):
+            subprocess.run(["xdotool", "key", *names], timeout=10, check=True)
+
+        # Navigate from VALUE on the second line to its header definition.
+        # Require the server's result and the visible tab change.
+        select_buffer("main.c")
+        keys("ctrl+Home", "Down", "End", "Left", "Left", "F12")
+        expect("definition")
+        expect("macro-location")
+        wait_for_tab("value.h")
+        keys("ctrl+a", "BackSpace")
         expect("header-didChange")
         expect("caller")
         assert header.read_text() == valid, "unexpected header save"
-        clear_buffer("main.c")
+        select_buffer("main.c")
+        keys("ctrl+a", "BackSpace")
         expect("didChange")
         expect("cleared")
         assert src.read_text() == initial, "unexpected save"

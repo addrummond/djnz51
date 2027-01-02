@@ -108,7 +108,7 @@ uses the machine setting to select the binary. The
 events and provider commands. They require djnz51 results, including an
 embedded cache path, device addresses, different target registers, an
 unsaved header update, a named header created and closed without saving,
-and a target switch without touching the source.
+an include completion containing a space and a watched target switch.
 On failure the launcher reports extension host logs before removing the
 temporary profiles. Set `VSCODE_VERSION` to check another compatible build.
 
@@ -135,11 +135,13 @@ unpacks the actual bundle into a disposable data directory and runs
 the editor with separate XDG directories. Only this profile trusts its
 fixture automatically. The test opts the project in, opens both files and
 uses xdotool to edit them. A stdio relay forwards real messages and records
-fixture events. It waits for opening, an error, a watched target switch, a
-dirty header changing the caller, and clearing after an unsaved source edit.
-It also checks the on-disk files. Both PATH and `DJNZ51_LSP` are exercised.
-This tests the editor connection and lifecycle. The full provider assertions
-run in VS Code and the Go tests.
+fixture events. It waits for opening, an error and a watched target switch.
+Pressing [F12](https://github.com/zed-industries/zed/blob/v1.33.0/assets/keymaps/default-linux.json)
+on a macro must produce the correct definition location and open the header
+tab. A header edit must change the caller's diagnostic, and an unsaved source
+edit must clear it. The test also checks the on-disk files. Both PATH and
+`DJNZ51_LSP` are exercised. The full provider assertions run in VS Code and
+the Go tests.
 
 ## Latency, memory and compiler comparisons
 
