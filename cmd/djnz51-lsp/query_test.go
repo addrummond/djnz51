@@ -345,3 +345,18 @@ func TestNamedUnsavedHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestMacroArgumentShadowedParameter(t *testing.T) {
+	f := newFixture(t)
+	const source = "#define BOTH(n) n=1; {unsigned char n; n=2;}\nvoid put(int x){BOTH(§x);}"
+	if result := f.ask("definition", source); result != nil {
+		t.Errorf("guessed a definition for a parameter also used as a local: %v", result)
+	}
+}
+
+func TestArrayTypeOrder(t *testing.T) {
+	f := newFixture(t)
+	f.hover("unsigned char §pixels[2][3];", "unsigned char[2][3] pixels")
+	f.hover("int (*§row)[5];", "int (*)[5] row")
+	f.hover("int (*§callback)(unsigned int);", "int (*)(unsigned int) callback")
+}

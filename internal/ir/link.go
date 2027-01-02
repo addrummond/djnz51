@@ -1272,14 +1272,15 @@ func (p *frontend) parameters(fn *declaration, op *parse.Operator) ([]Type, map[
 			p.failed = true
 			return nil, nil
 		}
+		arg := &formalType{lvalue: spec.objectSlot(), vaList: spec.vaList, register: len(param.Storage) != 0}
+		fn.formals[k] = arg
 		if id.Text != "" {
 			names[id.Text] = k
 			if p.index != nil {
 				p.index.Declarations[id] = p.indexType(spec.sourceType())
+				p.index.parameters[arg] = id
 			}
 		}
-		arg := &formalType{lvalue: spec.objectSlot(), vaList: spec.vaList, register: len(param.Storage) != 0}
-		fn.formals[k] = arg
 		if a, ok := fn.arrays[k]; ok && a.rank > 1 {
 			q.parameterRow(&a, arg)
 			if q.failed {

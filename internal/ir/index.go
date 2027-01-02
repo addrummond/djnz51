@@ -16,6 +16,9 @@ type Index struct {
 	Declarations map[parse.Token]Binding
 	Uses         map[parse.Token]parse.Token
 	Members      map[string]map[string]parse.Token
+
+	// Only needed while checking. Keep source names off the normal ABI slots.
+	parameters map[*formalType]token
 }
 
 // Binding describes the C type before lowering or address specialization.
@@ -38,9 +41,11 @@ func IndexUnit(u Unit, model MemoryModel, tokenHint int) (*Index, error) {
 		Declarations: make(map[token]Binding),
 		Uses:         make(map[token]token),
 		Members:      make(map[string]map[string]token),
+		parameters:   make(map[*formalType]token),
 	}
 	var errs diagnostics
 	newModule(model, nil).checkUnit(input, 0, false, false, nil, &errs, idx)
+	idx.parameters = nil
 	return idx, errors.Join(errs...)
 }
 
@@ -80,6 +85,7 @@ func (p *frontend) indexDeclaration(d declaration) {
 	}
 	p.index.Declarations[d.pos] = b
 }
+
 func (p *frontend) indexType(t *sourceType) Binding {
 	b := Binding{Type: describeType(t)}
 	if t == nil {
@@ -98,57 +104,107 @@ func (p *frontend) indexType(t *sourceType) Binding {
 	}
 	return b
 }
+
+var scalarNames = [...]string{
+	Void: "void", Byte: "unsigned char", Sbyte: "signed char",
+	Int: "int", Uint: "unsigned int", Int24: "__int24", Uint24: "unsigned __int24",
+	Long: "long", Ulong: "unsigned long", Uint48: "unsigned 48-bit",
+	LongLong: "long long", UlongLong: "unsigned long long",
+	Float24: "__float24", Float: "float", Double: "double", LongDouble: "long double",
+}
+
+// Describe the abstract declarator from the outermost layer inward. The
+// bounds in a[2][3] keep that order, and (*)[3] differs from *[3].
 func describeType(t *sourceType) string {
-	if t == nil {
-		return ""
-	}
-	var q string
-	if t.qualifiers.constant() {
-		q += "const "
-	}
-	if t.qualifiers.volatile() {
-		q += "volatile "
-	}
-	if t.atomic != 0 {
-		q += "_Atomic "
-	}
-	switch t.kind {
-	case cFunction:
-		return describeType(t.element)
-	case cPointer:
-		return strings.TrimSpace(describeType(t.element) + " *" + q)
-	case cArray:
-		suffix := "[]"
-		if t.bound > 0 {
-			suffix = fmt.Sprintf("[%d]", t.bound)
+	// A typedef can reuse a callback type many times. Bound the total
+	// expansion of a single label, including all nested parameters.
+	budget := 256
+	return describeLayers(t, &budget)
+}
+
+func describeLayers(t *sourceType, budget *int) string {
+	var decl string
+	for ; t != nil; t = t.element {
+		if *budget == 0 {
+			return "…"
 		}
-		return describeType(t.element) + suffix
-	case cRecord:
+		*budget--
+		var q string
+		if t.qualifiers.constant() {
+			q += "const "
+		}
+		if t.qualifiers.volatile() {
+			q += "volatile "
+		}
+		if t.qualifiers&restrictPointer != 0 {
+			q += "restrict "
+		}
+		if t.atomic != 0 {
+			q += "_Atomic "
+		}
+		switch t.kind {
+		case cFunction:
+			// A top-level function gets named parameters in the symbol
+			// index. A nested function describes a callback type.
+			if fn := t.signature; decl != "" && fn != nil {
+				var args []string
+				for k := range fn.params {
+					args = append(args, describeLayers(fn.formalType(k).bodySlot().ctype, budget))
+				}
+				if fn.variadic {
+					args = append(args, "...")
+				} else if len(args) == 0 && !fn.unspecified {
+					args = append(args, "void")
+				}
+				decl += "(" + strings.Join(args, ", ") + ")"
+			}
+		case cPointer:
+			decl = strings.TrimSpace("*" + q + decl)
+			if t.element != nil && (t.element.kind == cArray || t.element.kind == cFunction) {
+				decl = "(" + decl + ")"
+			}
+		case cArray:
+			switch {
+			case t.star:
+				decl += "[*]"
+			case t.bound > 0:
+				decl += fmt.Sprintf("[%d]", t.bound)
+			default:
+				decl += "[]"
+			}
+		default:
+			if decl != "" && decl[0] != '[' {
+				decl = " " + decl
+			}
+			return q + baseName(t) + decl
+		}
+	}
+	return ""
+}
+
+func baseName(t *sourceType) string {
+	switch {
+	case t.kind == cRecord:
 		tag := t.record.tag
 		kind := "struct"
 		if len(t.record.fields) > 0 && t.record.fields[0].union {
 			kind = "union"
 		}
 		if strings.HasPrefix(tag, "@anonymous.") {
-			return q + kind
+			return kind
 		}
-		return q + kind + " " + tag[strings.LastIndexByte(tag, '.')+1:]
-	}
-	if t.source == plainChar {
-		return q + "char"
-	}
-	if t.source == shortInt {
+		return kind + " " + tag[strings.LastIndexByte(tag, '.')+1:]
+	case t.source == plainChar:
+		return "char"
+	case t.source == shortInt:
 		if t.scalar == Uint {
-			return q + "unsigned short"
+			return "unsigned short"
 		}
-		return q + "short"
+		return "short"
+	case t.scalar == boolPointee:
+		return "_Bool"
+	case int(t.scalar) < len(scalarNames):
+		return scalarNames[t.scalar]
 	}
-	if t.scalar == boolPointee {
-		return q + "_Bool"
-	}
-	names := [...]string{"void", "unsigned char", "signed char", "int", "unsigned int", "__int24", "unsigned __int24", "long", "unsigned long", "unsigned 48-bit", "long long", "unsigned long long", "__float24", "float", "double", "long double"}
-	if int(t.scalar) >= len(names) {
-		return ""
-	}
-	return q + names[t.scalar]
+	return ""
 }

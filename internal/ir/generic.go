@@ -59,7 +59,7 @@ func (p *frontend) operandTypeFor(s *parse.Expr, depth int, use operandUse) *sou
 	switch s.Kind {
 	case parse.ExprName:
 		if use == addressOperand {
-			k, param := p.parameter(s.At.Text)
+			k, param := p.parameter(s.At)
 			if param {
 				if p.signature.formalType(k).register {
 					p.fail(s.At, "cannot take address of register object")

@@ -66,3 +66,23 @@ int bad(void) { return missing; }`
 		}
 	}
 }
+
+func TestIndexParameterShadow(t *testing.T) {
+	const src = "int from_arg(int n) {\n int result = n;\n {unsigned char n = 2; result += n;}\n return result + n;\n}"
+	x, err := IndexUnit(Unit{"parameter.c", []byte(src)}, MemoryModel{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]int{2: 1, 3: 3, 4: 1}
+	for use, decl := range x.Uses {
+		if use.Text == "n" {
+			if decl.Line != want[use.Line] {
+				t.Errorf("line %d resolves to %d", use.Line, decl.Line)
+			}
+			delete(want, use.Line)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing resolved uses %v", want)
+	}
+}

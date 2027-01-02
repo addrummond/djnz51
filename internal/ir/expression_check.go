@@ -209,7 +209,7 @@ func (p *frontend) checkName(id token) *checkedExpr {
 	}
 	x := &checkedExpr{kind: exName, at: id}
 	var slot lvalue
-	if k, ok := p.parameter(id.Text); ok {
+	if k, ok := p.parameter(id); ok {
 		d := p.signature
 		paramType := d.formalType(k)
 		if paramType.record.tag != "" && paramType.stored == 0 {
@@ -1205,7 +1205,7 @@ func (p *frontend) invalidUpdate(x *checkedExpr) {
 	case x.array != nil && !x.array.readOnly:
 		p.fail(at, "expected a modifiable object, found array %q", at.Text)
 	case x.kind == exName:
-		if _, ok := p.parameter(at.Text); ok {
+		if _, ok := p.parameter(at); ok {
 			p.fail(at, "assignment to const parameter")
 		} else if _, ok := p.local(at.Text); ok {
 			p.fail(at, "assignment to const local %q", at.Text)

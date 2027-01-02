@@ -33,12 +33,17 @@ func (p *frontend) local(name string) (declaration, bool) {
 	return declaration{}, false
 }
 
-func (p *frontend) parameter(name string) (int, bool) {
-	k, ok := p.params[name]
+func (p *frontend) parameter(at token) (int, bool) {
+	k, ok := p.params[at.Text]
 	if !ok {
 		return 0, false
 	}
-	_, shadowed := p.local(name)
+	_, shadowed := p.local(at.Text)
+	if !shadowed && p.index != nil && p.signature.parameterInfo != nil {
+		if id, ok := p.index.parameters[p.signature.formals[k]]; ok {
+			p.index.Uses[at] = id
+		}
+	}
 	return k, !shadowed
 }
 
