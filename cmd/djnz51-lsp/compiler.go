@@ -46,9 +46,10 @@ type unit struct {
 	issues    reports
 }
 type view struct {
-	units  []*unit
-	owners map[string]string
-	issues reports
+	projects map[string]*project
+	units    []*unit
+	owners   map[string]string
+	issues   reports
 }
 
 func (c *compiler) check(ctx context.Context, docs snapshot) reports {
@@ -68,13 +69,11 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 	plan := planProjects(c.roots, docs)
 	run := func(ctx context.Context, k unitKey, read func(string) ([]byte, error)) *unit {
 		p := plan.projects[k.root]
-		u := &unit{key: k, includes: p.Includes, profile: p.profile, issues: reports{}}
 		var prior *cpp.Trace
 		if old, ok := c.prior[k]; ok {
 			prior = old.value.trace
 		}
-		u.check(ctx, p, read, prior)
-		return u
+		return p.checkUnit(ctx, k, read, prior)
 	}
 	next, err := checkUnits(ctx, docs, plan.keys, c.prior, run)
 	if err != nil {
@@ -105,7 +104,7 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 		}
 	}
 	c.prior = next
-	v := &view{issues: plan.issues, owners: plan.owners}
+	v := &view{projects: plan.projects, issues: plan.issues, owners: plan.owners}
 	for _, key := range append(plan.keys, extra...) {
 		u := next[key].value
 		v.units = append(v.units, u)
@@ -125,6 +124,12 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 		v.issues[d.URI] = ds
 	}
 	return v, nil
+}
+
+func (p *project) checkUnit(ctx context.Context, k unitKey, read func(string) ([]byte, error), prior *cpp.Trace) *unit {
+	u := &unit{key: k, includes: p.Includes, profile: p.profile, issues: reports{}}
+	u.check(ctx, p, read, prior)
+	return u
 }
 
 func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte, error), prior *cpp.Trace) {

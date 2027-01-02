@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -147,6 +149,32 @@ func (q cursor) lookup(name string, i int) *symbol {
 		}
 	}
 	if i < 0 {
+		// The replacement list has no token ordinal. Resolve direct calls
+		// against declarations visible just before the macro definition.
+		if q.quoted || q.next == 0 {
+			return nil
+		}
+		for _, d := range q.trace.Directives {
+			if d.Row != q.row || d.Include != "" || d.Undef || q.col < d.End || slices.Contains(d.Params, name) {
+				continue
+			}
+			line := q.trace.Sources.Files[q.path][q.trace.Lines[q.row].Physical-1]
+			end := q.col - 1
+			for end < len(line) && nameByte(line[end]) {
+				end++
+			}
+			if !strings.HasPrefix(strings.TrimSpace(line[end:]), "(") {
+				return nil
+			}
+			start := end - len(name)
+			prefix := strings.TrimSpace(line[:start])
+			if strings.HasSuffix(prefix, ".") || strings.HasSuffix(prefix, "->") || strings.HasSuffix(prefix, "#") {
+				return nil
+			}
+			if s := q.resolve(q.path, name, q.next-1); s != nil && s.kind == functionKind {
+				return s
+			}
+		}
 		return nil
 	}
 	return q.reference(i)
@@ -360,6 +388,9 @@ func (c *compiler) query(ctx context.Context, docs snapshot, method string, para
 		return u.documentSymbols(path), nil
 	}
 	q, ok := u.cursor(path, p.Position)
+	if ok && !q.trace.Lines[q.row].Active && method == "textDocument/definition" {
+		return q.branchDefinition(ctx, docs, v.projects[u.key.root], p.Position)
+	}
 	if !ok || !q.trace.Lines[q.row].Active {
 		return nil, nil
 	}
@@ -388,4 +419,33 @@ func (c *compiler) query(ctx context.Context, docs snapshot, method string, para
 		_, hover["range"] = u.rangeOf(u.trace.Tokens[i])
 	}
 	return hover, nil
+}
+
+// Recheck only the caller for navigation in an inactive branch. Keep its
+// diagnostics and symbol table separate from the active project's cache.
+func (q cursor) branchDefinition(ctx context.Context, docs snapshot, p *project, pos position) (any, error) {
+	text, ok := q.trace.SelectBranch(q.row)
+	if !ok {
+		return nil, nil
+	}
+	overlay := maps.Clone(docs)
+	doc := overlay[q.path]
+	doc.Text = text
+	overlay[q.path] = doc
+	units, err := checkUnits(ctx, overlay, []unitKey{q.key}, nil, func(ctx context.Context, k unitKey, read func(string) ([]byte, error)) *unit {
+		return p.checkUnit(ctx, k, read, nil)
+	})
+	if err != nil {
+		return nil, err
+	}
+	u := units[q.key].value
+	if u.trace == nil {
+		return nil, nil
+	}
+	selected, ok := u.cursor(q.path, pos)
+	if !ok || !selected.trace.Lines[selected.row].Active {
+		return nil, nil
+	}
+	s := selected.lookup(selected.word())
+	return selected.definition(&view{units: []*unit{u}}, s, docs), nil
 }

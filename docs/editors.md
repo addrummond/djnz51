@@ -168,6 +168,11 @@ The extension checks for a readable `djnz51.toml` in the worktree.
   snapshot under `djnz51-lsp/headers` in the user cache. The version is a
   digest of the header contents. You can delete this cache with the editors
   closed. The server recreates files as needed.
+- In a single-line macro body, Go to Definition can follow direct calls to
+  functions visible at the macro definition. On an inactive line the server
+  tries the enclosing branch in a temporary copy of the translation unit.
+  This leaves diagnostics and build settings unchanged. Other conditionals
+  still use the configured macros, so some definitions may be unavailable.
 - If a definition is missing, check that the declaration is in scope,
   the implementing file is listed, and the include paths match the build.
   Save configuration and external dependency changes. For changes outside

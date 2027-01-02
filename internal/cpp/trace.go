@@ -264,3 +264,44 @@ func (t *Trace) output(text string, line int, tokens []ppToken) {
 		i += len(tok.text)
 	}
 }
+
+// SelectBranch builds an editor-only copy with the conditionals enclosing
+// the requested physical line selected. Preserve line numbers for navigation.
+func (t *Trace) SelectBranch(row int) (string, bool) {
+	loc := t.Lines[row]
+	lines := t.Sources.Files[loc.Path]
+	type branch struct{ first, end int }
+	var stack []branch
+	block := false
+	for i := 0; i < loc.Physical-1; i++ {
+		raw, end, _ := literal.LogicalLine(lines, i)
+		line := strings.TrimSpace(stripComments(raw, &block))
+		if strings.HasPrefix(line, "#") {
+			word, _ := splitDirective(strings.TrimSpace(line[1:]))
+			switch word {
+			case "if", "ifdef", "ifndef":
+				stack = append(stack, branch{i, end})
+			case "else", "elif":
+				if len(stack) == 0 {
+					return "", false
+				}
+				stack[len(stack)-1].end = end
+			case "endif":
+				if len(stack) == 0 {
+					return "", false
+				}
+				stack = stack[:len(stack)-1]
+			}
+		}
+		i = end
+	}
+	if len(stack) == 0 {
+		return "", false
+	}
+	selected := append([]string(nil), lines...)
+	for _, b := range stack {
+		selected[b.first] = "#if 1"
+		clear(selected[b.first+1 : b.end+1])
+	}
+	return strings.Join(selected, "\n"), true
+}

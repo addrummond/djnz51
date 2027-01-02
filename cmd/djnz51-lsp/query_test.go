@@ -388,3 +388,46 @@ func TestIncludeCompletionRange(t *testing.T) {
 		t.Fatal(edit)
 	}
 }
+
+func TestMacroBodyDefinition(t *testing.T) {
+	for _, flag := range []string{"NDEBUG", "DEBUG"} {
+		t.Run(flag, func(t *testing.T) {
+			f := newFixture(t)
+			f.set(configName, "target='efm8sb1'\ndefines=['"+flag+"']\nsources=['main.c']")
+			f.set("main.c", "#include \"log.h\"\nvoid main(void){log(1);}")
+			uri := f.set("log.h", `#ifndef LOG_H
+#define LOG_H
+#ifdef DEBUG
+#include <stdio.h>
+#define log(x) printf("%d", x)
+#else
+#define log(x) ((void)0)
+#endif
+#endif`)
+			params, _ := json.Marshal(object{"textDocument": object{"uri": uri}, "position": position{4, 17}})
+			got, err := f.c.query(t.Context(), f.docs, "textDocument/definition", params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got == nil || !strings.HasSuffix(got.(object)["uri"].(string), "/stdio.h") {
+				t.Fatal(got)
+			}
+			line := 6
+			if flag == "DEBUG" {
+				line = 4
+			}
+			f.definition("#include \"log.h\"\nvoid main(void){§log(1);}", uri, position{line, 8})
+		})
+	}
+}
+
+func TestSkippedBranchDefinition(t *testing.T) {
+	f := newFixture(t)
+	src := "#if 1\nint a;\n#elif 0\nint b;\n#else\n#if 0\nint c;\nint f(void){return §c;}\n#endif\n#endif"
+	f.definition(src, fileURI(filepath.Join(f.root, "main.c")), position{6, 4})
+	for _, text := range []string{"#define call(printf) §printf(1)", "#define str \"§printf(1)\"", "#define call(x) // §printf(1)"} {
+		if got := f.ask("definition", "#include <stdio.h>\n"+text+"\n"); got != nil {
+			t.Fatal(got)
+		}
+	}
+}
