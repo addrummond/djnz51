@@ -49,6 +49,8 @@ type unit struct {
 	trace     *cpp.Trace
 	index     *ir.Index
 	positions map[coordinate]int
+	syms      symbols
+	includes  []string
 	issues    reports
 }
 type view struct {
@@ -73,7 +75,7 @@ func (c *compiler) analyze(ctx context.Context, docs snapshot) (*view, error) {
 	plan := planProjects(c.roots, docs)
 	run := func(ctx context.Context, k unitKey, read func(string) ([]byte, error)) *unit {
 		p := plan.projects[k.root]
-		u := &unit{key: k, profile: p.profile, issues: reports{}}
+		u := &unit{key: k, includes: p.Includes, profile: p.profile, issues: reports{}}
 		u.check(ctx, p, read)
 		return u
 	}
@@ -156,6 +158,7 @@ func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte,
 		return
 	}
 	u.index, err = ir.IndexUnit(ir.Unit{Name: u.key.source, Source: data}, p.model)
+	u.collect()
 	if err == nil {
 		return
 	}
@@ -203,8 +206,4 @@ func (u *unit) add(path string, r span, severity int, message string) {
 	}
 	uri := fileURI(path)
 	u.issues[uri] = append(u.issues[uri], diagnostic{r, severity, "djnz51", message})
-}
-func (*compiler) capabilities() object { return object{} }
-func (*compiler) query(context.Context, snapshot, string, json.RawMessage) (any, error) {
-	return nil, nil
 }
