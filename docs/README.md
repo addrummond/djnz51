@@ -62,6 +62,7 @@ source tree. Run them from its root, with headers and companion files in
 place. The binary archives contain the tools. Get the examples from the
 same revision, identified by the archive's `VERSION` file.
 
+* **Edit C with live diagnostics.** Set up [VS Code or Zed](editors.md).
 * **Build your own firmware.** Start with [two source files](firmware.md#build-a-project) or
   [port an existing C51 project](porting-from-c51.md).
 * **Bring up a board.** Check the [registers and pages](peripherals.md),

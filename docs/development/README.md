@@ -19,6 +19,7 @@ mise exec -- go vet ./...
 | Task | Start here |
 | --- | --- |
 | Add syntax or change diagnostics | [Frontend phases](frontend.md#phase-contracts), [C11 audit](c11.md), [generated cases](testing.md#generated-c11-checks) |
+| Work on editor support | [Language server and real editor tests](lsp.md) |
 | Investigate large images or slow builds | [Optimizer](optimizer.md), [build cache](optimizer.md#build-cache), [resource measurements](testing.md#compiler-resource-measurements) |
 | Change scheduler code | [Scheduler invariants and timing probes](threads.md), [thread API](../threads.md) |
 | Add device data or configuration helpers | [Peripheral data](#peripheral-data), [board planning](peripheral-config.md) |

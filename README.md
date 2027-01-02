@@ -354,6 +354,7 @@ human-friendly.*
 | Task | Guides |
 | --- | --- |
 | Start or port a project | [Getting started](docs/README.md) · [Writing firmware](docs/firmware.md) · [Porting from C51](docs/porting-from-c51.md) |
+| Edit a project | [VS Code and Zed setup](docs/editors.md) |
 | Check language and library support | [C dialect and headers](docs/compatibility.md) · [Pointers and calls](docs/compiler.md) · [Integer arithmetic and variadic functions](docs/facilities.md) · [Floating point](docs/floating-point.md) · [Assertions](docs/firmware.md#runtime-assertions) |
 | Configure peripherals | [Registers](docs/peripherals.md) · [Board pinout](docs/board.md) · [Compile-time configuration](docs/configuration.md) · [GPIO](docs/gpio.md) · [Timer 1 and UART0](docs/serial.md) |
 | Manage concurrent code | [Threads](docs/threads.md) · [Interrupts and stack bounds](docs/interrupts.md) · [Atomics](docs/interrupts.md#atomics) |
