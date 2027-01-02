@@ -99,8 +99,12 @@ default flags disable the Chromium sandbox. The host needs permission to
 run sandboxed Electron. A startup error about namespaces or the setuid helper
 requires an appropriately configured runner.
 
-Each mode checks an unrelated C directory and a configured project in
-separate temporary profiles. The development run finds the server on PATH.
+Each mode checks an unrelated C directory, a configured project and a
+multi-root workspace in separate temporary profiles. The multi-root case
+opens identical files in sibling and nested folders. It checks the diagnostic
+and pointer width in each configured folder, excludes unrelated folders
+and edits an unsaved header used by another project.
+The development run finds the server on PATH.
 The installed run uses the VS Code CLI to install the VSIX and loads a
 separate empty test driver. It verifies the installed extension path and
 uses the machine setting to select the binary. The

@@ -98,8 +98,10 @@ code --install-extension ./djnz51-0.1.0.vsix
 ```
 
 You can also choose **Extensions → Install from VSIX**. Open the trusted
-local project folder and reload the window. Each configured workspace
-folder gets its own server. Ordinary C folders do not activate the extension.
+local project folder and reload the window. Configured folders in the same
+window share a server so an unsaved header can update callers in another
+folder. Each project keeps its own target and include paths. Ordinary C
+folders do not activate the extension.
 A new C file or header with an assigned local path participates in analysis
 before its first save. Anonymous untitled buffers lack a project path.
 

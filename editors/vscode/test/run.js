@@ -11,18 +11,41 @@ async function main() {
   const vscodeExecutablePath = await downloadAndUnzipVSCode(process.env.VSCODE_VERSION || '1.151.1')
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'djnz51 test '))
   try {
-    for (const mode of ['plain', 'project']) {
+    for (const mode of ['plain', 'project', 'multi']) {
       const folder = path.join(root, mode)
       fs.mkdirSync(folder)
-      fs.writeFileSync(
-        path.join(folder, 'main.c'),
-        '#include "value.h"\nvoid main(void) { consume(VALUE); }\n',
-      )
-      fs.writeFileSync(path.join(folder, 'value.h'), '#define VALUE 1\nvoid consume(int x);\n')
-      fs.writeFileSync(
-        path.join(folder, 'device.c'),
-        '#include "value.h"\nvoid consume(int x) { }\n',
-      )
+      let workspace = folder
+      if (mode === 'multi') {
+        workspace = folder + '.code-workspace'
+        const folders = [
+          { path: folder },
+          { path: path.join(root, 'sibling') },
+          { path: path.join(folder, 'nested') },
+          { path: path.join(root, 'unrelated') },
+          { path: path.join(folder, 'unrelated') },
+        ]
+        for (const [i, entry] of folders.entries()) {
+          fs.mkdirSync(entry.path, { recursive: true })
+          fs.writeFileSync(
+            path.join(entry.path, 'main.c'),
+            'int *ptr;\n#ifdef __EFM8BB3__\n#error BB3\n#elif defined(__EFM8SB1__)\n#error SB1\n#endif\n',
+          )
+          const part = ['efm8bb3', 'efm8sb1', 'efm8sb1'][i]
+          if (part) fs.writeFileSync(path.join(entry.path, 'djnz51.toml'), 'target="' + part + '"\n')
+        }
+        fs.writeFileSync(path.join(folder, 'shared.h'), '#define SHARED 1\n')
+        fs.writeFileSync(workspace, JSON.stringify({ folders }))
+      } else {
+        fs.writeFileSync(
+          path.join(folder, 'main.c'),
+          '#include "value.h"\nvoid main(void) { consume(VALUE); }\n',
+        )
+        fs.writeFileSync(path.join(folder, 'value.h'), '#define VALUE 1\nvoid consume(int x);\n')
+        fs.writeFileSync(
+          path.join(folder, 'device.c'),
+          '#include "value.h"\nvoid consume(int x) { }\n',
+        )
+      }
       if (mode === 'project')
         fs.writeFileSync(
           path.join(folder, 'djnz51.toml'),
@@ -80,7 +103,7 @@ async function main() {
             '--disable-telemetry',
             '--extensionDevelopmentPath=' + extensionDevelopmentPath,
             '--extensionTestsPath=' + require.resolve('./suite'),
-            folder,
+            workspace,
           ],
           {
             env: { ...process.env, MODE: mode },

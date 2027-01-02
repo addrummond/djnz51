@@ -39,6 +39,48 @@ async function replace(doc, text) {
   assert(await v.workspace.applyEdit(edit))
   assert(doc.isDirty)
 }
+function plain(hovers) {
+  return hovers
+    .flatMap((h) => h.contents.map((c) => c.value || c))
+    .join(' ')
+    .replaceAll('\\', '')
+    .replaceAll('&nbsp;', ' ')
+}
+async function multiRoot() {
+  const folders = v.workspace.workspaceFolders
+  assert.equal(folders.length, 5)
+  // All five buffers have the same filename and contents. The target
+  // predefine and pointer width must both come from the owning folder.
+  const docs = await Promise.all(
+    folders.map((f) => v.workspace.openTextDocument(v.Uri.joinPath(f.uri, 'main.c'))),
+  )
+  await Promise.all(
+    ['BB3', 'SB1', 'SB1'].map((part, i) => diagnostics(docs[i].uri, part)),
+  )
+  for (const [i, doc] of docs.entries()) {
+    const hovers = await v.commands.executeCommand(
+      'vscode.executeHoverProvider',
+      doc.uri,
+      doc.positionAt(doc.getText().indexOf('ptr')),
+    )
+    const widths = plain(hovers || []).match(/\b(?:16|24)-bit/g) || []
+    assert.deepEqual(widths, [['24-bit'], ['16-bit'], ['16-bit'], [], []][i], doc.uri.toString())
+    const ds = v.languages.getDiagnostics(doc.uri).filter((d) => d.source === 'djnz51')
+    assert.equal(ds.length, i < 3 ? 1 : 0)
+  }
+  const header = await v.workspace.openTextDocument(v.Uri.joinPath(folders[0].uri, 'shared.h'))
+  await replace(docs[1], '#include "../multi/shared.h"\nint f(void){return SHARED;}\n')
+  await diagnostics(docs[1].uri, null)
+  await replace(header, '#define OTHER 2\n')
+  await diagnostics(docs[1].uri, 'incompatible return expression')
+  await replace(header, '#define SHARED 2\n')
+  await diagnostics(docs[1].uri, null)
+  for (const dirty of [header, docs[1]]) {
+    await v.window.showTextDocument(dirty)
+    await v.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+  }
+  console.log('djnz51 isolated nested and sibling roots and tracked a shared unsaved header')
+}
 exports.run = async () => {
   const open = (name) =>
     v.workspace.openTextDocument(v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, name))
@@ -56,6 +98,7 @@ exports.run = async () => {
     console.log('djnz51 inactive in unrelated C workspace')
     return
   }
+  if (process.env.MODE === 'multi') return multiRoot()
   const good = doc.getText()
   await replace(doc, good.replace('VALUE', 'missing_value'))
   await diagnostics(doc.uri, 'invalid expression')
@@ -144,13 +187,6 @@ exports.run = async () => {
     /\bprintf\b/,
   )
   const hover = await provider('Hover', program + '\n', 'ticks')
-  function plain(hovers) {
-    return hovers
-      .flatMap((h) => h.contents.map((c) => c.value || c))
-      .join(' ')
-      .replaceAll('\\', '')
-      .replaceAll('&nbsp;', ' ')
-  }
   assert.match(plain(hover), /unsigned int ticks[\s\S]*16-bit/)
   const device = '#include <device.h>\nvoid main(void) { TMR2CN0 = 0; }\n'
   assert.match(plain(await provider('Hover', device, 'TMR2CN0')), /SFR 0xC8/)
