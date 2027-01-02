@@ -1,3 +1,5 @@
+🤖 *[Is this AI slop?](#-is-this-ai-slop)*
+
 # djnz51
 
 Djnz51 is an optimizing C compiler targeting
