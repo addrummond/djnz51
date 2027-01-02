@@ -657,8 +657,19 @@ func identifierStart(b byte) bool {
 }
 func identifierByte(b byte) bool { return identifierStart(b) || b >= '0' && b <= '9' }
 
+// Diagnostic preserves the location and message separately for tooling.
+type Diagnostic struct {
+	File    string
+	Line    int
+	Message string
+}
+
+func (d Diagnostic) Error() string {
+	return fmt.Sprintf("%s:%d: %s", d.File, d.Line, d.Message)
+}
+
 func (p *processor) fail(path string, line int, message string) error {
-	return fmt.Errorf("%s:%d: %s", path, line, message)
+	return Diagnostic{path, line, message}
 }
 
 func splitDirective(s string) (string, string) {

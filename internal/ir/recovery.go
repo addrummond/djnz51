@@ -1,8 +1,26 @@
 package ir
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/addrummond/djnz51/internal/parse"
+)
 
 const maxDiagnostics = 20
+
+// Diagnostic is a source error produced while reading or checking a unit.
+type Diagnostic struct {
+	At      parse.Token
+	Message string
+}
+
+func (d Diagnostic) Error() string {
+	prefix := ""
+	if d.At.File != "" {
+		prefix = d.At.File + ":"
+	}
+	return fmt.Sprintf("%s%d:%d: %s", prefix, d.At.Line, d.At.Col, d.Message)
+}
 
 type diagnostics []error
 
@@ -10,11 +28,7 @@ func (d *diagnostics) report(t token, format string, args ...any) {
 	if len(*d) >= maxDiagnostics {
 		return
 	}
-	prefix := ""
-	if t.File != "" {
-		prefix = t.File + ":"
-	}
-	*d = append(*d, fmt.Errorf("%s%d:%d: %s", prefix, t.Line, t.Col, fmt.Sprintf(format, args...)))
+	*d = append(*d, Diagnostic{At: t, Message: fmt.Sprintf(format, args...)})
 }
 
 // Report the first error until the checker resumes at a recovery point.

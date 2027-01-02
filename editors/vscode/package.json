@@ -1,0 +1,16 @@
+{
+  "name": "djnz51",
+  "publisher": "djnz51-local",
+  "version": "0.1.0",
+  "description": "C language support for djnz51 projects",
+  "engines": {"vscode":"^1.96.0"},
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:djnz51.toml"],
+  "capabilities": {"untrustedWorkspaces":{"supported":false}},
+  "contributes": {"configuration":{"title":"djnz51","properties":{
+    "djnz51.serverPath":{"type":"string","default":"djnz51-lsp","scope":"machine","description":"Installed server on PATH or absolute executable path. Reload after changing."}
+  }}},
+  "dependencies":{"vscode-languageclient":"9.0.1"},
+  "devDependencies":{"@vscode/test-electron":"2.5.2","@vscode/vsce":"3.6.0"},
+  "scripts":{"package":"vsce package --allow-missing-repository --skip-license","test":"node test/run.js"}
+}
