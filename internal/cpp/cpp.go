@@ -448,6 +448,9 @@ func (p *processor) processFile(clean string, data []byte, includes []string, ou
 			}
 			expanded, err := p.expandLine(clean, file, block.String(), breaks)
 			if err != nil {
+				if p.trace != nil {
+					out.WriteString(expanded)
+				}
 				return p.fail(file, p.line, err.Error())
 			}
 			if p.sources != nil && (delta != 0 || file != clean) {

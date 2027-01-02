@@ -83,3 +83,25 @@ func TestTraceParity(t *testing.T) {
 		}
 	}
 }
+
+func TestTrackedFailurePrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "partial.c")
+	for _, tail := range []string{`F(1,`, `F(1,"hi`, `F(1)`, `"quote`} {
+		src := []byte("#define F(x,y) ((x)+(y))\nint x = F(1,2);\nint y = " + tail)
+		data, err := ProcessOverlay(path, nil, nil, map[string][]byte{path: src})
+		if err == nil || data != nil {
+			t.Fatalf("compiler accepted %q", tail)
+		}
+		prefix, tr, tracked := ProcessTracked(t.Context(), path, nil, nil, func(string) ([]byte, error) {
+			return src, nil
+		}, nil)
+		if tracked == nil || tracked.Error() != err.Error() || !strings.Contains(string(prefix), "int x = ((1)+(2));") {
+			t.Fatalf("expected %v and a usable prefix, got %v %q", err, tracked, prefix)
+		}
+		for _, exp := range tr.Expanded {
+			if exp.Text == "x" && tr.Tokens[exp.Origin].Col != 5 {
+				t.Fatalf("wrong prefix mapping %v", exp)
+			}
+		}
+	}
+}

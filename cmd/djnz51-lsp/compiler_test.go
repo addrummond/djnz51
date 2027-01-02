@@ -229,3 +229,19 @@ func TestConfigurationErrors(t *testing.T) {
 		t.Fatal(ds)
 	}
 }
+
+func TestEndOfFileDiagnostics(t *testing.T) {
+	f := newFixture(t)
+	for _, source := range []string{
+		"int ok;\nvoid f(void) {\n  int n = 1",
+		"int ok;\nvoid f(void) {\n  int n = 1;\n",
+		"int ok;\r\n#line 40 \"pretend.c\"\r\nint n /*😀*/",
+	} {
+		uri := f.set("main.c", source)
+		ds := f.c.check(t.Context(), f.docs)[uri]
+		end, _ := location(source, len(source))
+		if len(ds) != 1 || ds[0].Range != (span{end, end}) || !strings.HasPrefix(ds[0].Message, "expected") {
+			t.Errorf("want EOF at %v, got %v for %q", end, ds, source)
+		}
+	}
+}

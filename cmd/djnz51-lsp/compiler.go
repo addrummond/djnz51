@@ -185,7 +185,14 @@ func (u *unit) check(ctx context.Context, p *project, read func(string) ([]byte,
 			u.add(u.key.source, span{}, 1, issue.Error())
 			continue
 		}
-		if s, ok := u.spelling(d.At); ok {
+		// The preprocessor terminates even the final physical line with
+		// a newline. Map the lexer's EOF sentinel to the end of the buffer
+		// independently of the last #line directive.
+		if d.At.Text == "" && d.At.Source == u.key.source && d.At.Col == 1 {
+			lines := tr.Sources.Files[u.key.source]
+			end := bytePosition(lines, len(lines), len(lines[len(lines)-1])+1)
+			u.add(u.key.source, span{end, end}, 1, d.Message)
+		} else if s, ok := u.spelling(d.At); ok {
 			file, r := u.rangeOf(s)
 			u.add(file, r, 1, d.Message)
 		} else {

@@ -295,3 +295,20 @@ func TestFunctionExtent(t *testing.T) {
 		t.Fatal(list)
 	}
 }
+
+func TestInterruptedPreprocessing(t *testing.T) {
+	f := newFixture(t)
+	uri := fileURI(filepath.Join(f.root, "main.c"))
+	const start = "#define SUM(a,b) ((a)+(b))\nint value;\nvoid emit(int a, char *s);\nvoid main(void){"
+	for _, call := range []string{`emit(1, "hel`, "SUM(1,", "SUM(1, '"} {
+		f.definition(start+"§value=3; "+call, uri, position{1, 4})
+		got := f.ask("signatureHelp", start+call+"§")
+		if got == nil || got.(object)["activeParameter"] != 1 {
+			t.Errorf("second parameter missing in %q: %v", call, got)
+		}
+		ds := f.c.check(t.Context(), f.docs)[uri]
+		if len(ds) != 1 || ds[0].Range.Start.Line != 3 || !strings.Contains(ds[0].Message, "unterminated") {
+			t.Errorf("wrong diagnostic for %q: %v", call, ds)
+		}
+	}
+}

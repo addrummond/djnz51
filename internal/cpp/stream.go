@@ -22,7 +22,10 @@ type ppToken struct {
 
 var errOpenMacro = errors.New("unterminated function macro invocation")
 
-type literalError struct{ line int }
+type literalError struct {
+	line   int
+	prefix []ppToken
+}
 
 func (e *literalError) Error() string { return "unterminated string or character literal" }
 
@@ -53,7 +56,7 @@ func tokenizeAt(s string, line int, breaks []int, tokens []ppToken) ([]ppToken, 
 		}
 		end := tokenEnd(s, i)
 		if _, literal, closed := literalTokenEnd(s, i); literal && !closed {
-			return nil, &literalError{line}
+			return nil, &literalError{line, tokens}
 		}
 		tokens = append(tokens, ppToken{text: s[i:end], gap: s[start:i], line: line, newline: newline})
 		i = end
@@ -107,6 +110,14 @@ func (p *processor) expandAt(text string, breaks []int, file string) (string, er
 	tokens, err := tokenizeAt(text, line, breaks, p.input[:0])
 	if err != nil {
 		if loc, ok := err.(*literalError); ok {
+			if p.trace != nil && file != "" {
+				// The rest of this block is still being typed. Retain the
+				// spellings and checked prefix for queries before the quote.
+				p.trace.input(text, breaks, loc.prefix)
+				result, _ := p.rescan(loc.prefix, 0, nil)
+				p.line = loc.line
+				return p.trace.partial(result, line), err
+			}
 			p.line = loc.line
 		}
 		return "", err
@@ -117,9 +128,12 @@ func (p *processor) expandAt(text string, breaks []int, file string) (string, er
 	result, err := p.rescan(tokens, 0, p.result[:0])
 	p.input = recycleTokens(tokens)
 	if err != nil {
+		if p.trace != nil && file != "" {
+			return p.trace.partial(result, line), err
+		}
 		return "", err
 	}
-	if p.sources != nil && file != "" {
+	if p.sources != nil && p.trace == nil && file != "" {
 		p.recordConstants(file, result)
 	}
 	p.line = line
@@ -210,7 +224,7 @@ func (p *processor) rescan(input []ppToken, depth int, out []ppToken) ([]ppToken
 		m := *def
 		p.line = t.line
 		if depth+len(t.hide) >= maxExpansionDepth {
-			return nil, fmt.Errorf("macro expansion exceeded %d levels", maxExpansionDepth)
+			return out, fmt.Errorf("macro expansion exceeded %d levels", maxExpansionDepth)
 		}
 		if t.text == "__LINE__" {
 			t.text = strconv.Itoa(t.line)
@@ -224,10 +238,10 @@ func (p *processor) rescan(input []ppToken, depth int, out []ppToken) ([]ppToken
 			var err error
 			args, close, err = pending.arguments(m)
 			if err != nil {
-				return nil, err
+				return out, err
 			}
 			if len(args) != len(m.params) {
-				return nil, fmt.Errorf("macro %s expects %d arguments, got %d", t.text, len(m.params), len(args))
+				return out, fmt.Errorf("macro %s expects %d arguments, got %d", t.text, len(m.params), len(args))
 			}
 			hide = nil
 			for _, name := range t.hide {
@@ -241,13 +255,13 @@ func (p *processor) rescan(input []ppToken, depth int, out []ppToken) ([]ppToken
 			var err error
 			m.tokens, err = tokenize(m.body, 0)
 			if err != nil {
-				return nil, err
+				return out, err
 			}
 		}
 		call := invocation{p: p, m: m, args: args, depth: depth}
 		repl, err := call.substitute(m.tokens)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		for i := range repl {
 			repl[i].line = t.line

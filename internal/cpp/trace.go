@@ -214,6 +214,20 @@ func (t *Trace) input(text string, breaks []int, tokens []ppToken) {
 	}
 }
 
+// Preserve the expanded prefix of a failed block for indexing. The original
+// error still terminates preprocessing. Never treat a partial _Pragma as C.
+func (t *Trace) partial(tokens []ppToken, line int) string {
+	for i, tok := range tokens {
+		if tok.text == "_Pragma" {
+			tokens = tokens[:i]
+			break
+		}
+	}
+	text := spelling(tokens, line)
+	t.output(text, line, tokens)
+	return text
+}
+
 // Read back the actual separators inserted by spelling, without introducing
 // a callback in the compiler's tight token-writing loop.
 func (t *Trace) output(text string, line int, tokens []ppToken) {
