@@ -20,14 +20,38 @@ type message struct {
 	Error   json.RawMessage `json:"error"`
 }
 
+type initializeParams struct {
+	RootURI          string                 `json:"rootUri"`
+	WorkspaceFolders []struct{ URI string } `json:"workspaceFolders"`
+	Capabilities     struct {
+		Workspace struct {
+			DidChangeWatchedFiles struct{ DynamicRegistration bool }
+		}
+	}
+}
+
 // LSP request IDs are strings or signed 32-bit integers. A missing ID
-// denotes a notification. Check IDs before using their bytes as map keys.
+// denotes a notification. A JSON null ID is invalid for LSP requests.
 func validID(id json.RawMessage) bool {
 	if len(id) == 0 || id[0] == '"' {
 		return true
 	}
 	_, err := strconv.ParseInt(string(id), 10, 32)
 	return err == nil
+}
+
+// Cancellation and duplicate detection compare ID values. The original
+// JSON spelling is retained for replies, including escaped string IDs.
+func requestKey(id json.RawMessage) string {
+	if len(id) > 0 && id[0] == '"' {
+		var name string
+		_ = json.Unmarshal(id, &name)
+		return "s" + name
+	}
+	if string(id) == "-0" {
+		return "0"
+	}
+	return string(id)
 }
 
 func frame(r *bufio.Reader) ([]byte, error) {

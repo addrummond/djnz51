@@ -133,6 +133,10 @@ func TestExecutable(t *testing.T) {
 		}
 		c.expectError(-32600)
 	}
+	for _, params := range []any{nil, "bad", object{"workspaceFolders": 7}} {
+		c.send("initialize", 1, params)
+		c.expectError(-32602)
+	}
 	c.send("textDocument/hover", 5, nil)
 	c.expectError(-32002)
 	root := t.TempDir()
@@ -165,7 +169,7 @@ type probe struct {
 	started chan struct{}
 }
 
-func (p probe) capabilities() object { return object{"hoverProvider": true} }
+func (p probe) initialize(initializeParams) object { return object{"hoverProvider": true} }
 func (p probe) check(ctx context.Context, s snapshot) reports {
 	d, ok := s[p.path]
 	if !ok {
@@ -181,8 +185,9 @@ func (p probe) query(ctx context.Context, s snapshot, _ string, params json.RawM
 	if string(params) == "null" {
 		<-ctx.Done()
 	}
-	data, e := s.read(p.path)
-	return string(data), e
+	files := fileSet{open: s, disk: map[string]fileContent{}}
+	data := files.lookup(p.path)
+	return data.text, data.err
 }
 func TestLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a #é.h")
@@ -214,6 +219,19 @@ func TestLifecycle(t *testing.T) {
 	c.send("textDocument/hover", 2, nil)
 	c.send("$/cancelRequest", 0, object{"id": 2})
 	c.expectError(-32800)
+	// The same ID can have different valid JSON spellings. Number 7 must
+	// remain distinct from string "7" while both requests are outstanding.
+	if err := write(w, object{"id": json.RawMessage(`"\u0037"`), "method": "textDocument/hover", "params": nil}); err != nil {
+		t.Fatal(err)
+	}
+	c.send("textDocument/hover", 7, object{})
+	c.send("$/cancelRequest", 0, object{"id": "7"})
+	if m := c.receive(); m["id"] != "7" || m["error"].(object)["code"] != float64(-32800) {
+		t.Fatal(m)
+	}
+	if m := c.response(7); m["result"] != "😀e" {
+		t.Fatal(m)
+	}
 	for _, want := range []string{"😀e", "disk"} {
 		c.send("textDocument/hover", 3, object{})
 		if m := c.receive(); m["result"] != want {
@@ -370,4 +388,10 @@ func (c client) exercise(root string) {
 	edit(file, 18, change{Text: "int valid;\n"})
 	c.diagnostics(file, 18, "")
 	c.send("textDocument/didClose", 0, object{"textDocument": object{"uri": file}})
+	conf := fileURI(filepath.Join(root, configName))
+	open(conf, "target='efm8sb1'\nunknown_option=4")
+	c.diagnostics(conf, 1, `unknown project option "unknown_option"`)
+	edit(conf, 2, change{Text: "target='efm8bb3'"})
+	c.diagnostics(conf, 2, "")
+	c.send("textDocument/didClose", 0, object{"textDocument": object{"uri": conf}})
 }

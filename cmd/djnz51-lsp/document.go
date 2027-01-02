@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -44,12 +43,6 @@ func pathOf(uri string) (string, error) {
 		return "", errors.New("expected absolute file path")
 	}
 	return filepath.Clean(p), nil
-}
-func (s snapshot) read(path string) ([]byte, error) {
-	if d, ok := s[filepath.Clean(path)]; ok {
-		return []byte(d.Text), nil
-	}
-	return os.ReadFile(path)
 }
 
 // offset rejects split surrogate pairs. LSP clamps columns past the line end.

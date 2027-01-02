@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -23,14 +22,7 @@ type compiler struct {
 	prior unitCache[*unit]
 }
 
-func (c *compiler) initialize(raw json.RawMessage) {
-	var p struct {
-		RootURI          string
-		WorkspaceFolders []struct{ URI string }
-	}
-	if json.Unmarshal(raw, &p) != nil {
-		return
-	}
+func (c *compiler) initialize(p initializeParams) object {
 	for _, folder := range p.WorkspaceFolders {
 		if root, e := pathOf(folder.URI); e == nil {
 			c.roots = append(c.roots, root)
@@ -41,6 +33,7 @@ func (c *compiler) initialize(raw json.RawMessage) {
 			c.roots = []string{root}
 		}
 	}
+	return c.capabilities()
 }
 
 type unit struct {

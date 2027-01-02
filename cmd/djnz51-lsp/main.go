@@ -22,7 +22,7 @@ type reports map[string][]diagnostic // keyed by URI
 type backend interface {
 	check(context.Context, snapshot) reports
 	query(context.Context, snapshot, string, json.RawMessage) (any, error)
-	capabilities() object
+	initialize(initializeParams) object
 }
 
 type input struct {
@@ -92,7 +92,7 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 		}
 	}
 	for {
-		if ready && cancel == nil && !shutdown && b != nil {
+		if ready && cancel == nil && !shutdown {
 			ready = false
 			c, finish := context.WithCancel(ctx)
 			cancel = finish
@@ -103,7 +103,7 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 			queue[0] = nil
 			queue = queue[1:]
 			if q.ctx.Err() != nil {
-				delete(pending, string(q.msg.ID))
+				delete(pending, requestKey(q.msg.ID))
 				if err := write(w, failure(q.msg.ID, -32800, "cancelled")); err != nil {
 					return err
 				}
@@ -157,7 +157,7 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 		case res := <-results:
 			busy = false
 			id := res.req.msg.ID
-			delete(pending, string(id))
+			delete(pending, requestKey(id))
 			if res.req.ctx.Err() != nil {
 				res.response = failure(id, -32800, "cancelled")
 			}
@@ -191,26 +191,14 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 					reply = failure(m.ID, -32600, "already shut down")
 				}
 			case m.Method == "initialize" && !initialized && m.ID != nil:
-				var params struct {
-					Capabilities struct {
-						Workspace struct {
-							DidChangeWatchedFiles struct{ DynamicRegistration bool }
-						}
-					}
-				}
-				if json.Unmarshal(m.Params, &params) != nil {
+				var params *initializeParams
+				if json.Unmarshal(m.Params, &params) != nil || params == nil {
 					reply = failure(m.ID, -32602, "invalid initialize parameters")
 					break
 				}
 				watch = params.Capabilities.Workspace.DidChangeWatchedFiles.DynamicRegistration
-				if init, ok := b.(interface{ initialize(json.RawMessage) }); ok {
-					init.initialize(m.Params)
-				}
+				caps := b.initialize(*params)
 				initialized = true
-				caps := object{}
-				if b != nil {
-					caps = b.capabilities()
-				}
 				caps["textDocumentSync"] = object{"openClose": true, "change": 2, "save": true}
 				reply = success(m.ID, object{"capabilities": caps, "serverInfo": object{"name": "djnz51-lsp"}})
 			case !initialized:
@@ -237,7 +225,7 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 				case "$/cancelRequest":
 					var p struct{ ID json.RawMessage }
 					if json.Unmarshal(m.Params, &p) == nil {
-						if q := pending[string(p.ID)]; q != nil {
+						if q := pending[requestKey(p.ID)]; q != nil {
 							q.cancel()
 						}
 					}
@@ -276,14 +264,14 @@ func serve(r io.Reader, w io.Writer, b backend) error {
 				}
 			case m.Method == "initialize":
 				reply = failure(m.ID, -32600, "already initialized")
-			case b != nil && supported(m.Method):
-				if len(pending) >= 64 || pending[string(m.ID)] != nil {
+			case supported(m.Method):
+				if len(pending) >= 64 || pending[requestKey(m.ID)] != nil {
 					reply = failure(m.ID, -32600, "too many requests or duplicate ID")
 					break
 				}
 				c, done := context.WithCancel(ctx)
 				q := &request{m, c, done, maps.Clone(docs)}
-				pending[string(m.ID)] = q
+				pending[requestKey(m.ID)] = q
 				queue = append(queue, q)
 			default:
 				reply = failure(m.ID, -32601, "method not found")
