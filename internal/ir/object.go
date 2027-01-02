@@ -39,6 +39,10 @@ func (p *frontend) recordSpec(s *parse.Specifiers) declaration {
 	}
 	// A tag is visible in its own member list, but its size is unknown.
 	p.tags[tag.Text] = []field{{union: union}}
+	if p.index != nil {
+		p.index.Members[tag.Text] = map[string]token{}
+		p.index.Tags[tag.Text] = operand.Tag
+	}
 	fields := p.memberList(tag, union, operand.Members)
 	if p.failed {
 		// Forward typedefs can still refer to this incomplete tag during recovery.
@@ -64,6 +68,15 @@ func (p *frontend) memberList(tag token, union bool, nodes []*parse.Declaration)
 				return
 			}
 			layout.names[name] = append([]int{j}, tail...)
+			if p.index != nil {
+				id := at
+				if m.anonymous {
+					id = p.index.Members[m.typ.record.tag][name]
+				} else {
+					p.index.Declarations[id] = p.indexType(m.typ)
+				}
+				p.index.Members[tag.Text][name] = id
+			}
 		}
 		if m.anonymous {
 			for name, path := range m.typ.record.layout().layoutInfo().names {

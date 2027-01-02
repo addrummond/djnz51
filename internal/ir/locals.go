@@ -14,6 +14,11 @@ func (p *frontend) pushScope() {
 }
 
 func (p *frontend) popScope() {
+	if p.index != nil {
+		for _, d := range p.scopes[len(p.scopes)-1] {
+			p.indexDeclaration(d)
+		}
+	}
 	p.recordTags = p.recordTags[:len(p.recordTags)-1]
 	p.enumTags = p.enumTags[:len(p.enumTags)-1]
 	p.scopes = p.scopes[:len(p.scopes)-1]

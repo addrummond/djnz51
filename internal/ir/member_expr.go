@@ -55,6 +55,19 @@ func (p *frontend) memberLocation(s *parse.Expr, depth int) (*checkedRecord, rec
 		}
 		return nil, recordMember{}
 	}
+	if p.index != nil {
+		tag := d.tag
+		for i, name := range path {
+			if i == len(path)-1 {
+				if id, ok := p.index.Members[tag][name]; ok {
+					p.index.Uses[s.Member] = id
+				}
+				break
+			}
+			member, _ := d.resolveMember(path[:i+1]...)
+			tag = member.typ.record.tag
+		}
+	}
 	return r, m
 }
 

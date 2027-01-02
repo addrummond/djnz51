@@ -7,6 +7,7 @@ type token = parse.Token
 // Source units cross the phase boundary once. Address specialization
 // can revisit the same trees with a different set of parameter bindings.
 type syntaxUnit struct {
+	index  *Index
 	name   string
 	tree   *parse.Unit
 	errors diagnostics

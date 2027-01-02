@@ -97,6 +97,7 @@ type phaseContext struct {
 
 // frontend checks a translation unit and records its definitions in the module.
 type frontend struct {
+	index *Index
 	// During linkage replay, report constraints even for an inline
 	// definition checked in a scratch module and discarded at link time.
 	inlineDiagnostics *checkedModule
@@ -925,6 +926,9 @@ func (p *frontend) declaration(linked map[string]declaration, hot map[string]int
 		d.private = attribute == "private"
 		wasInline := p.decls[key].inlineOnly
 		p.decls[key] = d
+		if p.index != nil {
+			p.indexDeclaration(d)
+		}
 		if prev, ok := linked[d.name]; ok {
 			if !d.compatibleWith(prev, p.anonymous) {
 				p.fail(d.pos, "conflicting declaration of %q", d.name)
@@ -1270,6 +1274,9 @@ func (p *frontend) parameters(fn *declaration, op *parse.Operator) ([]Type, map[
 		}
 		if id.Text != "" {
 			names[id.Text] = k
+			if p.index != nil {
+				p.index.Declarations[id] = p.indexType(spec.sourceType())
+			}
 		}
 		arg := &formalType{lvalue: spec.objectSlot(), vaList: spec.vaList, register: len(param.Storage) != 0}
 		fn.formals[k] = arg

@@ -4,6 +4,9 @@ package ir
 // namespace. A parameter hides a file-scope type until a block shadows it.
 func (p *frontend) lookup(t token) (declaration, bool) {
 	d, ok := p.lookupName(t)
+	if p.index != nil && ok {
+		p.index.Uses[t] = d.pos
+	}
 	if p.inlineWarningName != "" && ok && d.static && p.decls[p.fileKey(t)].name == d.name {
 		p.inlineDiagnostics.warnInline(t, p.unitName, p.inlineWarningName, "C11 forbids references to identifiers with internal linkage in an external-linkage inline definition")
 	}
@@ -34,6 +37,9 @@ func (p *frontend) typedefName(t token) (declaration, bool) {
 		return declaration{}, false
 	}
 	d, ok := p.lookupName(t)
+	if p.index != nil && ok && d.alias {
+		p.index.Uses[t] = d.pos
+	}
 	return d, ok && d.alias
 }
 
