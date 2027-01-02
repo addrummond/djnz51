@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,5 +156,56 @@ func BenchmarkEditDigits(b *testing.B) {
 			b.Fatal(result)
 		}
 		version = 1 - version
+	}
+}
+
+// TestCLIParity compares the installed command's frontend with analysis of the
+// same source and project. Each #error is an independent guard against wrong
+// values, order, and presence of the driver and user predefines.
+func TestCLIParity(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "djnz51.exe")
+	if out, err := exec.Command("go", "build", "-o", bin, "../djnz51").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Setenv("DJNZ51_CACHE", "off")
+	if err := os.Mkdir(filepath.Join(root, "inc"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const header = `#if USER != 7 || __DJNZ51_THREADS != 2 || !__DJNZ51_SEMIHOSTING || !__CIP51__ || __STDC_NO_THREADS__
+#error wrong build defines
+#endif
+#ifdef __EFM8BB3__
+#if !__DJNZ51_FAR_POINTERS__ || !__EFM8BB31F64G__
+#error wrong bb3
+#endif
+#elif !defined(__EFM8SB10F8G__) || defined(__DJNZ51_FAR_POINTERS__)
+#error wrong sb1
+#endif
+struct Item {int count;};
+`
+	const source = "#include <values.h>\nint f(struct Item *p) { return p->bogus; }\n"
+	file := filepath.Join(root, "demo file.c")
+	for path, text := range map[string]string{file: source, filepath.Join(root, "inc", "values.h"): header} {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, part := range []string{"efm8bb3", "efm8sb1"} {
+		cfg := fmt.Sprintf("target=%q\nsources=['demo file.c']\nincludes=['inc']\ndefines=['USER=7']\nmax-threads=2\nstdout='semihosting'\n", part)
+		if err := os.WriteFile(filepath.Join(root, configName), []byte(cfg), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := compiler{roots: []string{root}}
+		issues := c.check(t.Context(), snapshot{file: buffer(file, source)})[fileURI(file)]
+		if len(issues) != 1 || issues[0].Message != `unknown field "bogus"` || issues[0].Range.Start != (position{1, 34}) {
+			t.Fatal(issues)
+		}
+		cmd := exec.CommandContext(t.Context(), bin, "-target", part, "-Iinc", "-DUSER=7", "-max-threads", "2", "-semihosting", "-o", "unused.hex", filepath.Base(file))
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err == nil || strings.TrimSpace(string(out)) != file+":2:35: "+issues[0].Message {
+			t.Fatalf("CLI mismatch for %s: %s (%v)", part, out, err)
+		}
 	}
 }

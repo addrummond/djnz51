@@ -5,8 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,17 +89,17 @@ func (c client) init() {
 }
 func (c client) stop() {
 	c.send("shutdown", 9, nil)
-	if m := c.receive(); m["id"] != float64(9) || m["error"] != nil {
+	if m := c.response(9); m["error"] != nil || m["result"] != nil {
 		c.t.Fatal(m)
 	}
 	c.send("exit", 0, nil)
 }
 func TestExecutable(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "djnz51-lsp")
+	bin := filepath.Join(t.TempDir(), "djnz51-lsp.exe")
 	if out, e := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); e != nil {
 		t.Fatalf("%s %v", out, e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin)
 	var log bytes.Buffer
@@ -115,14 +115,30 @@ func TestExecutable(t *testing.T) {
 	if e = cmd.Start(); e != nil {
 		t.Fatal(e)
 	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+		if t.Failed() {
+			t.Log(log.String())
+		}
+	}()
 	c := client{t, w, bufio.NewReader(r)}
 	io.WriteString(w, "Content-Length: 1\r\n\r\n{")
 	c.expectError(-32700)
 	c.send("textDocument/hover", 5, nil)
 	c.expectError(-32002)
-	c.init()
+	root := t.TempDir()
+	c.send("initialize", 1, object{"workspaceFolders": []object{{"uri": fileURI(root), "name": "demo"}}, "capabilities": object{}})
+	start := c.response(1)
+	if start["result"].(object)["serverInfo"].(object)["name"] != "djnz51-lsp" {
+		t.Fatal(start)
+	}
+	c.send("initialized", 0, object{})
 	c.send("unknown", 2, nil)
 	c.expectError(-32601)
+	c.exercise(root)
 	c.stop()
 	if e = cmd.Wait(); e != nil {
 		t.Fatal(e, log.String())
@@ -156,7 +172,7 @@ func (p probe) query(ctx context.Context, s snapshot, _ string, params json.RawM
 }
 func TestLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a #é.h")
-	uri := (&url.URL{Scheme: "file", Path: path}).String()
+	uri := fileURI(path)
 	p := probe{path, make(chan struct{})}
 	r, w := io.Pipe()
 	out, in := io.Pipe()
@@ -221,4 +237,123 @@ func BenchmarkEditAtEnd(b *testing.B) {
 	for b.Loop() {
 		_, _ = apply(text, changes)
 	}
+}
+
+// A client may receive diagnostics for any project file between responses.
+func (c client) response(id int) object {
+	c.t.Helper()
+	for {
+		m := c.receive()
+		if m["method"] == "textDocument/publishDiagnostics" {
+			continue
+		}
+		if m["id"] != float64(id) {
+			c.t.Fatalf("expected response %d, got %v", id, m)
+		}
+		return m
+	}
+}
+
+func (c client) diagnostics(uri string, version int, want string) []diagnostic {
+	c.t.Helper()
+	for {
+		m := c.receive()
+		if m["method"] != "textDocument/publishDiagnostics" {
+			c.t.Fatal(m)
+		}
+		params := m["params"].(object)
+		if params["uri"] != uri {
+			continue
+		}
+		if params["version"] != float64(version) {
+			c.t.Fatalf("expected diagnostics version %d, got %v", version, params)
+		}
+		var ds []diagnostic
+		raw, _ := json.Marshal(params["diagnostics"])
+		if json.Unmarshal(raw, &ds) != nil || ds == nil {
+			c.t.Fatal(params)
+		}
+		if want == "" && len(ds) != 0 || want != "" && (len(ds) != 1 ||
+			ds[0].Source != "djnz51" || ds[0].Severity != 1 || ds[0].Message != want) {
+			c.t.Fatalf("expected %q, got %v", want, ds)
+		}
+		return ds
+	}
+}
+
+// Exercise the built binary, its real reader and its real worker scheduling.
+// Neither the source nor the first version of the header exists on disk.
+func (c client) exercise(root string) {
+	t := c.t
+	writeFile := func(name, value string) {
+		t.Helper()
+		if e := os.WriteFile(filepath.Join(root, name), []byte(value), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	writeFile(configName, "target='efm8bb3'\n")
+	file := fileURI(filepath.Join(root, "main #é.c"))
+	header := fileURI(filepath.Join(root, "types.h"))
+	open := func(uri, text string) {
+		c.send("textDocument/didOpen", 0, object{"textDocument": document{uri, 1, text}})
+	}
+	edit := func(uri string, v int, changes ...change) {
+		c.send("textDocument/didChange", 0, object{"textDocument": document{URI: uri, Version: v}, "contentChanges": changes})
+	}
+	source := "#include \"types.h\"\r\nint f(struct S *s) { /*😀*/ return s->ok; }\r\n"
+	open(file, source)
+	c.diagnostics(file, 1, `include "types.h" not found`)
+	good := "struct S { int ok; };\n"
+	open(header, good)
+	c.diagnostics(file, 1, "")
+	edit(header, 2, change{Text: "struct S { int other; };\n"})
+	ds := c.diagnostics(file, 1, `unknown field "ok"`)
+	pos, _ := location(source, strings.Index(source, "ok"))
+	if ds[0].Range.Start != pos || ds[0].Range.End.Character != pos.Character+2 {
+		t.Fatal(ds)
+	}
+	writeFile("types.h", good)
+	c.send("textDocument/didClose", 0, object{"textDocument": object{"uri": header}})
+	c.diagnostics(file, 1, "")
+	// A burst followed by an older version must not overwrite the newest edit.
+	for v := 2; v <= 14; v++ {
+		edit(file, v, change{Text: strings.Replace(source, "ok", fmt.Sprintf("bad%d", v), 1)})
+	}
+	edit(file, 10, change{Text: source})
+	ds = c.diagnostics(file, 14, `unknown field "bad14"`)
+	edit(file, 15, change{Range: &ds[0].Range, Text: "ok"})
+	c.diagnostics(file, 15, "")
+	at := object{"textDocument": object{"uri": file}, "position": pos}
+	c.send("textDocument/definition", 3, at)
+	loc := c.response(3)["result"].(object)
+	if loc["uri"] != header || loc["range"].(object)["start"].(object)["character"] != float64(15) {
+		t.Fatal(loc)
+	}
+	c.send("textDocument/hover", 4, at)
+	if value := c.response(4)["result"].(object)["contents"].(object)["value"].(string); !strings.Contains(value, "int ok\n16-bit") {
+		t.Fatal(value)
+	}
+	sentinel := source + "#ifdef __EFM8BB3__\n#error BB3\n#endif\n"
+	edit(file, 16, change{Text: sentinel})
+	c.diagnostics(file, 16, "#error BB3")
+	writeFile(configName, "target='efm8sb1'\n")
+	c.send("workspace/didChangeWatchedFiles", 0, object{"changes": []object{{"uri": fileURI(filepath.Join(root, configName)), "type": 2}}})
+	c.diagnostics(file, 16, "")
+	writeFile("types.h", "struct S { int other; };\n")
+	c.send("textDocument/didSave", 0, object{"textDocument": object{"uri": file}})
+	c.diagnostics(file, 16, `unknown field "ok"`)
+	// Request an uncached large translation unit and immediately cancel it.
+	var large strings.Builder
+	for i := 0; i < 2500; i++ {
+		fmt.Fprintf(&large, "int item%d;\n", i)
+	}
+	edit(file, 17, change{Text: large.String()})
+	c.send("textDocument/documentSymbol", 7, at)
+	c.send("$/cancelRequest", 0, object{"id": 7})
+	if m := c.response(7); m["error"].(object)["code"] != float64(-32800) {
+		t.Fatal(m)
+	}
+	edit(file, 18, change{Text: "int valid;\n"})
+	c.diagnostics(file, 18, "")
+	c.send("textDocument/didClose", 0, object{"textDocument": object{"uri": file}})
 }
